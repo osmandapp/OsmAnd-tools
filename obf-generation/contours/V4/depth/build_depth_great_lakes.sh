@@ -222,7 +222,11 @@ step "contours: $(ogrinfo -so -al "$TMP/contours.gpkg" contours 2>/dev/null | gr
 
 if [ -f "$WATER" ]; then
 	step "the contours cut by the water outline"
-	ogr2ogr -q -f GPKG "$TMP/contours_wet.gpkg" "$TMP/contours.gpkg" -clipsrc "$WATER" \
+	# ogr2ogr -clipsrc intersects every line with the whole multi-polygon: 16 minutes for a third of
+	# the Great Lakes output. Most lines are wholly inside or outside, and the helper only intersects
+	# the shore crossings.
+	python3 "$HERE/clip_contours_water.py" "$TMP/contours.gpkg" "$WATER" "$TMP/contours_wet.gpkg" \
+		--layer contours --water-layer "${WATER_LAYER:-water}" \
 		|| { echo "cannot cut the contours by $WATER" >&2; exit 1; }
 	mv "$TMP/contours_wet.gpkg" "$TMP/contours.gpkg"
 fi
