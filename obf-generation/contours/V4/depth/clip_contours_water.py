@@ -25,11 +25,16 @@ def main():
     ap.add_argument('output')
     ap.add_argument('--layer', default='contours')
     ap.add_argument('--water-layer', default='water')
+    ap.add_argument('--lake', help='only the water polygons of this lake (the water layer needs a lake field)')
     args = ap.parse_args()
 
     t0 = time.time()
     cont = gpd.read_file(args.contours, layer=args.layer)
     water = gpd.read_file(args.water, layer=args.water_layer)
+    if args.lake is not None:
+        water = water[water['lake'] == args.lake]
+        if not len(water):
+            raise SystemExit('%s: no water polygons of lake %s' % (args.water, args.lake))
     if cont.crs is not None and water.crs is not None and cont.crs != water.crs:
         water = water.to_crs(cont.crs)
     wu = shapely.union_all(water.geometry.values)

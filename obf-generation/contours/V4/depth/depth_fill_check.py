@@ -228,12 +228,16 @@ def coverage_check(ds, polys, classes, tree, args):
 
     A hole in the fill (a shoal or a shore pocket lost with a dropped face) is invisible to the
     per-polygon check above: every written polygon is consistent, the missing one is simply not
-    there. Sampling the water finds the gap.
+    there. Sampling the water finds the gap. The raster of a lake can reach into its neighbours,
+    so --bbox keeps the samples inside the lake the bands belong to.
     """
-    w = ds.bounds.left
-    s = ds.bounds.bottom
-    e = ds.bounds.right
-    n = ds.bounds.top
+    if args.bbox:
+        w, s, e, n = args.bbox
+    else:
+        w = ds.bounds.left
+        s = ds.bounds.bottom
+        e = ds.bounds.right
+        n = ds.bounds.top
     side = int(math.ceil(math.sqrt(args.coverage)))
     lons = np.linspace(w, e, side * 4)
     lats = np.linspace(s, n, side * 4)

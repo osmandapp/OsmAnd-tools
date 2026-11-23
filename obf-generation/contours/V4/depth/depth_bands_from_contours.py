@@ -172,27 +172,13 @@ def join_ends(lines, join_deg):
     return extra
 
 
-def sample_depth(ds, p):
-    row, col = ds.index(p.x, p.y)
-    if 0 <= row < ds.height and 0 <= col < ds.width:
-        v = ds.read(1, window=Window(col, row, 1, 1))[0, 0]
-        if not np.isfinite(v) or v <= -9000.0 or v >= 1e30:
-            return None  # nodata: NaN, the -9999 grid nodata, or the float-max sentinel
-        return float(v)
-    return None
-
-
 def face_samples(ds, face):
     """Points and depths spread over the face.
 
     The grid is built in the minimum rotated rectangle: a long thin band along the shore fills a
     small part of its bounding box, and a bbox grid would sample the deep water next to it.
     """
-    out = []
-    rp = face.representative_point()
-    v = sample_depth(ds, rp)
-    if v is not None:
-        out.append((rp, v))
+    pts = [face.representative_point()]
     rect = face.minimum_rotated_rectangle
     if rect.geom_type == 'Polygon' and not rect.is_empty:
         c = list(rect.exterior.coords)
@@ -206,9 +192,28 @@ def face_samples(ds, face):
                     b = float(j) / 9.0
                     p = Point(x0 + ux * a + vx * b, y0 + uy * a + vy * b)
                     if face.contains(p):
-                        v = sample_depth(ds, p)
-                        if v is not None:
-                            out.append((p, v))
+                        pts.append(p)
+    if not pts:
+        return []
+    # one read of the face bounding box: a 1x1 window per sample was the hot spot of the whole build
+    minx, miny, maxx, maxy = face.bounds
+    r0, c0 = ds.index(minx, maxy)
+    r1, c1 = ds.index(maxx, miny)
+    r0 = max(0, min(r0, r1)); c0 = max(0, min(c0, c1))
+    r1 = min(ds.height - 1, max(r0, r1)); c1 = min(ds.width - 1, max(c0, c1))
+    if r1 < 0 or c1 < 0 or r0 >= ds.height or c0 >= ds.width:
+        return []
+    block = ds.read(1, window=Window(c0, r0, c1 - c0 + 1, r1 - r0 + 1))
+    out = []
+    for p in pts:
+        row, col = ds.index(p.x, p.y)
+        rr, cc = row - r0, col - c0
+        if not (0 <= rr < block.shape[0] and 0 <= cc < block.shape[1]):
+            continue
+        v = float(block[rr, cc])
+        if not np.isfinite(v) or v <= -9000.0 or v >= 1e30:
+            continue  # nodata: NaN, the -9999 grid nodata, or the float-max sentinel
+        out.append((p, v))
     return out
 
 
@@ -355,6 +360,8 @@ def main():
                         help='join the pieces of one contour cut by the filter, metres; 0 keeps them apart')
     parser.add_argument('--levels', type=int, nargs='+', default=(2, 5, 10))
     parser.add_argument('--layer', default='water')
+    parser.add_argument('--bbox', nargs=4, type=float, metavar=('W', 'S', 'E', 'N'),
+                        help='only the cells whose centre is inside this box, for parallel strips')
     parser.add_argument('--append', action='store_true')
     args = parser.parse_args()
 
@@ -375,6 +382,10 @@ def main():
                       (min(e, (i + 1) * c), min(n, (j + 1) * c)), (max(w, i * c), min(n, (j + 1) * c))])
              for i in range(math.floor(w / c), math.ceil(e / c))
              for j in range(math.floor(s / c), math.ceil(n / c))]
+    if args.bbox:
+        bw, bs, be, bn = args.bbox
+        cells = [cell for cell in cells
+                 if bw <= cell.centroid.x <= be and bs <= cell.centroid.y <= bn]
 
     driver = ogr.GetDriverByName('GPKG')
     if args.append:

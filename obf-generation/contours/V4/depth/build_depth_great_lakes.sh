@@ -109,6 +109,47 @@ import json, sys
 c = json.load(sys.stdin)["cornerCoordinates"]
 print(c["upperLeft"][0], c["lowerRight"][1], c["upperRight"][0], c["upperLeft"][1])'
 }
+# the extent of the lake water as "W S E N"
+water_bounds() {
+	python3 - "$WATER" "$1" <<-'PY'
+	import sys
+	from osgeo import ogr
+	src = ogr.Open(sys.argv[1])
+	lyr = src.GetLayer(0) if src is not None else None
+	if lyr is None:
+	    sys.exit(1)
+	lyr.SetAttributeFilter("lake = '%s'" % sys.argv[2].replace("'", "''"))
+	f = lyr.GetNextFeature()
+	if f is None:
+	    sys.exit(1)
+	w, e, s, n = f.GetGeometryRef().GetEnvelope()
+	print('%.10f %.10f %.10f %.10f' % (w, s, e, n))
+	PY
+}
+# the water extent padded by SHORE_FILL_PAD and aligned to the grid pixel edges: the filled grid covers the lake
+water_extent() {
+	python3 - "$1" "$WATER" "$2" "${SHORE_FILL_PAD:-0.05}" <<-'PY'
+	import math, sys
+	from osgeo import gdal, ogr
+	tif, water, lake, pad = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4])
+	ds = gdal.Open(tif)
+	x0, px, _, y0, _, py = ds.GetGeoTransform()
+	src = ogr.Open(water)
+	lyr = src.GetLayer(0) if src is not None else None
+	if lyr is None:
+	    sys.exit(1)
+	lyr.SetAttributeFilter("lake = '%s'" % lake.replace("'", "''"))
+	f = lyr.GetNextFeature()
+	if f is None:
+	    sys.exit(1)
+	w, e, s, n = f.GetGeometryRef().GetEnvelope()
+	w = x0 + math.floor((w - pad - x0) / px) * px
+	e = x0 + math.ceil((e + pad - x0) / px) * px
+	n = y0 + math.floor((n + pad - y0) / py) * py
+	s = y0 + math.ceil((s - pad - y0) / py) * py
+	print('%.10f %.10f %.10f %.10f' % (w, s, e, n))
+	PY
+}
 
 # the water outline the map draws: the fill, the bands, the contours and the soundings must end on it, not on the
 # edge of the grid cell that holds the shore
@@ -156,8 +197,32 @@ if [ "${SHORE_FILL:-1}" != 0 ] && [ -f "$WATER" ]; then
 			echo "$lake: no water outline, the shore gap is left as it is"
 			continue
 		fi
+		# The grid of a lake can stop short of the water the map draws: NOAA's Huron model starts at
+		# -84.5 while Lake Huron reaches the Straits at -84.77, and the Michigan model covers that
+		# strip with the same depths. Mosaic the lake with its neighbours and extend it to the water
+		# outline, so the fill, the contours and the bands have data over the whole lake instead of
+		# breaking on the edge of its own grid.
+		read -r W S E N <<< "$(water_extent "$tif" "$lake")" || { echo "$lake: cannot read the water extent" >&2; continue; }
+		srcs=("$tif")
+		# Only the Michigan and Huron grids describe the same water: the Huron model starts at -84.5
+		# and the Michigan one covers the rest of the straits. The other grids are rectangles that
+		# reach into foreign lakes (the Huron grid covers the west of Lake Ontario), and their values
+		# there are land or another lake, so they must not be mixed in.
+		neighbours=""
+		case "$lake" in
+			huron) neighbours=michigan ;;
+			michigan) neighbours=huron ;;
+		esac
+		for other in $neighbours; do
+			other_tif=$(grid_of "$other")
+			if [ -f "$other_tif" ]; then srcs+=("$other_tif"); fi
+		done
+		src_vrt="$TMP/${lake}_fill_src.vrt"
+		rm -f "$src_vrt"
+		gdalbuildvrt -q -te "$W" "$S" "$E" "$N" -tr 0.0008333333333 0.0008333333333 \
+			"$src_vrt" "${srcs[@]}" || { echo "$lake: cannot mosaic the grids" >&2; continue; }
 		out="$FILL_DIR/$lake"; mkdir -p "$out"
-		python3 "$HERE/shore_fill.py" "$tif" "$WATER" "$out" --lake "$lake" \
+		python3 "$HERE/shore_fill.py" "$src_vrt" "$WATER" "$out" --lake "$lake" \
 			--name "${lake}_filled" --limit "${SHORE_FILL_LIMIT:-3000}" \
 			--data-limit "${SHORE_FILL_DATA:-2000}" \
 			--open-width "${SHORE_FILL_OPEN_WIDTH:-100}" \
@@ -190,23 +255,35 @@ for lake in michigan huron erie ontario; do
 		rm -f "$TMP/${lake}_grid.fgb"
 		# shellcheck disable=SC2086
 		gdal_contour -q -a elev -fl $fl "$tif" "$TMP/${lake}_grid.fgb"
-		if [ "$first" = 1 ]; then upd=""; else upd="-update -append"; fi
-		ogr2ogr -q -f GPKG $upd -nln contours "$TMP/contours.gpkg" "$TMP/${lake}_grid.fgb" -nlt MULTILINESTRING \
-			-dialect SQLite -sql "SELECT CAST(ABS(elev) AS INTEGER) AS depth, geometry FROM contour" -a_srs EPSG:4326
-		rm -f "$TMP/${lake}_grid.fgb"
-		first=0
-		continue
+		src="$TMP/${lake}_grid.fgb"; srclayer=contour
+	else
+		shp=$(ls "$GL/contours/$lake"/*.shp 2>/dev/null | head -1)
+		[ -n "$shp" ] || { echo "no contours of $lake"; continue; }
+		src="$shp"; srclayer=$(basename "$shp" .shp)
+		step "$lake: $shp"
 	fi
-	shp=$(ls "$GL/contours/$lake"/*.shp 2>/dev/null | head -1)
-	[ -n "$shp" ] || { echo "no contours of $lake"; continue; }
-	layer=$(basename "$shp" .shp)
-	# the first lake writes the file, the others add their features to its layer
+	# The grid of a lake now reaches past its own model into the neighbouring water, and the contours of
+	# the neighbour would be written twice. Cut every lake by the water it belongs to.
+	if [ -f "$WATER" ] && lake_in_water "$lake"; then
+		rm -f "$TMP/${lake}_wet.gpkg"
+		python3 "$HERE/clip_contours_water.py" "$src" "$WATER" "$TMP/${lake}_wet.gpkg" \
+			--layer "$srclayer" --water-layer "${WATER_LAYER:-water}" --lake "$lake" \
+			|| { echo "cannot cut the contours of $lake by $WATER" >&2; exit 1; }
+		src="$TMP/${lake}_wet.gpkg"
+	fi
 	if [ "$first" = 1 ]; then upd=""; else upd="-update -append"; fi
-	ogr2ogr -q -f GPKG $upd -nln contours "$TMP/contours.gpkg" "$shp" -nlt MULTILINESTRING \
-		-dialect SQLite -sql "SELECT CAST(DEPTH AS INTEGER) AS depth, geometry FROM $layer WHERE DEPTH IN ($levels)" \
+	# GeoPandas writes a GeoPackage geometry column as geom, the FlatGeobuf and shapefile ones as geometry
+	if [ "${src##*.}" = gpkg ]; then geomcol=geom; else geomcol=geometry; fi
+	if [ "$CONTOURS" = grid ]; then
+		field="ABS(elev)"
+	else
+		field=DEPTH
+	fi
+	ogr2ogr -q -f GPKG $upd -nln contours "$TMP/contours.gpkg" "$src" -nlt MULTILINESTRING \
+		-dialect SQLite -sql "SELECT CAST($field AS INTEGER) AS depth, $geomcol FROM $srclayer WHERE $field IN ($levels)" \
 		-a_srs EPSG:4326
+	rm -f "$TMP/${lake}_grid.fgb" "$TMP/${lake}_wet.gpkg"
 	first=0
-	step "$lake: $shp"
 done
 
 # Superior has no contours of its own: they come from its grid
@@ -214,22 +291,20 @@ if [ -f "$(grid_of superior)" ]; then
 	step "superior: the contours of its grid"
 	# shellcheck disable=SC2086
 	gdal_contour -q -a elev -fl $fl "$(depth_of superior)" "$TMP/superior.fgb"
-	ogr2ogr -q -f GPKG -update -append -nln contours "$TMP/contours.gpkg" "$TMP/superior.fgb" -nlt MULTILINESTRING \
-		-dialect SQLite -sql "SELECT CAST(ABS(elev) AS INTEGER) AS depth, geometry FROM contour" -a_srs EPSG:4326
-	rm -f "$TMP/superior.fgb"
+	src="$TMP/superior.fgb"
+	if [ -f "$WATER" ] && lake_in_water superior; then
+		rm -f "$TMP/superior_wet.gpkg"
+		python3 "$HERE/clip_contours_water.py" "$src" "$WATER" "$TMP/superior_wet.gpkg" \
+			--layer contour --water-layer "${WATER_LAYER:-water}" --lake superior \
+			|| { echo "cannot cut the contours of superior by $WATER" >&2; exit 1; }
+		src="$TMP/superior_wet.gpkg"
+	fi
+	if [ "${src##*.}" = gpkg ]; then geomcol=geom; else geomcol=geometry; fi
+	ogr2ogr -q -f GPKG -update -append -nln contours "$TMP/contours.gpkg" "$src" -nlt MULTILINESTRING \
+		-dialect SQLite -sql "SELECT CAST(ABS(elev) AS INTEGER) AS depth, $geomcol FROM contour" -a_srs EPSG:4326
+	rm -f "$TMP/superior.fgb" "$TMP/superior_wet.gpkg"
 fi
 step "contours: $(ogrinfo -so -al "$TMP/contours.gpkg" contours 2>/dev/null | grep 'Feature Count')"
-
-if [ -f "$WATER" ]; then
-	step "the contours cut by the water outline"
-	# ogr2ogr -clipsrc intersects every line with the whole multi-polygon: 16 minutes for a third of
-	# the Great Lakes output. Most lines are wholly inside or outside, and the helper only intersects
-	# the shore crossings.
-	python3 "$HERE/clip_contours_water.py" "$TMP/contours.gpkg" "$WATER" "$TMP/contours_wet.gpkg" \
-		--layer contours --water-layer "${WATER_LAYER:-water}" \
-		|| { echo "cannot cut the contours by $WATER" >&2; exit 1; }
-	mv "$TMP/contours_wet.gpkg" "$TMP/contours.gpkg"
-fi
 
 # The bands are built from these lines, so both must keep every vertex through the map writer: MapCreator
 # simplifies a high-zoom section on its own (skipSomeNodes, ~0.58 m) and on a curved isobath its chords cut
@@ -279,12 +354,57 @@ if [ "${AREAS:-1}" != 0 ]; then
 			# The band boundaries are the contour lines themselves: a band traced from the raster cells is a
 			# staircase, and at a high zoom the isobath visibly leaves it. The faces of the water outline and
 			# the 2/5/10 m lines are classified by the same filled raster the lines came from.
-			[ -f "$TMP/areas.gpkg" ] && append=--append || append=""
 			[ "${BAND_SPLIT:-1}" != 0 ] && split_opt=(--split)
-			python3 "$HERE/depth_bands_from_contours.py" "$TMP/contours.gpkg" "$WATER" "$TMP/areas.gpkg" \
-				--lake "$lake" --raster "$tif" --cell "${BAND_CELL:-0.25}" --snap "${BAND_SNAP:-100}" --join "${BAND_JOIN:-0}" \
-				"${split_opt[@]}" $append \
-				|| { echo "the bands of $lake failed" >&2; exit 1; }
+			if [ -f "$WATER" ] && lake_in_water "$lake"; then
+				read -r W S E N <<< "$(water_bounds "$lake")"
+			else
+				read -r W S E N <<< "$(grid_extent "$tif")"
+			fi
+			# The cells are classified independently, so the lake can be cut into vertical strips of whole
+			# cells and processed in parallel; the strips write separate files, appended in order below.
+			# The water bounds are aligned to the cell grid: a cell at the edge of the lake can hold
+			# water while its centre is outside the water envelope, and a raw bbox would drop it.
+			band_jobs="${BAND_JOBS:-$JOBS}"
+			read -r S N strips <<< "$(python3 - "$W" "$S" "$E" "$N" "${BAND_CELL:-0.25}" "$band_jobs" <<-'PY'
+			import math, sys
+			w, s, e, n = (float(sys.argv[i]) for i in range(1, 5))
+			c, jobs = float(sys.argv[5]), int(sys.argv[6])
+			s = math.floor(s / c) * c
+			n = math.ceil(n / c) * c
+			i0, i1 = math.floor(w / c), math.ceil(e / c)
+			job_count = max(1, min(jobs, i1 - i0))
+			step = math.ceil((i1 - i0) / job_count)
+			parts = []
+			for k in range(job_count):
+			    a = i0 + k * step
+			    b = min(i1, a + step)
+			    if b <= a:
+			        break
+			    parts.append('%.10f:%.10f' % (a * c, b * c))
+			print('%.10f %.10f %s' % (s, n, ' '.join(parts)))
+			PY
+			)"
+			read -r -a strip_list <<< "$strips"
+			rm -f "$TMP"/areas_${lake}_*.gpkg
+			pids=()
+			for strip in "${strip_list[@]}"; do
+				sw=${strip%%:*}; se=${strip##*:}
+				python3 "$HERE/depth_bands_from_contours.py" "$TMP/contours.gpkg" "$WATER" "$TMP/areas_${lake}_${sw}_${se}.gpkg" \
+					--lake "$lake" --raster "$tif" --cell "${BAND_CELL:-0.25}" --snap "${BAND_SNAP:-100}" --join "${BAND_JOIN:-0}" \
+					--bbox "$sw" "$S" "$se" "$N" "${split_opt[@]}" &
+				pids+=($!)
+			done
+			band_fail=0
+			for pid in "${pids[@]}"; do wait "$pid" || band_fail=1; done
+			if [ "$band_fail" != 0 ]; then echo "the bands of $lake failed" >&2; exit 1; fi
+			for part in $(ls "$TMP"/areas_${lake}_*.gpkg 2>/dev/null | sort -V); do
+				if [ -f "$TMP/areas.gpkg" ]; then
+					ogr2ogr -q -f GPKG -append -nln areas "$TMP/areas.gpkg" "$part"
+				else
+					ogr2ogr -q -f GPKG -nln areas "$TMP/areas.gpkg" "$part"
+				fi
+			done
+			rm -f "$TMP"/areas_${lake}_*.gpkg
 		else
 			# the charted vector lines are another model; the areas still come from the grid
 			# the water as depth (negative), the land just below 0: a shallow sentinel keeps the shore in the 0-2
@@ -322,9 +442,15 @@ if [ "${AREAS:-1}" != 0 ]; then
 					shift 3
 				done
 			fi
+			# the filled grid reaches into the neighbours: check only this lake's water
+			bbox_opt=()
+			if [ -f "$WATER" ] && lake_in_water "$lake"; then
+				read -r W S E N <<< "$(water_bounds "$lake")"
+				bbox_opt=(--bbox "$W" "$S" "$E" "$N")
+			fi
 			python3 "$HERE/depth_fill_check.py" "$TMP/areas.gpkg" "$tif" --lake "$lake" \
 				--margin "${BAND_CHECK_MARGIN:-3}" --min-area-km2 "${BAND_CHECK_AREA:-0.05}" \
-				--max-report "${BAND_CHECK_REPORT:-10}" "${cov_opt[@]}" "${req_opt[@]}" || bad=1
+				--max-report "${BAND_CHECK_REPORT:-10}" "${cov_opt[@]}" "${bbox_opt[@]}" "${req_opt[@]}" || bad=1
 		done
 		if [ "$bad" != 0 ] && [ "${BAND_CHECK_STRICT:-0}" != 0 ]; then
 			echo "the band fill check failed" >&2
@@ -370,7 +496,12 @@ for tier in $TIERS; do
 	for lake in $LAKES; do
 		tif=$(depth_of "$lake")
 		[ -f "$tif" ] || { echo "no grid of $lake"; continue; }
-		read -r W S E N <<< "$(grid_extent "$tif")"
+		# the filled grid reaches past the lake into the neighbours: sample only this lake's water
+		if [ -f "$WATER" ] && lake_in_water "$lake"; then
+			read -r W S E N <<< "$(water_bounds "$lake")"
+		else
+			read -r W S E N <<< "$(grid_extent "$tif")"
+		fi
 		[ -z "$BBOX" ] || read -r W S E N <<< "$BBOX"
 		wet=()
 		[ -f "$WATER" ] && wet=(--water "$WATER")
