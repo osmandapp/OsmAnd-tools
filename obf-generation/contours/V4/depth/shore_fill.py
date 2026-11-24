@@ -51,13 +51,13 @@ gdal.UseExceptions()
 gdal.PushErrorHandler('CPLQuietErrorHandler')
 
 
-def rasterize_water(bounds, width, height, water, layer, lake):
+def rasterize_water(bounds, width, height, water, layer, lake, all_touched=False):
     """Water cells of the lake for a window, by the centre of the cell."""
     left, bottom, right, top = bounds
     mem = '/vsimem/shore_water_%d.tif' % os.getpid()
     where = "lake = '%s'" % lake.replace("'", "''")
     ds = gdal.Rasterize(mem, water, format='GTiff', layers=[layer], burnValues=[1], initValues=0,
-                        outputType=gdal.GDT_Byte, allTouched=False,
+                        outputType=gdal.GDT_Byte, allTouched=all_touched,
                         outputBounds=(left, bottom, right, top), width=width, height=height,
                         where=where)
     arr = ds.ReadAsArray().astype(bool)
@@ -158,7 +158,7 @@ def tile_path(tile_dir, col, row):
 
 
 def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_limit,
-                  open_width, open_distance, edge, tile_size, margin, tiles, force):
+                  open_width, open_distance, edge, tile_size, margin, tiles, force, all_touched=False):
     written = filled = 0
     with rasterio.open(src) as ds:
         nodata = ds.nodata
@@ -175,7 +175,7 @@ def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_
             if nodata is not None and not math.isnan(nodata):
                 depth[depth == nodata] = np.nan
             bounds = rasterio.windows.bounds(window, ds.transform)
-            wet = rasterize_water(bounds, depth.shape[1], depth.shape[0], water, layer, lake)
+            wet = rasterize_water(bounds, depth.shape[1], depth.shape[0], water, layer, lake, all_touched)
             transform = ds.window_transform(window)
             out, fill_mask = fill_window(depth, wet, transform, limit, data_limit,
                                          open_width, open_distance, edge)
@@ -197,9 +197,10 @@ def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_
     return written, filled
 
 
-def signature(src, water, lake, limit, data_limit, open_width, open_distance, edge, tile, margin, name):
+def signature(src, water, lake, limit, data_limit, open_width, open_distance, edge, tile, margin, name,
+              all_touched=False):
     parts = [name, lake, str(limit), str(data_limit), str(open_width), str(open_distance),
-             str(edge), str(tile), str(margin)]
+             str(edge), str(tile), str(margin), str(bool(all_touched))]
     for path in (src, water):
         try:
             st = os.stat(path)
@@ -234,6 +235,8 @@ def main():
     parser.add_argument('--tile', type=int, default=2048, help='tile size in cells')
     parser.add_argument('--margin', type=int, default=512, help='overlap margin in cells')
     parser.add_argument('-j', '--jobs', type=int, default=4, help='tiles processed in parallel')
+    parser.add_argument('--all-touched', action='store_true',
+                        help='rasterise a cell when the water polygon touches it: a shore cell whose centre is on land gets a depth too; the bands and contours are cut by the water outline later')
     parser.add_argument('--force', action='store_true', help='reprocess existing tiles')
     args = parser.parse_args()
 
@@ -257,7 +260,7 @@ def main():
     sig_path = os.path.join(args.out_dir, '%s_fill_signature.txt' % args.name)
     current = signature(args.src, args.water, args.lake, args.limit, args.data_limit,
                         args.open_width, args.open_distance, args.edge, args.tile, args.margin,
-                        args.name)
+                        args.name, args.all_touched)
     previous = ''
     if os.path.exists(sig_path):
         with open(sig_path) as f:
@@ -278,7 +281,7 @@ def main():
         futures = [
             pool.submit(process_tiles, args.src, tile_dir, args.water, args.layer, args.lake,
                         width, height, args.limit, args.data_limit, args.open_width,
-                        args.open_distance, args.edge, args.tile, args.margin, chunk, force)
+                        args.open_distance, args.edge, args.tile, args.margin, chunk, force, args.all_touched)
             for chunk in chunks if chunk
         ]
         for future in as_completed(futures):

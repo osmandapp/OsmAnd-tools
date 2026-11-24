@@ -112,6 +112,8 @@ def main():
     ap.add_argument('--min-bad-fraction', type=float, default=0.02,
                     help='report polygons whose bad samples are at least this fraction, default 0.02')
     ap.add_argument('--bbox', type=float, nargs=4, metavar=('W', 'S', 'E', 'N'))
+    ap.add_argument('--water', help='lake water polygons: coverage is sampled only inside the lake, not on the shore cells the fill touches')
+    ap.add_argument('--water-layer', default='water')
     ap.add_argument('--max-report', type=int, default=20)
     ap.add_argument('--coverage', type=int, default=0, metavar='N',
                     help='sample a grid of N points of the raster water, report those no band covers')
@@ -132,6 +134,16 @@ def main():
     if not areas:
         print('no band polygons to check')
         return 0
+
+    water_poly = None
+    if args.water:
+        src = ogr.Open(args.water)
+        lyr = src.GetLayerByName(args.water_layer) or src.GetLayer(0)
+        if args.lake:
+            lyr.SetAttributeFilter("lake = '%s'" % args.lake.replace("'", "''"))
+        from shapely.ops import unary_union
+        parts = [wkb.loads(bytes(f.GetGeometryRef().ExportToWkb())) for f in lyr]
+        water_poly = unary_union(parts) if parts else None
 
     ds = rasterio.open(args.raster)
     # a spatial index over the band polygons for the coverage check: a water sample must be
@@ -188,7 +200,7 @@ def main():
 
     holes = []
     if args.coverage > 0:
-        holes += coverage_check(ds, polys, classes, tree, args)
+        holes += coverage_check(ds, polys, classes, tree, args, water_poly)
     for lon, lat, cls in args.require:
         holes += require_point(ds, polys, classes, tree, args, float(lon), float(lat), int(cls))
     if holes:
@@ -223,7 +235,7 @@ def expected_classes(depth, margin):
     return allowed
 
 
-def coverage_check(ds, polys, classes, tree, args):
+def coverage_check(ds, polys, classes, tree, args, water_poly=None):
     """Sample a grid of the raster water and report those points no band polygon covers.
 
     A hole in the fill (a shoal or a shore pocket lost with a dropped face) is invisible to the
@@ -249,6 +261,8 @@ def coverage_check(ds, polys, classes, tree, args):
                 continue
             depth = float(z) - args.to_depth
             if depth >= 0.0:
+                continue
+            if water_poly is not None and not water_poly.covers(Point(lon, lat)):
                 continue
             exp = expected_classes(depth, args.margin)
             if not exp:

@@ -34,6 +34,9 @@
 #   env SHORE_FILL_EDGE  fill within this distance of land even where the open-water guard fails, metres,
 #                default 200; without it a narrow channel keeps a cell-wide gap at the banks, and the bands
 #                stop short of an island
+#   env SHORE_FILL_TOUCH  1 (default) rasterises a water cell when the lake polygon touches it: a shore cell
+#                whose centre is on land still gets a depth, so the bands reach the water outline; 0 keeps
+#                the old centre-only rule and a 3" shore cell stays a one-cell step in the bands
 #   env SHORE_FILL_TILE / SHORE_FILL_MARGIN  fill tile and overlap, cells, defaults 2048 and 256
 #   env RENDERING_TYPES  rendering_types.xml for OsmAndMapCreator instead of its own (new tags before a nightly)
 #   env MAX_SEGMENT  the longest contour segment in kilometres, default 50 (see ogr2osm.py --max-segment)
@@ -222,13 +225,15 @@ if [ "${SHORE_FILL:-1}" != 0 ] && [ -f "$WATER" ]; then
 		gdalbuildvrt -q -te "$W" "$S" "$E" "$N" -tr 0.0008333333333 0.0008333333333 \
 			"$src_vrt" "${srcs[@]}" || { echo "$lake: cannot mosaic the grids" >&2; continue; }
 		out="$FILL_DIR/$lake"; mkdir -p "$out"
+		touch_opt=()
+		[ "${SHORE_FILL_TOUCH:-1}" != 0 ] && touch_opt=(--all-touched)
 		python3 "$HERE/shore_fill.py" "$src_vrt" "$WATER" "$out" --lake "$lake" \
 			--name "${lake}_filled" --limit "${SHORE_FILL_LIMIT:-3000}" \
 			--data-limit "${SHORE_FILL_DATA:-2000}" \
 			--open-width "${SHORE_FILL_OPEN_WIDTH:-100}" \
 			--open-distance "${SHORE_FILL_OPEN_DISTANCE:-150}" \
 			--edge "${SHORE_FILL_EDGE:-200}" \
-			--tile "${SHORE_FILL_TILE:-2048}" --margin "${SHORE_FILL_MARGIN:-256}" -j "$JOBS" \
+			--tile "${SHORE_FILL_TILE:-2048}" --margin "${SHORE_FILL_MARGIN:-256}" "${touch_opt[@]}" -j "$JOBS" \
 			2>&1 | tail -2
 	done
 else
@@ -448,9 +453,13 @@ if [ "${AREAS:-1}" != 0 ]; then
 				read -r W S E N <<< "$(water_bounds "$lake")"
 				bbox_opt=(--bbox "$W" "$S" "$E" "$N")
 			fi
+			# the all-touched fill writes depths on the shore cells too: sample the coverage inside the lake
+			water_opt=()
+			[ -f "$WATER" ] && water_opt=(--water "$WATER" --water-layer "${WATER_LAYER:-water}")
 			python3 "$HERE/depth_fill_check.py" "$TMP/areas.gpkg" "$tif" --lake "$lake" \
 				--margin "${BAND_CHECK_MARGIN:-3}" --min-area-km2 "${BAND_CHECK_AREA:-0.05}" \
-				--max-report "${BAND_CHECK_REPORT:-10}" "${cov_opt[@]}" "${bbox_opt[@]}" "${req_opt[@]}" || bad=1
+				--max-report "${BAND_CHECK_REPORT:-10}" "${cov_opt[@]}" "${bbox_opt[@]}" "${req_opt[@]}" \
+				"${water_opt[@]}" || bad=1
 		done
 		if [ "$bad" != 0 ] && [ "${BAND_CHECK_STRICT:-0}" != 0 ]; then
 			echo "the band fill check failed" >&2
