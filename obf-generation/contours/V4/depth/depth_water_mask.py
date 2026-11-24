@@ -4,9 +4,13 @@
 The OSM land polygons cover the inland lakes, so the soundings of a lake are dropped as if they were on land
 and the depth areas of a lake are cut away. This mask is the land with the charted depth areas taken out, so
 that a lake with charted depths keeps its soundings and its fill. Only the areas inside the land are taken
-out: the areas of the sea lie outside the land already.
+out: the areas of the sea lie outside the land already. A sea area still overlaps the land at the coast and
+around every island (the chart does not cut the islands out of a shallow depth area); an area whose part
+inside the land is smaller than --min-inside is not a lake and is kept, or subtracting it would flood the
+island.
 
     depth_water_mask.py LAND OUT.gpkg --area SOURCE.gpkg [--layer NAME ...] [--bbox W S E N] [--max-extent DEG]
+                        [--min-inside FRACTION]
 
 LAND is the OSM land polygons (the first layer), SOURCE the chart data with the depth areas (the layers of
 --layer, all of them by default). A feature bigger than --max-extent degrees is skipped: the LINZ depth area
@@ -85,6 +89,10 @@ def main():
     ap.add_argument('--bbox', nargs=4, type=float, metavar=('W', 'S', 'E', 'N'))
     ap.add_argument('--max-extent', type=float, default=20,
                     help='a feature bigger than this many degrees is broken and skipped')
+    ap.add_argument('--min-inside', type=float, default=0.5,
+                    help='a chart area is a lake only when this part of it lies inside the land; a sea '
+                         'area overlaps the coast and the islands but lies outside the land, and '
+                         'subtracting it would flood them')
     args = ap.parse_args()
 
     land_src = ogr.Open(args.land)
@@ -130,12 +138,23 @@ def main():
                             b = g.GetEnvelope()
                             if b[1] - b[0] > args.max_extent or b[3] - b[2] > args.max_extent:
                                 continue    # a broken feature
-                            if rx0 > 180:
+                            if rx0 >= 180.0:
                                 g = g.Clone()
                                 shift_points(g, -360)
                             # the chart areas are curve polygons: the arcs are straightened
-                            inter = g.GetLinearGeometry().Intersection(cell_land)
+                            part = g.GetLinearGeometry().Intersection(cell)
+                            if part is None or part.IsEmpty():
+                                continue
+                            inter = part.Intersection(cell_land)
                             if inter is None or inter.IsEmpty():
+                                continue
+                            # A sea area overlaps the land at the coast and around every island: the
+                            # chart does not cut the islands out of a shallow depth area. Such an
+                            # area is not a lake, and subtracting it from the land would flood the
+                            # island. A charted lake lies inside the land (the OSM land polygons
+                            # cover the inland water), so most of its area is inside.
+                            if args.min_inside > 0 and part.GetArea() > 0 \
+                                    and inter.GetArea() < args.min_inside * part.GetArea():
                                 continue
                             parts += polygons(inter.GetLinearGeometry())
                 cell_area = merge(parts)

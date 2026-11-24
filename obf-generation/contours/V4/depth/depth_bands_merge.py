@@ -8,6 +8,10 @@ valdco), sounding_b (depth) and area_b (drval1): LINZ hydrographic data as downl
 of a band are its coverage. Per CELL degree square, band by band from the largest scale, a band keeps what lies
 outside the coverage of the larger scale bands; its own coverage is then added. Curves are linearized.
 
+LINZ stores a line that crosses the antimeridian with the points of both frames (180 and -179.99), so its raw
+envelope spans the globe and its intersection with a cell a world away is a phantom line across the map. Such a
+feature is unwrapped east of 180 before the cell lookup, then moved west for the cells of the western half.
+
 OUTPUT gets the layers and fields of Kartverket's "Sjøkart - Dybdedata", so build_depth_charts.sh builds it:
 dybdekurve (dybde), dybdepunkt (dybde), dybdeareal (minimumsdybde), geometry column SHAPE, EPSG:4326.
 """
@@ -64,11 +68,34 @@ def shift_points(g, dx):
             shift_points(g.GetGeometryRef(i), dx)
 
 
+def shift_negative(g, dx):
+    """The points west of the antimeridian moved east, the other points kept."""
+    t = ogr.GT_Flatten(g.GetGeometryType())
+    if t == ogr.wkbPoint:
+        if g.GetX(0) < 0:
+            g.SetPoint_2D(0, g.GetX(0) + dx, g.GetY(0))
+    elif t == ogr.wkbLineString:
+        for i in range(g.GetPointCount()):
+            if g.GetX(i) < 0:
+                g.SetPoint_2D(i, g.GetX(i) + dx, g.GetY(i))
+    elif t == ogr.wkbPolygon:
+        for r in range(g.GetGeometryCount()):
+            ring = g.GetGeometryRef(r)
+            for i in range(ring.GetPointCount()):
+                if ring.GetX(i) < 0:
+                    ring.SetPoint_2D(i, ring.GetX(i) + dx, ring.GetY(i))
+    elif t in (ogr.wkbMultiPoint, ogr.wkbMultiLineString, ogr.wkbMultiPolygon, ogr.wkbGeometryCollection):
+        for i in range(g.GetGeometryCount()):
+            shift_negative(g.GetGeometryRef(i), dx)
+
+
 def cell_features(layer, rects, y0, y1):
     """The features of a layer inside a cell, in the frame of the cell.
 
     LINZ keeps the frame of every chart: the longitudes west of the antimeridian come as 180+, so a cell of the
-    western half is looked up in both frames, and the geometry of the second frame is moved west.
+    western half is looked up in both frames, and the geometry of the second frame is moved west. A line that
+    crosses the antimeridian keeps the points of both frames (180 and -179.99), so its raw envelope spans the
+    globe; it is unwrapped east of 180, or its intersection with a cell a world away would be a phantom line.
     """
     for (rx0, rx1) in rects:
         layer.SetSpatialFilterRect(rx0, y0, rx1, y1)
@@ -76,7 +103,11 @@ def cell_features(layer, rects, y0, y1):
             g = f.GetGeometryRef()
             if g is None:
                 continue
-            if rx0 > 180:
+            xmin, xmax, ymin, ymax = g.GetEnvelope()
+            if xmax - xmin > 180.0:
+                g = g.GetLinearGeometry()
+                shift_negative(g, 360.0)
+            if rx0 >= 180.0:
                 g = g.Clone()
                 shift_points(g, -360)
             yield f, g

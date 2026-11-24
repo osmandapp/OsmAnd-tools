@@ -324,7 +324,9 @@ to Europe (EMODnet), not to Ireland.
 - `depth_water_mask.py LAND OUT.gpkg --area SOURCE.gpkg [--layer NAME ...]`: the land polygons without the lakes
   that have charted depths. The OSM land polygons cover the inland lakes, so the soundings of a lake would be
   dropped as if they were on land and its depth areas cut away; this mask takes the charted depth areas out of the
-  land. The New Zealand map is built with it (`src/nz/land_without_lakes.gpkg`).
+  land. Only an area that lies inside the land (a lake) is taken out: a sea area overlaps the coast and the islands
+  but lies mostly outside the land, and subtracting it would flood them (`--min-inside`, default 0.5). The New
+  Zealand map is built with it (`src/nz/land_without_lakes.gpkg`).
 - `maps_overview.py VIEW_JSON OUT.png`: the area of the data of the maps on an OSM background, or
   `--auto DIR` for one PNG per map; `--maps NAME,...` selects maps and `--frame W S E N` sets the view.
 - `depth_osm_exclude.py IN.osm.gz OUT.osm.gz --exclude COVERAGE.gpkg...`: soundings inside dropped, contours cut at
@@ -342,7 +344,13 @@ The New Zealand map is the whole LINZ hydrographic data: New Zealand with its la
 islands, the Ross Sea, Samoa, Tonga, Fiji and the Cook islands. Its box crosses the antimeridian, so the merge of
 the scale bands, the land mask and the coverage walk over both halves of it. The LINZ data keeps the frame of every
 chart (the western half of the Pacific comes as 180+), so the tools move the longitudes into -180..180: without it
-the western Pacific is missing from the map and from its coverage.
+the western Pacific is missing from the map and from its coverage. A line that crosses the antimeridian keeps the
+points of both frames (180 and -179.99), so its raw envelope spans the globe; the merge unwraps it east of 180
+before the cell lookup, otherwise the intersection with a cell in New Zealand is a phantom line across the land.
+
+The land mask takes a chart area out only when most of it lies inside the land (`depth_water_mask.py --min-inside`):
+a charted lake is inside the land, while a sea area overlaps the coast and every island, and subtracting it would
+flood the island instead of keeping it.
 
 The coverage of the New Zealand map (`new-zealand.gpkg`) is the convex hull of every connected component of its
 data, the same rule that cuts the base of the detailed maps of Europe (`depth_emodnet_base.py`): the gaps inside the
