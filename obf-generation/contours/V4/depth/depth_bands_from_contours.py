@@ -158,6 +158,10 @@ def join_ends(lines, join_deg):
                 ends.append((d, Point(q.coords[0]), Point(q.coords[-1])))
     extra = []
     for idx, (d, p0, p1) in enumerate(ends):
+        # A ring cut at one point stays a single open way: its two ends are a few metres apart,
+        # and only closing it lets the band between this ring and the next one form.
+        if 0 < p0.distance(p1) <= join_deg:
+            extra.append(LineString([p0, p1]))
         for p in (p0, p1):
             best = None
             for idx2, (d2, q0, q1) in enumerate(ends):
@@ -357,7 +361,8 @@ def main():
     parser.add_argument('--split', action='store_true',
                         help='split a face that spans several band classes along the contour lines inside it')
     parser.add_argument('--join', type=float, default=10.0,
-                        help='join the pieces of one contour cut by the filter, metres; 0 keeps them apart')
+                        help='join the pieces of one contour cut by the filter, and close one open ring whose ends '
+                             'are this close, metres; 0 keeps them apart')
     parser.add_argument('--levels', type=int, nargs='+', default=(2, 5, 10))
     parser.add_argument('--layer', default='water')
     parser.add_argument('--bbox', nargs=4, type=float, metavar=('W', 'S', 'E', 'N'),

@@ -168,9 +168,10 @@ TIERS="0.05:9-10 0.02:11-12 0.01:13 0.005:14 0.0025:15 0.001:16-22" \
   whole face into the 2-5 m band, a rectangle the size of a band cell in the deep water. `depth_bands_from_contours.py`
   samples the raster on an 8x8 grid of the face's minimum rotated rectangle: if the median depth is outside the
   level class by more than 1 m, the class comes from the depth (both ways: a 2-5 m face with a 0.3 m median becomes
-  0-2 m, and water deeper than 10 m gets no band). The same check is used by the Swiss lakes. The bands are then
-  written with `depth_areas_osm.py --cumulative` (class 5 covers everything shallower than 10 m, class 2 everything
-  shallower than 5 m), so a class has no hole at the inner isobath.
+  0-2 m, and water deeper than 10 m gets no band). The same check is used by the Swiss lakes. The Great Lakes
+  build writes the bands with `depth_areas_osm.py --cumulative` (class 5 covers everything shallower than 10 m,
+  class 2 everything shallower than 5 m), so a class has no hole at the inner isobath; the Swiss build writes the
+  faces as they are (`BAND_CUMULATIVE=0`), each class taking its own depth interval.
 - An open contour that stops short of the OSM shore is extended to it: `depth_contours_filter.py --water WATER
   --lake NAME --snap 100` (the Swiss build uses `CONTOUR_SNAP=100`). Without it the 2/5 m line ended 15-60 m from
   the shore, the face went round its end and covered two bands.
@@ -179,6 +180,10 @@ TIERS="0.05:9-10 0.02:11-12 0.01:13 0.005:14 0.0025:15 0.001:16-22" \
   outline, the exact predicates do not cover it, and the polygonizer demotes the whole shore-to-shore chain
   to a cut edge, so the face is not split and its band is lost (a 17 km2 face with a -60 m median swallowed
   the 2-5 m band at the Bodensee control point 9.615401/47.506687). A transversal crossing nodes reliably.
+- A contour ring that the filter left as one open way is closed when its two ends are within `--join` metres
+  (`join_ends` in `depth_bands_from_contours.py`); the Swiss build passes `BAND_JOIN=100`. Without it a small
+  5 m ring around a pocket at Zürichsee (8.799474/47.230473, the ends 90 m apart) stayed open, the 5-10 m face
+  merged with the deep water and the band was lost.
 - Every face is cut by the data coverage before it is classified (`data_coverage`): a survey gap (a bay the
   source tiles do not cover, a hole between tiles) has no contour lines across it, so one face would merge
   shallow and deep water and paint its band colour over water that holds no data (Zürichsee Frauenwinkel,

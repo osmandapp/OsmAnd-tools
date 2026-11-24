@@ -34,6 +34,10 @@
 #   env CONTOUR_SNAP  extend an open contour ending this many metres from the water outline to it, default 100
 #   env BAND_SPLIT  1 (default) splits a band face that spans several classes along the contour lines
 #                inside it; 0 keeps every face whole
+#   env BAND_JOIN  close one open contour ring and join the pieces of one contour cut by the filter when
+#                their ends are this close, metres, default 100: a small 5 m ring around a pocket can be a
+#                single open way after the filter, and its ends otherwise merge the 5-10 m face with the
+#                deep water; the Great Lakes build passes 0
 #   env BAND_CUMULATIVE  0 (default) writes the bands as disjoint faces bounded by their isobaths;
 #                1 grows every class over the shallower ones (the old overlapping fill)
 #   env BAND_CHECK  1 (default) checks every band polygon at many points of its area against the unfilled
@@ -327,6 +331,7 @@ if [ "${AREAS:-1}" != 0 ]; then
 		[ "${BAND_SPLIT:-1}" != 0 ] && split_opt=(--split)
 		python3 "$HERE/depth_bands_from_contours.py" "$TMP/contours.gpkg" "$WATER" "$TMP/areas.gpkg" \
 			--lake "$lake" --raster "$(depth_of "$lake")" --cell "${BAND_CELL:-0.05}" --snap "${BAND_SNAP:-10}" \
+			--join "${BAND_JOIN:-100}" \
 			"${split_opt[@]}" $append \
 			|| { echo "the bands of $lake failed" >&2; exit 1; }
 	done
