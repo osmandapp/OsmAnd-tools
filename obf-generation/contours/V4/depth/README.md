@@ -281,7 +281,7 @@ depth only after its water level is subtracted; the levels are the long-term mea
 ```
 
 The regions do not depend on each other, so they run at the same time (`-P` at most), each with `-j` tiles at a time
-and a log in `build/logs/REGION.log`; the console gets a start, done or FAILED line (with the end of the log) per
+and a log in `tmp/logs/REGION.log`; the console gets a start, done or FAILED line (with the end of the log) per
 region. Cores and memory grow with the number of regions: every region also runs its map sections in parallel, one
 Java each (`JAVA_OPTS`, `-Xmx16g` by default).
 

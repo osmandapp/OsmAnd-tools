@@ -293,7 +293,7 @@ if [ -n "$DATA" ]; then
 			coverage new-zealand-outside "--complement --bbox $NZ_BBOX --cell 0.0001 --shrink 0" "$DATA/src/coverage/new-zealand.gpkg"
 			NZ_FILL_EXCLUDE="$nz_charts,$COVERAGE"; export NZ_FILL_EXCLUDE
 			# the chart map alone; the fill is a map section of its own and the two are merged below
-			TMP="$OUT/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP/charts"
+			TMP="${DEPTH_TMP:-$DATA/tmp}/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP/charts"
 			"$HERE/build_depth_charts.sh" -n "$NAME" -i "$OUT/$NAME.bands.gpkg" -m "$NZ_LAND" \
 				-o "$TMP/charts" -j "$JOBS" ${MAP_CREATOR:+-c "$MAP_CREATOR"}
 			if [ -n "$MAP_CREATOR" ]; then
@@ -550,7 +550,7 @@ if [ $KEEP -eq 1 ]; then
 fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 if [ -n "$MAP_CREATOR" ]; then MAP_CREATOR=$(cd "$MAP_CREATOR" && pwd); fi
-TMP="$OUT/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP"
+TMP="${DEPTH_TMP:-$DATA/tmp}/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP"
 # a Python segfault inside GDAL prints the Python stack
 export PYTHONFAULTHANDLER=1
 export GDAL_NUM_THREADS=$JOBS GDAL_HTTP_MAX_RETRY=5 GDAL_HTTP_RETRY_DELAY=5 GDAL_DISABLE_READDIR_ON_OPEN=EMPTY_DIR

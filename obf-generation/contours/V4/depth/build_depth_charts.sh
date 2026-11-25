@@ -70,7 +70,7 @@ fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 FGDB=$(cd "$(dirname "$FGDB")" && pwd)/$(basename "$FGDB"); LAND=$(cd "$(dirname "$LAND")" && pwd)/$(basename "$LAND")
 if [ -n "$MAP_CREATOR" ]; then MAP_CREATOR=$(cd "$MAP_CREATOR" && pwd); fi
-TMP="$OUT/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP"
+TMP="${DEPTH_TMP:-${DATA:+$DATA/tmp}}"; TMP="${TMP:-$OUT}/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP"
 export PYTHONFAULTHANDLER=1
 started=$(date +%s)
 step() { echo "== $(( $(date +%s) - started ))s $*"; }
