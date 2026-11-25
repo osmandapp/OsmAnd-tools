@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Depth contours and soundings of the Great Lakes as .osm.gz and OBF.
+# Depth contours, soundings and depth areas of the Great Lakes as an OBF.
 #
 # The source is the NOAA NCEI "Great Lakes Bathymetry" collection: the charted contours of Erie, Michigan, Huron
 # and Ontario (ESRI shapefiles, WGS84, the depth in metres in the DEPTH field), the 3 arc-second grids of all five
@@ -472,9 +472,9 @@ if [ "${AREAS:-1}" != 0 ]; then
 		# the grid bands are disjoint, so each class takes the shallower ones (no inner rings); the charted -p
 		# bands are already "shallower than" polygons and are cut apart
 		if [ "$CONTOURS" = grid ]; then nesting=--cumulative; else nesting=--nested; fi
-		python3 "$HERE/depth_areas_osm.py" "$TMP/areas.gpkg" "$OUT/${NAME}_areas.osm.gz" --layer areas --field mindepth \
+		python3 "$HERE/depth_areas_osm.py" "$TMP/areas.gpkg" "$TMP/${NAME}_areas.osm.gz" --layer areas --field mindepth \
 			$nesting --land "$TMP/no_land.gpkg" $wopt --simplify "${AREA_SIMPLIFY:-0}" --max-segment "${MAX_SEGMENT:-50}" 2>&1 | grep -v numpy
-		AREA_STEP="$OUT/${NAME}_areas.osm.gz"
+		AREA_STEP="$TMP/${NAME}_areas.osm.gz"
 	fi
 fi
 
@@ -528,13 +528,13 @@ for tier in $TIERS; do
 		printf "<?xml version='1.0' encoding='UTF-8'?>\n<osm version='0.6' upload='false' generator='depth_points_osm'>\n"
 		cat "$TMP/nodes.txt"
 		printf '</osm>\n'
-	} | gzip > "$OUT/${NAME}_points$i.osm.gz"
+	} | gzip > "$TMP/${NAME}_points$i.osm.gz"
 	rm -f "$TMP/nodes.txt"
-	step "soundings: $(zcat "$OUT/${NAME}_points$i.osm.gz" | grep -c '^<node')"
+	step "soundings: $(zcat "$TMP/${NAME}_points$i.osm.gz" | grep -c '^<node')"
 	if [ -n "$MAP_CREATOR" ]; then
 		dir="$TMP/section_points$i"; mkdir -p "$dir"
 		(cd "$dir" && JAVA_OPTS="${JAVA_OPTS:--Xmx8g}" bash "$MAP_CREATOR/utilities.sh" generate-single-map \
-			"$dir/points$i.obf" --name="$NAME" --map-zooms="$zooms" "$OUT/${NAME}_points$i.osm.gz" \
+			"$dir/points$i.obf" --name="$NAME" --map-zooms="$zooms" "$TMP/${NAME}_points$i.osm.gz" \
 			${RENDERING_TYPES:+--rendering-types=$RENDERING_TYPES} > points.log 2>&1) || { tail -20 "$dir/points.log" >&2; exit 1; }
 		OBFS+=("$dir/points$i.obf")
 	fi
