@@ -10,7 +10,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -37,7 +36,6 @@ import net.osmand.server.api.repo.*;
 import net.osmand.shared.gpx.GpxFile;
 import net.osmand.shared.gpx.GpxUtilities;
 import net.osmand.shared.io.KFile;
-import net.osmand.shared.util.KUnicode;
 import okio.GzipSource;
 import okio.Okio;
 import org.apache.commons.collections4.IterableUtils;
@@ -63,7 +61,6 @@ import org.springframework.web.multipart.MultipartFile;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.gson.Gson;
@@ -99,6 +96,9 @@ public class UserdataService {
 	@Lazy
 	@Autowired
 	ShareFileService shareFileService;
+
+	@Autowired
+	NfcFileNameService nfcFileNameService;
 
 	@Lazy
 	@Autowired
@@ -192,7 +192,6 @@ public class UserdataService {
     public static final String EMPTY_FILE_NAME = "__folder__.info";
     public static final String INFO_EXT = ".info";
     public static final String INFO_FILE_FIELD = "file";
-    public static final int MAX_INFO_CONTENT_SIZE = 1024 * 1024;
     private static final ObjectMapper INFO_MAPPER = new ObjectMapper();
 
 	public static final String FILE_NOT_FOUND = "File not found";
@@ -421,16 +420,14 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime, HttpSession session) throws IOException {
-		UploadName uploadName = getUploadName(dev.userid, name, type);
-		String fileName = uploadName.name();
-		if (cloudMapFilesService.isDeletedMapFile(fileName, type)) {
-			return cloudMapFilesService.handleDeletedMapUpload(fileName, type, clienttime, dev);
+		if (cloudMapFilesService.isDeletedMapFile(name, type)) {
+			return cloudMapFilesService.handleDeletedMapUpload(name, type, clienttime, dev);
 		}
-		try (InternalZipFile zipfile = getUploadZipFile(file, fileName, type, session)) {
+		try (InternalZipFile zipfile = getUploadZipFile(file, name, type, session)) {
 			validateUserForUpload(dev, type, zipfile.getSize());
-			return uploadFile(zipfile, dev, name, uploadName, type, clienttime);
+			return uploadFile(zipfile, dev, name, type, clienttime);
 		} catch (OsmAndPublicApiException e) {
-			LOG.warn(String.format("Upload rejected for user %d, file %s/%s: %s", dev.userid, type, fileName, e.getMessage()));
+			LOG.warn(String.format("Upload rejected for user %d, file %s/%s: %s", dev.userid, type, name, e.getMessage()));
 			throw e;
 		}
 	}
@@ -480,19 +477,20 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
-		return uploadFile(zipfile, dev, name, getUploadName(dev.userid, name, type), type, clienttime);
-	}
-
-	private ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, UploadName uploadName, String type, Long clienttime) throws IOException {
-		CloudUserFilesRepository.UserFile usf = storeFile(zipfile, dev, name, uploadName, type, clienttime);
+		CloudUserFilesRepository.UserFile usf = storeFile(zipfile, dev, name, type, clienttime);
 		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
 	}
 
 	private CloudUserFilesRepository.UserFile storeFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, UploadName uploadName, String type, Long clienttime) throws IOException {
+			String name, String type, Long clienttime) throws IOException {
+		return nfcFileNameService.upload(dev.userid, name, type, zipfile,
+				(fileName, content) -> saveNewFile(content, dev, fileName, type, clienttime));
+	}
+
+	private CloudUserFilesRepository.UserFile saveNewFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime) throws IOException {
 		CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
-		usf.name = uploadName.name();
+		usf.name = name;
 		usf.type = type;
 		usf.updatetime = new Date();
 		if (clienttime != null) {
@@ -500,77 +498,15 @@ public class UserdataService {
 		}
 		usf.userid = dev.userid;
 		usf.deviceid = dev.id;
+		usf.filesize = zipfile.getContentSize();
+		usf.zipfilesize = zipfile.getSize();
 		usf.storagename = computeStorageName(usf.type, usf.name, usf.updatetime);
-		saveContent(usf, zipfile, uploadName);
-		if (name.equals(KUnicode.INSTANCE.normalizeNFC(name))) {
-			filesRepository.saveAndFlush(usf);
-		} else {
-			saveWithNameLock(usf, zipfile, name, uploadName);
-		}
-		return usf;
-	}
-
-	private void saveContent(CloudUserFilesRepository.UserFile usf, InternalZipFile zipfile, UploadName uploadName) throws IOException {
-		InternalZipFile content = uploadName.normalizeFileField() ? getNfcInfoZipFile(zipfile, usf.name, usf.userid) : zipfile;
-		usf.filesize = content.getContentSize();
-		usf.zipfilesize = content.getSize();
-		usf.storage = storageService.save(userFolder(usf), storageFileName(usf), content);
+		usf.storage = storageService.save(userFolder(usf), storageFileName(usf), zipfile);
 		if (storageService.storeLocally()) {
-			usf.data = content.getBytes();
+			usf.data = zipfile.getBytes();
 		}
-	}
-
-	private void saveWithNameLock(CloudUserFilesRepository.UserFile usf, InternalZipFile zipfile, String name,
-			UploadName uploadName) throws IOException {
-		try {
-			new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-				filesRepository.lockFileNames(usf.userid);
-				UploadName lockedName = getUploadName(usf.userid, name, usf.type);
-				if (!lockedName.name().equals(usf.name)) {
-					setNameKeepingStorageKey(usf, lockedName.name());
-				}
-				if (lockedName.normalizeFileField() != uploadName.normalizeFileField()) {
-					try {
-						saveContent(usf, zipfile, lockedName);
-					} catch (IOException e) {
-						throw new UncheckedIOException(e);
-					}
-				}
-				filesRepository.saveAndFlush(usf);
-			});
-		} catch (UncheckedIOException e) {
-			throw e.getCause();
-		}
-	}
-
-	private InternalZipFile getNfcInfoZipFile(InternalZipFile zipfile, String name, int userid) throws IOException {
-		byte[] content;
-		try (InputStream in = new GZIPInputStream(zipfile.getInputStream())) {
-			content = in.readNBytes(MAX_INFO_CONTENT_SIZE + 1);
-		}
-		if (content.length > MAX_INFO_CONTENT_SIZE) {
-			LOG.warn(String.format("Kept .info JSON over %d bytes as is for user %d, file %s", MAX_INFO_CONTENT_SIZE, userid, name));
-			return zipfile;
-		}
-		byte[] nfcContent = null;
-		try {
-			nfcContent = getNfcInfoContent(content);
-		} catch (JsonProcessingException e) {
-			LOG.warn(String.format("Failed to parse .info JSON of user %d, file %s: %s", userid, name, e.getMessage()));
-		}
-		return nfcContent == null ? zipfile : InternalZipFile.buildFromBytes(nfcContent);
-	}
-
-	@Nullable
-	public static byte[] getNfcInfoContent(byte[] content) throws IOException {
-		JsonNode json = INFO_MAPPER.readTree(content);
-		String path = json.path(INFO_FILE_FIELD).textValue();
-		String nfcPath = path == null ? null : KUnicode.INSTANCE.normalizeNFC(path);
-		if (nfcPath == null || nfcPath.equals(path)) {
-			return null;
-		}
-		((ObjectNode) json).put(INFO_FILE_FIELD, nfcPath);
-		return writeInfoJson(json);
+		filesRepository.saveAndFlush(usf);
+		return usf;
 	}
 
 	public static byte[] writeInfoJson(JsonNode json) throws JsonProcessingException {
@@ -649,41 +585,6 @@ public class UserdataService {
         }
         fl.storagename = bounded;
         filesRepository.save(fl);
-    }
-
-    public void renameFileVersion(UserFile fl, String newName) {
-        setNameKeepingStorageKey(fl, newName);
-        filesRepository.save(fl);
-    }
-
-    private void setNameKeepingStorageKey(UserFile fl, String newName) {
-        if (hasContent(fl) && Algorithms.isEmpty(fl.storagename)) {
-            fl.storagename = storageFileName(fl);
-        }
-        fl.name = newName;
-    }
-
-    public String getStoredFileName(int userid, String name, String type) {
-        String nfcName = KUnicode.INSTANCE.normalizeNFC(name);
-        if (nfcName.equals(name) || !filesRepository.existsByUseridAndNameAndType(userid, name, type)) {
-            return nfcName;
-        }
-        return name;
-    }
-
-    private record UploadName(String name, boolean normalizeFileField) {}
-
-    private UploadName getUploadName(int userid, String name, String type) {
-        String storedName = getStoredFileName(userid, name, type);
-        if (storedName.equals(name) || !name.endsWith(INFO_EXT)) {
-            return new UploadName(storedName, false);
-        }
-        String fileName = removeInfoExt(name);
-        boolean nonNfcFile = getStoredFileName(userid, fileName, type).equals(fileName);
-        if (nonNfcFile && !filesRepository.existsByUseridAndNameAndType(userid, storedName, type)) {
-            return new UploadName(name, false);
-        }
-        return new UploadName(storedName, !nonNfcFile);
     }
 
     public static boolean hasContent(UserFile file) {
@@ -1000,15 +901,14 @@ public class UserdataService {
                 return ResponseEntity.badRequest().body(e.getMessage());
             }
             Long clienttime = prevFile.clienttime == null ? null : prevFile.clienttime.getTime();
-            CloudUserFilesRepository.UserFile usf = storeFile(zipFile, dev, prevFile.name,
-                    getUploadName(dev.userid, prevFile.name, type), type, clienttime);
+            CloudUserFilesRepository.UserFile usf = storeFile(zipFile, dev, prevFile.name, type, clienttime);
             return ResponseEntity.ok(gson.toJson(new UserFileNoData(usf)));
         }
     }
     
     public boolean checkIfRestoredVersionExists(String name, String type, Long updatetime, CloudUserDevicesRepository.CloudUserDevice dev) {
         UserFile file = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeGreaterThanOrderByUpdatetimeDesc(dev.userid,
-                getStoredFileName(dev.userid, name, type), type, new Date(updatetime));
+                nfcFileNameService.getStoredName(dev.userid, name, type), type, new Date(updatetime));
         return file != null;
     }
     
@@ -1093,7 +993,7 @@ public class UserdataService {
 		if (name.contains("/../")) {
 			return null; // just ../ or /.. is valid
 		}
-        name = getStoredFileName(dev.userid, sanitizeDecode(name), type);
+        name = nfcFileNameService.getStoredName(dev.userid, sanitizeDecode(name), type);
         if (updatetime != null) {
             return filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(dev.userid, name, type,
                     new Date(updatetime));
@@ -1107,7 +1007,7 @@ public class UserdataService {
             return null;
         }
         return filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeLessThanOrderByUpdatetimeDesc(dev.userid,
-                getStoredFileName(dev.userid, name, type), type, new Date(updatetime));
+                nfcFileNameService.getStoredName(dev.userid, name, type), type, new Date(updatetime));
     }
     
     public InputStream getInputStream(CloudUserFilesRepository.UserFile userFile) {
@@ -1135,37 +1035,18 @@ public class UserdataService {
 
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
-        filesRepository.lockFileNames(dev.userid);
-        String storedName = getStoredFileName(dev.userid, name, type);
-        saveDeletionMarker(storedName, type, deviceId, clienttime, dev);
-        saveOtherFormsDeletionMarkers(name, storedName, type, deviceId, clienttime, dev);
+        nfcFileNameService.lockNames(dev.userid);
+        for (String fileName : nfcFileNameService.getNamesToDelete(dev.userid, name, type)) {
+            saveDeletionMarker(fileName, type, deviceId, clienttime, dev);
+        }
     }
 
 	@Transactional
     public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
-        filesRepository.lockFileNames(dev.userid);
-        String storedName = getStoredFileName(dev.userid, oldName, type);
-        if (storedName.equals(getStoredFileName(dev.userid, newName, type))) {
-            return;
+        nfcFileNameService.lockNames(dev.userid);
+        for (String fileName : nfcFileNameService.getNamesToDeleteOnRename(dev.userid, oldName, newName, type)) {
+            saveDeletionMarker(fileName, type, null, null, dev);
         }
-        saveDeletionMarker(storedName, type, null, null, dev);
-        if (!KUnicode.INSTANCE.normalizeNFC(oldName).equals(KUnicode.INSTANCE.normalizeNFC(newName))) {
-            saveOtherFormsDeletionMarkers(oldName, storedName, type, null, null, dev);
-        }
-    }
-
-    private void saveOtherFormsDeletionMarkers(String name, String storedName, String type, Integer deviceId, Long clienttime,
-            CloudUserDevicesRepository.CloudUserDevice dev) {
-        for (String form : new HashSet<>(List.of(KUnicode.INSTANCE.normalizeNFC(name), KUnicode.INSTANCE.normalizeNFD(name)))) {
-            if (!form.equals(storedName) && isLiveFile(dev.userid, form, type)) {
-                saveDeletionMarker(form, type, deviceId, clienttime, dev);
-            }
-        }
-    }
-
-    private boolean isLiveFile(int userid, String name, String type) {
-        UserFile last = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(userid, name, type);
-        return last != null && hasContent(last);
     }
 
     private void saveDeletionMarker(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
@@ -1190,7 +1071,7 @@ public class UserdataService {
         UserFile userFile = file;
         if (updatetime != null && userFile == null) {
             userFile = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(userid,
-                    getStoredFileName(userid, fileName, fileType), fileType, new Date(updatetime));
+                    nfcFileNameService.getStoredName(userid, fileName, fileType), fileType, new Date(updatetime));
         }
         if (userFile == null) {
             throw new OsmAndPublicApiException(UserdataService.ERROR_CODE_FILE_NOT_AVAILABLE, ERROR_MESSAGE_FILE_IS_NOT_AVAILABLE);
@@ -1234,7 +1115,7 @@ public class UserdataService {
 	}
 
 	private FileVersionsForDeletion prepareVersionsForDeletion(int userid, String fileName, String fileType) {
-		String storedName = getStoredFileName(userid, fileName, fileType);
+		String storedName = nfcFileNameService.getStoredName(userid, fileName, fileType);
 		List<UserFile> primaryVersions = filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(
 				userid, storedName, fileType);
 		Map<Long, UserFile> allVersions = new LinkedHashMap<>();
@@ -1446,7 +1327,7 @@ public class UserdataService {
     }
 
     public UserFile getLastFileVersion(int id, String fileName, String fileType) {
-        return filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(id, getStoredFileName(id, fileName, fileType), fileType);
+        return filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(id, nfcFileNameService.getStoredName(id, fileName, fileType), fileType);
     }
 
 	public void updateFileSize(UserFileNoData ufnd) {

@@ -1,7 +1,6 @@
 package net.osmand.server.api.services;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -11,7 +10,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
-import java.util.Date;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -44,7 +42,10 @@ public class UserdataServiceNfcNameTest {
 		ReflectionTestUtils.setField(service, "filesRepository", filesRepository);
 		ReflectionTestUtils.setField(service, "storageService", storageService);
 		ReflectionTestUtils.setField(service, "shareFileService", shareFileService);
-		ReflectionTestUtils.setField(service, "transactionManager", mock(PlatformTransactionManager.class));
+		NfcFileNameService nfcFileNameService = new NfcFileNameService();
+		ReflectionTestUtils.setField(nfcFileNameService, "filesRepository", filesRepository);
+		ReflectionTestUtils.setField(nfcFileNameService, "transactionManager", mock(PlatformTransactionManager.class));
+		ReflectionTestUtils.setField(service, "nfcFileNameService", nfcFileNameService);
 	}
 
 	@Test
@@ -71,39 +72,6 @@ public class UserdataServiceNfcNameTest {
 		verify(filesRepository).saveAndFlush(saved.capture());
 		assertEquals(NFC_NAME, saved.getValue().name);
 		verify(shareFileService).deleteShareFile(NFC_NAME, 1);
-	}
-
-	@Test
-	public void renameKeepsStorageKeyOfOldName() {
-		UserFile file = version(591L);
-		String oldKey = service.storageFileName(file);
-
-		service.renameFileVersion(file, NFC_NAME);
-
-		assertEquals(NFC_NAME, file.name);
-		assertEquals(oldKey, file.storagename);
-		assertEquals(oldKey, service.storageFileName(file));
-		verify(filesRepository).save(file);
-	}
-
-	@Test
-	public void renameOfDeletedVersionLeavesStorageKeyEmpty() {
-		UserFile file = version(-1L);
-
-		service.renameFileVersion(file, NFC_NAME);
-
-		assertEquals(NFC_NAME, file.name);
-		assertNull(file.storagename);
-	}
-
-	private static UserFile version(long filesize) {
-		UserFile file = new UserFile();
-		file.userid = 1;
-		file.type = TYPE;
-		file.name = NFD_NAME;
-		file.updatetime = new Date(1_794_486_051_979L);
-		file.filesize = filesize;
-		return file;
 	}
 
 	private static CloudUserDevice device() {

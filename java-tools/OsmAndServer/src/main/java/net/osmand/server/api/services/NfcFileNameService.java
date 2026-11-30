@@ -1,0 +1,193 @@
+package net.osmand.server.api.services;
+
+import static net.osmand.server.api.services.UserdataService.INFO_EXT;
+import static net.osmand.server.api.services.UserdataService.INFO_FILE_FIELD;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.zip.GZIPInputStream;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+import jakarta.annotation.Nullable;
+import net.osmand.server.api.repo.CloudUserFilesRepository;
+import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
+import net.osmand.server.api.services.StorageService.InternalZipFile;
+import net.osmand.shared.util.KUnicode;
+
+/** Cloud file names in NFC. A non-NFC name is kept only while the user still has rows with it. */
+@Service
+public class NfcFileNameService {
+
+	private static final Log LOG = LogFactory.getLog(NfcFileNameService.class);
+
+	public static final int MAX_INFO_CONTENT_SIZE = 1024 * 1024;
+	private static final ObjectMapper INFO_MAPPER = new ObjectMapper();
+
+	@Autowired
+	private CloudUserFilesRepository filesRepository;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
+
+	/** Code that runs under the user name lock. */
+	public interface NameLockedAction<T> {
+		T run() throws IOException;
+	}
+
+	/** Stores an upload under the chosen name and content. */
+	public interface UploadWriter<T> {
+		T write(String name, InternalZipFile content) throws IOException;
+	}
+
+	/** nfcInfoPath: rewrite the track path inside the .info to NFC. */
+	private record UploadName(String name, boolean nfcInfoPath) {
+	}
+
+	// Requests: upload, download, delete, rename
+
+	/** NFC name, or the exact non-NFC name while rows with it exist. */
+	public String getStoredName(int userid, String name, String type) {
+		String nfcName = KUnicode.INSTANCE.normalizeNFC(name);
+		if (nfcName.equals(name) || !filesRepository.existsByUseridAndNameAndType(userid, name, type)) {
+			return nfcName;
+		}
+		return name;
+	}
+
+	/** A non-NFC name is resolved and stored under the lock, so a parallel rename cannot add a second form. */
+	public <T> T upload(int userid, String name, String type, InternalZipFile zipfile, UploadWriter<T> writer) throws IOException {
+		if (isNfc(name)) {
+			return writer.write(name, zipfile);
+		}
+		return inNameLock(userid, () -> {
+			UploadName uploadName = getUploadName(userid, name, type);
+			InternalZipFile content = uploadName.nfcInfoPath() ? getNfcInfoZipFile(zipfile, uploadName.name(), userid) : zipfile;
+			return writer.write(uploadName.name(), content);
+		});
+	}
+
+	/** Stored name plus every other live form, so the deleted file does not come back. */
+	public List<String> getNamesToDelete(int userid, String name, String type) {
+		return getNamesToDelete(userid, name, getStoredName(userid, name, type), type);
+	}
+
+	/** Nothing if both names lead to one file; only the old form if they differ in form only. */
+	public List<String> getNamesToDeleteOnRename(int userid, String oldName, String newName, String type) {
+		String storedName = getStoredName(userid, oldName, type);
+		if (storedName.equals(getStoredName(userid, newName, type))) {
+			return List.of();
+		}
+		if (KUnicode.INSTANCE.normalizeNFC(oldName).equals(KUnicode.INSTANCE.normalizeNFC(newName))) {
+			return List.of(storedName);
+		}
+		return getNamesToDelete(userid, oldName, storedName, type);
+	}
+
+	/** Per-user lock until the transaction ends: uploads, deletions and fix-nfc-names wait for each other. */
+	public void lockNames(int userid) {
+		filesRepository.lockFileNames(userid);
+	}
+
+	private UploadName getUploadName(int userid, String name, String type) {
+		String storedName = getStoredName(userid, name, type);
+		if (storedName.equals(name) || !name.endsWith(INFO_EXT)) {
+			return new UploadName(storedName, false);
+		}
+		return getNewInfoUploadName(userid, name, storedName, type);
+	}
+
+	/** A new non-NFC .info follows the form of its track, unless an NFC .info already exists. */
+	private UploadName getNewInfoUploadName(int userid, String name, String nfcName, String type) {
+		String trackName = UserdataService.removeInfoExt(name);
+		boolean trackKeepsNonNfcName = getStoredName(userid, trackName, type).equals(trackName);
+		if (!trackKeepsNonNfcName) {
+			return new UploadName(nfcName, true);
+		}
+		boolean nfcInfoExists = filesRepository.existsByUseridAndNameAndType(userid, nfcName, type);
+		return new UploadName(nfcInfoExists ? nfcName : name, false);
+	}
+
+	/** Content over 1 MB or not JSON is kept as is. */
+	private InternalZipFile getNfcInfoZipFile(InternalZipFile zipfile, String name, int userid) throws IOException {
+		byte[] content;
+		try (InputStream in = new GZIPInputStream(zipfile.getInputStream())) {
+			content = in.readNBytes(MAX_INFO_CONTENT_SIZE + 1);
+		}
+		if (content.length > MAX_INFO_CONTENT_SIZE) {
+			LOG.warn(String.format("Kept .info JSON over %d bytes as is for user %d, file %s", MAX_INFO_CONTENT_SIZE, userid, name));
+			return zipfile;
+		}
+		byte[] nfcContent = getNfcInfoContent(content, userid, name);
+		return nfcContent == null ? zipfile : InternalZipFile.buildFromBytes(nfcContent);
+	}
+
+	private List<String> getNamesToDelete(int userid, String name, String storedName, String type) {
+		List<String> names = new ArrayList<>();
+		names.add(storedName);
+		for (String form : new LinkedHashSet<>(List.of(KUnicode.INSTANCE.normalizeNFC(name), KUnicode.INSTANCE.normalizeNFD(name)))) {
+			if (!form.equals(storedName) && isLiveFile(userid, form, type)) {
+				names.add(form);
+			}
+		}
+		return names;
+	}
+
+	private boolean isLiveFile(int userid, String name, String type) {
+		UserFile last = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(userid, name, type);
+		return last != null && UserdataService.hasContent(last);
+	}
+
+	// Also used by fix-nfc-names
+
+	public static boolean isNfc(String name) {
+		return KUnicode.INSTANCE.normalizeNFC(name).equals(name);
+	}
+
+	/** Runs the action in a transaction that holds the user lock. */
+	public <T> T inNameLock(int userid, NameLockedAction<T> action) throws IOException {
+		try {
+			return new TransactionTemplate(transactionManager).execute(status -> {
+				lockNames(userid);
+				try {
+					return action.run();
+				} catch (IOException e) {
+					throw new UncheckedIOException(e);
+				}
+			});
+		} catch (UncheckedIOException e) {
+			throw e.getCause();
+		}
+	}
+
+	/** .info JSON with the track path in NFC; null if the path is already NFC or the JSON is broken. */
+	@Nullable
+	public static byte[] getNfcInfoContent(byte[] content, int userid, String name) {
+		try {
+			JsonNode json = INFO_MAPPER.readTree(content);
+			String path = json.path(INFO_FILE_FIELD).textValue();
+			String nfcPath = path == null ? null : KUnicode.INSTANCE.normalizeNFC(path);
+			if (nfcPath == null || nfcPath.equals(path)) {
+				return null;
+			}
+			((ObjectNode) json).put(INFO_FILE_FIELD, nfcPath);
+			return UserdataService.writeInfoJson(json);
+		} catch (IOException e) {
+			LOG.warn(String.format("Kept .info JSON as is for user %d, file %s: %s", userid, name, e.getMessage()));
+			return null;
+		}
+	}
+}

@@ -2,7 +2,6 @@ package net.osmand.server.api.operation.impl;
 
 import java.io.EOFException;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -18,18 +17,18 @@ import jakarta.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import net.osmand.server.api.operation.AdminOperation;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFileNoData;
 import net.osmand.server.api.repo.CloudUsersRepository;
+import net.osmand.server.api.services.NfcFileNameService;
 import net.osmand.server.api.services.ShareFileService;
 import net.osmand.server.api.services.StorageService;
 import net.osmand.server.api.services.UserdataService;
 import net.osmand.shared.util.KUnicode;
+import net.osmand.util.Algorithms;
 
 /** Renames Cloud file names to NFC. */
 @Component
@@ -39,22 +38,23 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 	private static final Logger LOG = LoggerFactory.getLogger(FixNfcNamesOperation.class);
 
 	private final ShareFileService shareFileService;
-	private final TransactionTemplate transaction;
+	private final NfcFileNameService nfcFileNameService;
 	private final Set<Long> filesWithBothForms = ConcurrentHashMap.newKeySet();
 
 	public FixNfcNamesOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 								UserdataService userdataService, StorageService storageService,
-								ShareFileService shareFileService, PlatformTransactionManager transactionManager) {
+								ShareFileService shareFileService, NfcFileNameService nfcFileNameService) {
 		super(usersRepository, filesRepository, userdataService, storageService);
 		this.shareFileService = shareFileService;
-		this.transaction = new TransactionTemplate(transactionManager);
+		this.nfcFileNameService = nfcFileNameService;
 	}
 
 	@Override
 	protected boolean accepts(String name) {
-		return name != null && !name.equals(KUnicode.INSTANCE.normalizeNFC(name));
+		return name != null && !NfcFileNameService.isNfc(name);
 	}
 
+	/** One entry per name, deleted names included. */
 	@Override
 	protected List<UserFileNoData> listFiles(int userId, Params params) {
 		List<UserFileNoData> result = new ArrayList<>();
@@ -68,7 +68,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 	}
 
 	@Override
-	protected boolean fix(UserFile file, Params params) {
+	protected boolean fix(UserFile file, Params params) throws IOException {
 		String newName = KUnicode.INSTANCE.normalizeNFC(file.name);
 		boolean bothForms;
 		if (isTest(params)) {
@@ -76,14 +76,8 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		} else {
 			Map<UserFile, byte[]> oldContent = new HashMap<>();
 			try {
-				bothForms = Boolean.TRUE.equals(transaction.execute(status -> {
-					try {
-						return renameToNfc(file, newName, oldContent);
-					} catch (IOException e) {
-						throw new UncheckedIOException(e);
-					}
-				}));
-			} catch (RuntimeException e) {
+				bothForms = nfcFileNameService.inNameLock(file.userid, () -> renameToNfc(file, newName, oldContent));
+			} catch (IOException | RuntimeException e) {
 				restoreContent(oldContent);
 				throw e;
 			}
@@ -94,6 +88,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		return true;
 	}
 
+	/** Writes the NFC track path into every .info version; old content goes to oldContent for rollback. */
 	private void saveNfcInfoContent(List<UserFile> versions, Map<UserFile, byte[]> oldContent) throws IOException {
 		for (int i = versions.size() - 1; i >= 0; i--) {
 			UserFile v = versions.get(i);
@@ -101,12 +96,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 				continue;
 			}
 			byte[] content = readInfoContent(v);
-			byte[] nfcContent = null;
-			try {
-				nfcContent = content == null ? null : UserdataService.getNfcInfoContent(content);
-			} catch (IOException e) {
-				logKeptInfoContent(v, e.getMessage());
-			}
+			byte[] nfcContent = content == null ? null : NfcFileNameService.getNfcInfoContent(content, v.userid, v.name);
 			if (nfcContent != null) {
 				oldContent.put(v, content);
 				save(v, nfcContent);
@@ -114,10 +104,11 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		}
 	}
 
+	/** Null for content over 1 MB, missing or broken: such a version is kept as is. */
 	@Nullable
 	private byte[] readInfoContent(UserFile v) throws IOException {
-		if (v.filesize > UserdataService.MAX_INFO_CONTENT_SIZE) {
-			logKeptInfoContent(v, "over " + UserdataService.MAX_INFO_CONTENT_SIZE + " bytes");
+		if (v.filesize > NfcFileNameService.MAX_INFO_CONTENT_SIZE) {
+			logKeptInfoContent(v, "over " + NfcFileNameService.MAX_INFO_CONTENT_SIZE + " bytes");
 			return null;
 		}
 		byte[] content;
@@ -137,6 +128,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		LOG.warn("Keeping .info content as is: id={}, userid={}, name={}: {}", v.id, v.userid, v.name, reason);
 	}
 
+	/** Storage is outside the transaction, so a failed rename puts the old .info content back by hand. */
 	private void restoreContent(Map<UserFile, byte[]> oldContent) {
 		for (Map.Entry<UserFile, byte[]> entry : oldContent.entrySet()) {
 			UserFile v = entry.getKey();
@@ -148,8 +140,8 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		}
 	}
 
+	/** Moves all versions, the .info track path and the share link to NFC; true if the NFC form already existed. */
 	private boolean renameToNfc(UserFile file, String newName, Map<UserFile, byte[]> oldContent) throws IOException {
-		filesRepository.lockFileNames(file.userid);
 		List<UserFile> versions = getVersions(file, file.name);
 		boolean infoFile = file.name.endsWith(UserdataService.INFO_EXT);
 		saveNfcInfoContent(infoFile ? versions : getVersions(file, newName + UserdataService.INFO_EXT), oldContent);
@@ -158,17 +150,27 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		filesRepository.deleteAll(staleDeletions);
 		for (UserFile v : versions) {
 			if (!staleDeletions.contains(v)) {
-				userdataService.renameFileVersion(v, newName);
+				renameKeepingStorageKey(v, newName);
 			}
 		}
 		shareFileService.renameShareFile(file.name, newName, file.userid);
 		return !nfcVersions.isEmpty();
 	}
 
+	/** The storage key is built from the name, so the old key is saved before the rename. */
+	private void renameKeepingStorageKey(UserFile v, String newName) {
+		if (UserdataService.hasContent(v) && Algorithms.isEmpty(v.storagename)) {
+			v.storagename = userdataService.storageFileName(v);
+		}
+		v.name = newName;
+		filesRepository.save(v);
+	}
+
 	private List<UserFile> getVersions(UserFile file, String name) {
 		return filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(file.userid, name, file.type);
 	}
 
+	/** With both forms: deletion markers newer than the newest live version, unless both forms are deleted. */
 	private List<UserFile> getStaleDeletions(List<UserFile> versions, List<UserFile> nfcVersions) {
 		if (versions.isEmpty() || nfcVersions.isEmpty()) {
 			return List.of();
