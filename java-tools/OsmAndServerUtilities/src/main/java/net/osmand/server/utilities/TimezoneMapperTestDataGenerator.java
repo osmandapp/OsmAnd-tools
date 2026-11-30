@@ -39,7 +39,7 @@ public class TimezoneMapperTestDataGenerator {
 
 	public static final String ALIASES_FILE = "TimezoneMapperAliases.json.gz";
 	public static final String IANA_FILE = "TimezoneMapperIANA.json.gz";
-	public static final String CITIES_FILE = "TimezoneMapperBasemapCities.json.gz";
+	public static final String CITIES_FILE = "TimezoneMapperBasemap.json.gz";
 	private static final String IANA_SOURCE = "https://raw.githubusercontent.com/eggert/tz/";
 	private static final String BASEMAP = "World_basemap_2.obf";
 	private static final String BASEMAP_HINT =
