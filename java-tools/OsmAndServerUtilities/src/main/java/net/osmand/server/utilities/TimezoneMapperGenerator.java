@@ -47,7 +47,6 @@ public class TimezoneMapperGenerator {
 	private static final String SOURCE_URL =
 			"https://github.com/evansiroky/timezone-boundary-builder/releases/download/";
 	private static final String ASSET = "timezones.geojson.zip";
-	static final String JAVA_FILE = TimezoneMapper.class.getSimpleName() + ".java";
 	private static final HttpClient HTTP = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
 			.connectTimeout(Duration.ofSeconds(30)).build();
 	private static final double METRES_PER_DEGREE = Math.PI * 6371000 / 180;
@@ -101,7 +100,8 @@ public class TimezoneMapperGenerator {
 					For Java, replace the reviewed mapper source in OsmAndServerUtilities.
 					Rebuild the utilities JAR, regenerate .json.gz test data with generate-timezone-test-data,
 					and run TimezoneMapperTest to verify the updated mapper and resources.
-					""".formatted(JAVA_FILE, OutputFormat.KOTLIN.sourceFileName(), OutputFormat.CPP.sourceFileName()));
+					""".formatted(OutputFormat.JAVA.sourceFileName(), OutputFormat.KOTLIN.sourceFileName(),
+							OutputFormat.CPP.sourceFileName()));
 			return;
 		}
 		TimezoneBoundaryRelease release = fetchBoundaryRelease(opts.getOrDefault("--release", "latest"));
@@ -600,12 +600,16 @@ public class TimezoneMapperGenerator {
 
 	private static void writeRing(Coordinate[] points, BufferedWriter writer, OutputFormat format) throws IOException {
 		writer.write(format == OutputFormat.KOTLIN ? "floatArrayOf(" : "new float[] {");
+		writeRingCoordinates(points, writer);
+		writer.write(format == OutputFormat.KOTLIN ? ")" : "}");
+	}
+
+	static void writeRingCoordinates(Coordinate[] points, BufferedWriter writer) throws IOException {
 		for (int i = 0; i < points.length - 1; i++) {
 			if (i > 0) writer.write(", ");
 			writer.write((float) (Math.round(points[i].y * 1e6) / 1e6) + "f, "
 					+ (float) (Math.round(points[i].x * 1e6) / 1e6) + "f");
 		}
-		writer.write(format == OutputFormat.KOTLIN ? ")" : "}");
 	}
 
 	static class Shape {

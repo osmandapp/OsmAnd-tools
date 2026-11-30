@@ -88,11 +88,7 @@ public final class TimezoneMapperCppHelper {
 					Coordinate[] points = (ring == 0 ? polygon.getExteriorRing()
 							: polygon.getInteriorRingN(ring - 1)).getCoordinates();
 					writer.write("\tstatic constexpr float POINTS_" + i + "_" + ring + "[] = {");
-					for (int p = 0; p < points.length - 1; p++) {
-						if (p > 0) writer.write(", ");
-						writer.write((float) (Math.round(points[p].y * 1e6) / 1e6) + "f, "
-								+ (float) (Math.round(points[p].x * 1e6) / 1e6) + "f");
-					}
+					TimezoneMapperGenerator.writeRingCoordinates(points, writer);
 					writer.write("};\n");
 				}
 				writer.write("\tstatic constexpr Ring RINGS_" + i + "[] = {\n");
