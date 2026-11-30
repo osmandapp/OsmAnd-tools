@@ -38,10 +38,10 @@ import com.google.gson.Gson;
 import com.vividsolutions.jts.geom.Geometry;
 
 import net.osmand.Location;
+import net.osmand.MainUtilities;
 import net.osmand.binary.BinaryVectorTileReader;
 import net.osmand.data.GeometryTile;
 import net.osmand.data.LatLon;
-import net.osmand.server.ServerUtilities;
 import net.osmand.util.Algorithms;
 import net.osmand.util.MapUtils;
 
@@ -77,7 +77,7 @@ public class PlacesService {
 	@Autowired
 	public PlacesService(RestTemplateBuilder builder) {
 		this.restTemplate = builder.requestFactory(HttpComponentsClientHttpRequestFactory.class)
-				.defaultHeader(HttpHeaders.USER_AGENT, ServerUtilities.USER_AGENT)
+				.defaultHeader(HttpHeaders.USER_AGENT, MainUtilities.USER_AGENT)
 				.setConnectTimeout(Duration.ofMillis(TIMEOUT))
 				.setReadTimeout(Duration.ofMillis(TIMEOUT))
 				.build();

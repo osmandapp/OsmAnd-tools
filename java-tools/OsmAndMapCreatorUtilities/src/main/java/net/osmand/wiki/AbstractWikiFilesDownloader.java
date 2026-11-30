@@ -1,5 +1,6 @@
 package net.osmand.wiki;
 
+import net.osmand.MainUtilities;
 import net.osmand.PlatformUtil;
 import net.osmand.util.Algorithms;
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream;
@@ -38,7 +39,6 @@ public abstract class AbstractWikiFilesDownloader {
 	private String destFolder;
 	private Instant nextTimestamp;
 	private boolean removeTimestampAfterUpdate;
-	public final String USER_AGENT = "OsmAnd-Bot/1.0 (+https://osmand.net; support@osmand.net) OsmAndJavaServer/1.0";
 	private static final String TIMESTAMP_FILE = "timestamp.txt";
 	private static final int INITIAL_WAIT_TIME_MS = 1000;
 	private static final int MAX_RETRIES = 5;
@@ -288,7 +288,7 @@ public abstract class AbstractWikiFilesDownloader {
 		while (true) {
 			attempt++;
 			HttpURLConnection connection = (HttpURLConnection) new URL(urlString).openConnection();
-			connection.setRequestProperty("User-Agent", USER_AGENT);
+			connection.setRequestProperty("User-Agent", MainUtilities.USER_AGENT);
 			connection.setConnectTimeout(CONNECT_TIMEOUT);
 			connection.setReadTimeout(READ_TIMEOUT);
 

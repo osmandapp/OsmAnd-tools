@@ -36,8 +36,8 @@ import com.vividsolutions.jts.geom.LinearRing;
 import com.vividsolutions.jts.geom.Polygon;
 import com.vividsolutions.jts.precision.EnhancedPrecisionOp;
 
+import net.osmand.MainUtilities;
 import net.osmand.MainUtilities.CommandLineOpts;
-import net.osmand.server.ServerUtilities;
 
 /** Generates a standalone mapper using Tim Cooper's simplification and KD-tree approach. */
 public class TimezoneMapperGenerator {
@@ -160,7 +160,7 @@ public class TimezoneMapperGenerator {
 	}
 
 	static <T> T fetch(URI uri, HttpResponse.BodyHandler<T> handler) throws IOException, InterruptedException {
-		HttpRequest request = HttpRequest.newBuilder(uri).header("User-Agent", ServerUtilities.USER_AGENT)
+		HttpRequest request = HttpRequest.newBuilder(uri).header("User-Agent", MainUtilities.USER_AGENT)
 				.timeout(Duration.ofMinutes(10)).build();
 		HttpResponse<T> response;
 		try {

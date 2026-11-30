@@ -21,9 +21,6 @@ import net.osmand.server.utilities.WikidataUtilities;
 
 public class ServerUtilities {
 
-	public static final String USER_AGENT =
-			"OsmAnd-Bot/1.0 (+https://osmand.net; support@osmand.net) OsmAndJavaServer/1.0";
-
 	public static void main(String[] args) throws Exception {
 		if (args.length == 0) {
 			System.out.println("Usage: utilities.sh <command> [options]");

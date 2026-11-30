@@ -38,9 +38,9 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
+import net.osmand.MainUtilities;
 import net.osmand.data.LatLon;
 import net.osmand.server.DatasourceConfiguration;
-import net.osmand.server.ServerUtilities;
 import net.osmand.server.controllers.pub.GeojsonClasses.Feature;
 import net.osmand.server.controllers.pub.GeojsonClasses.FeatureCollection;
 import net.osmand.server.controllers.pub.GeojsonClasses.Geometry;
@@ -160,7 +160,7 @@ public class WikiService {
 			URL url = new URL(urlStr);
 			connection = (HttpURLConnection) url.openConnection();
 			connection.setRequestMethod("GET");
-			connection.setRequestProperty("User-Agent", ServerUtilities.USER_AGENT);
+			connection.setRequestProperty("User-Agent", MainUtilities.USER_AGENT);
 			
 			int responseCode = connection.getResponseCode();
 			String rawData;
