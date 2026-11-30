@@ -1,6 +1,6 @@
 processResources {
 	from("../../../resources") {
-		include "test-resources/tz/TimezoneMapper*.json"
+		include "test-resources/tz/TimezoneMapper*.json.gz"
 	}
 }
 

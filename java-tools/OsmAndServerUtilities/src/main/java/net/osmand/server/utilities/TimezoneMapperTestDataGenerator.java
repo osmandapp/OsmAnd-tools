@@ -4,6 +4,8 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
 import java.io.RandomAccessFile;
 import java.net.URI;
 import java.net.http.HttpResponse;
@@ -18,6 +20,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 import java.util.function.BiFunction;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -33,16 +37,16 @@ import net.osmand.osm.PoiCategory;
 /** Generates reference test data and provides shared timezone checks. */
 public class TimezoneMapperTestDataGenerator {
 
-	public static final String ALIASES_FILE = "TimezoneMapperAliases.json";
-	public static final String IANA_FILE = "TimezoneMapperIANA.json";
-	public static final String CITIES_FILE = "TimezoneMapperBasemapCities.json";
+	public static final String ALIASES_FILE = "TimezoneMapperAliases.json.gz";
+	public static final String IANA_FILE = "TimezoneMapperIANA.json.gz";
+	public static final String CITIES_FILE = "TimezoneMapperBasemapCities.json.gz";
 	private static final String IANA_SOURCE = "https://raw.githubusercontent.com/eggert/tz/";
 	private static final String BASEMAP = "World_basemap_2.obf";
 	private static final String BASEMAP_HINT =
 			"Specify --basemap=/path/to/" + BASEMAP + " or set OBF_LOCATION=/path/to/maps.";
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
-	/** Generates JSON files in --output (default: current working directory). */
+	/** Generates gzip-compressed JSON files in --output (default: current working directory). */
 	public static void main(String[] args) throws Exception {
 		CommandLineOpts opts = new CommandLineOpts(args);
 		if (opts.getBoolean("--help")) {
@@ -50,6 +54,7 @@ public class TimezoneMapperTestDataGenerator {
 					Usage: utilities.sh generate-timezone-test-data [options]
 
 					Generates IANA timezone aliases/reference points and basemap city test data.
+					Writes deterministic UTF-8 JSON compressed as .json.gz.
 					Basemap expectations use the current TimezoneMapper compiled into this JAR.
 					Rebuild this JAR first to use a changed mapper.
 
@@ -64,7 +69,7 @@ public class TimezoneMapperTestDataGenerator {
 					  %s
 					  %s
 
-					Review the generated JSON files and copy them to resources/test-resources/tz/.
+					Review the generated .json.gz files and copy them to resources/test-resources/tz/.
 					Rebuild and run TimezoneMapperTest to verify the updated resources.
 					""".formatted(BASEMAP, ALIASES_FILE, IANA_FILE, CITIES_FILE));
 			return;
@@ -100,9 +105,13 @@ public class TimezoneMapperTestDataGenerator {
 
 	private static JsonObject readResource(String filename) throws IOException {
 		String resource = "/test-resources/tz/" + filename;
-		try (InputStream input = TimezoneMapperTestDataGenerator.class.getResourceAsStream(resource);
-				InputStreamReader reader = new InputStreamReader(
-						Objects.requireNonNull(input, resource), StandardCharsets.UTF_8)) {
+		return readGzipJson(Objects.requireNonNull(
+				TimezoneMapperTestDataGenerator.class.getResourceAsStream(resource), resource));
+	}
+
+	static JsonObject readGzipJson(InputStream input) throws IOException {
+		try (input; InputStreamReader reader = new InputStreamReader(
+				new GZIPInputStream(input), StandardCharsets.UTF_8)) {
 			return GSON.fromJson(reader, JsonObject.class);
 		}
 	}
@@ -248,15 +257,17 @@ public class TimezoneMapperTestDataGenerator {
 	public record TimezoneTestData(JsonObject aliases, JsonObject iana, JsonObject cities) {
 		public void writeJsonFiles(Path directory) throws IOException {
 			Files.createDirectories(directory);
-			writeJson(directory.resolve(ALIASES_FILE), aliases);
-			writeJson(directory.resolve(IANA_FILE), iana);
-			writeJson(directory.resolve(CITIES_FILE), cities);
+			writeGzipJson(directory.resolve(ALIASES_FILE), aliases);
+			writeGzipJson(directory.resolve(IANA_FILE), iana);
+			writeGzipJson(directory.resolve(CITIES_FILE), cities);
 			System.out.println("Generated " + ALIASES_FILE + ", " + IANA_FILE + ", " + CITIES_FILE);
 		}
 	}
 
-	private static void writeJson(Path output, JsonObject data) throws IOException {
-		try (BufferedWriter writer = Files.newBufferedWriter(output, StandardCharsets.UTF_8)) {
+	private static void writeGzipJson(Path output, JsonObject data) throws IOException {
+		try (OutputStream stream = Files.newOutputStream(output);
+				BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(
+						new GZIPOutputStream(stream), StandardCharsets.UTF_8))) {
 			GSON.toJson(data, writer);
 			writer.write('\n');
 		}

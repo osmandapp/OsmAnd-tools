@@ -45,6 +45,7 @@ public class TimezoneMapperValidator {
 					Usage: utilities.sh validate-timezone-mapper [options]
 
 					Requires JDK 17+ with javac; Kotlin needs kotlinc, C++ needs clang++ in PATH.
+					Embedded test resources and exported test files use gzip-compressed JSON (.json.gz).
 					C++ sources use C++14. Steps:
 					  1. Download the selected timezone-boundary-builder release, generate and
 					     compile the JVM mapper in an isolated class loader.
@@ -57,14 +58,14 @@ public class TimezoneMapperValidator {
 					     For C++, embed these cases in a temporary C++ test, compile with clang++ and run it.
 					  4. Java/Kotlin only: check the release mapper against the embedded JSON.
 					  5. Java only: check the current mapper from this JAR against the release JSON.
-					  6. With --output, keep the release source and all three JSON files,
+					  6. With --output, keep the release source and all three .json.gz files,
 					     including when checks fail, for review and updating the repository.
 
 					Options:
 					  --release=TAG   timezone-boundary-builder release (default: latest).
 					  --format=TYPE   Mapper format: java, kotlin or cpp (default: java).
 					  --basemap=FILE  World basemap OBF (default: found in OBF_LOCATION).
-					  --output=DIR    Save release source and JSON (default: no files kept).
+					  --output=DIR    Save release source and .json.gz test data (default: no files kept).
 					  --help          Show this help.
 
 					Runs checks 3-5 for Java, 3-4 for Kotlin, and only 3 for C++.
@@ -73,7 +74,7 @@ public class TimezoneMapperValidator {
 					Saved files: %s, %s or %s, plus %s, %s, %s.
 					For Java, replace the reviewed mapper source in OsmAndServerUtilities.
 					For Kotlin/C++, review the generated source before integrating it;
-					copy reviewed JSON files to resources/test-resources/tz/.
+					copy reviewed .json.gz files to resources/test-resources/tz/.
 					Rebuild and run TimezoneMapperTest after updating the repository.
 					Temporary sources, JAR and C++ executable are always removed.
 					""".formatted(OutputFormat.JAVA.sourceFileName(), OutputFormat.KOTLIN.sourceFileName(),

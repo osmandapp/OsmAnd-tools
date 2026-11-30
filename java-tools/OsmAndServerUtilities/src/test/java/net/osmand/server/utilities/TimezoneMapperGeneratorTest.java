@@ -1,5 +1,8 @@
 package net.osmand.server.utilities;
 
+import static net.osmand.server.utilities.TimezoneMapperTestDataGenerator.ALIASES_FILE;
+import static net.osmand.server.utilities.TimezoneMapperTestDataGenerator.CITIES_FILE;
+import static net.osmand.server.utilities.TimezoneMapperTestDataGenerator.IANA_FILE;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -11,6 +14,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -49,6 +53,24 @@ public class TimezoneMapperGeneratorTest {
 	@Test
 	public void cppGenerationIsByteIdenticalForTheSameData() throws Exception {
 		assertByteIdenticalGeneration(OutputFormat.CPP);
+	}
+
+	@Test
+	public void gzipTestDataIsByteIdenticalAndPreservesJson() throws Exception {
+		TimezoneTestData data = data("Europe/Paris");
+		data.aliases().addProperty("Europe/Kiev", "Europe/Kyiv");
+		data.iana().getAsJsonArray("cases").get(0).getAsJsonObject().addProperty("city", "Париж");
+		Path first = temporary.newFolder("first").toPath();
+		Path second = temporary.newFolder("second").toPath();
+		data.writeJsonFiles(first);
+		data.writeJsonFiles(second);
+		for (var entry : Map.of(ALIASES_FILE, data.aliases(), IANA_FILE, data.iana(),
+				CITIES_FILE, data.cities()).entrySet()) {
+			Path compressed = first.resolve(entry.getKey());
+			assertArrayEquals(Files.readAllBytes(compressed), Files.readAllBytes(second.resolve(entry.getKey())));
+			assertEquals(entry.getValue(),
+					TimezoneMapperTestDataGenerator.readGzipJson(Files.newInputStream(compressed)));
+		}
 	}
 
 	@Test
@@ -116,10 +138,10 @@ public class TimezoneMapperGeneratorTest {
 			assertTrue(summary.contains("update the repository"));
 			assertArrayEquals(Files.readAllBytes(source),
 					Files.readAllBytes(output.resolve(TimezoneMapperGenerator.JAVA_FILE)));
-			assertEquals(releaseData.cities(), new Gson().fromJson(
-					Files.readString(output.resolve(TimezoneMapperTestDataGenerator.CITIES_FILE)), JsonObject.class));
-			assertTrue(Files.isRegularFile(output.resolve(TimezoneMapperTestDataGenerator.ALIASES_FILE)));
-			assertTrue(Files.isRegularFile(output.resolve(TimezoneMapperTestDataGenerator.IANA_FILE)));
+			assertEquals(releaseData.cities(), TimezoneMapperTestDataGenerator.readGzipJson(
+					Files.newInputStream(output.resolve(CITIES_FILE))));
+			assertTrue(Files.isRegularFile(output.resolve(ALIASES_FILE)));
+			assertTrue(Files.isRegularFile(output.resolve(IANA_FILE)));
 			try (var files = Files.list(output)) {
 				assertEquals(4, files.count());
 			}

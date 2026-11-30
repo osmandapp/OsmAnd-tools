@@ -99,7 +99,7 @@ public class TimezoneMapperGenerator {
 
 					Validate the selected format using validate-timezone-mapper --format=TYPE.
 					For Java, replace the reviewed mapper source in OsmAndServerUtilities.
-					Rebuild the utilities JAR, regenerate JSON with generate-timezone-test-data,
+					Rebuild the utilities JAR, regenerate .json.gz test data with generate-timezone-test-data,
 					and run TimezoneMapperTest to verify the updated mapper and resources.
 					""".formatted(JAVA_FILE, OutputFormat.KOTLIN.sourceFileName(), OutputFormat.CPP.sourceFileName()));
 			return;
