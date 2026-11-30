@@ -826,7 +826,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         Map<String, String> nodeTags = new LinkedHashMap<>(tags);
         nodeTags.remove(OSMTagKey.TYPE.getValue());
         nodeTags.remove(OSMTagKey.NATURAL.getValue());
-        long assignedId = assignIdBasedOnOriginalSplit(EntityId.valueOf(e));
+        // the id the island multipolygon would get: it decodes back to the relation, and an OsmAnd Live diff
+        // replaces the island area of an older map by this point
+        long assignedId = assignIdForMultipolygon(e);
         for (int level = 0; level < mapZooms.size(); level++) {
             processMainEntity(node, e.getId(), assignedId, level, nodeTags, icc);
         }
