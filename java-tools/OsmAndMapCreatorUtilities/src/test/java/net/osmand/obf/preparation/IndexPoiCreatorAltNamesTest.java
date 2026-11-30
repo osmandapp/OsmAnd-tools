@@ -22,7 +22,7 @@ import net.osmand.binary.BinaryMapPoiReaderAdapter.PoiSubType;
 import net.osmand.util.Algorithms;
 
 /**
- * Alternative names of brand values written by the OBF writer: an OBF is generated from a few POIs and the
+ * Alternative names of brand values written by the OBF writer: an OBF is generated from 47 POIs and the
  * "wikidata id;alternative names" of each top_index_brand value is read back as the apps read it.
  */
 public class IndexPoiCreatorAltNamesTest {
@@ -56,21 +56,28 @@ public class IndexPoiCreatorAltNamesTest {
 				"name", "Беларусбанк", "name:ru", "Банкомат", "name:en", "Belarusbank");
 		poi(osm, 1, "amenity", "atm", "brand", "Беларусбанк", "brand:wikidata", "Q1997334",
 				"name:ru", "Банкомат", "name:be", "Банкамат");
-		// Wildberries: a pick-up point inside a bank carries the bank name
-		poi(osm, 6, "shop", "outpost", "brand", "Wildberries", "brand:wikidata", "Q24933714",
-				"name", "Wildberries", "name:ru", "Вайлдберриз");
-		poi(osm, 1, "shop", "outpost", "brand", "Wildberries", "brand:wikidata", "Q24933714",
-				"name", "Wildberries", "name:ru", "Белагропромбанк");
+		// Sparkasse: the same with German ATMs
+		poi(osm, 8, "amenity", "atm", "brand", "Sparkasse", "brand:wikidata", "Q13601825",
+				"name", "Sparkasse", "name:de", "Sparkasse", "name:en", "Sparkasse");
+		poi(osm, 2, "amenity", "atm", "brand", "Sparkasse", "brand:wikidata", "Q13601825",
+				"name", "Sparkasse", "name:de", "Geldautomat");
+		// PostNL: a point inside a Bruna shop carries the shop name
+		poi(osm, 6, "amenity", "post_office", "brand", "PostNL", "brand:wikidata", "Q5921598",
+				"name", "PostNL", "name:nl", "PostNL");
+		poi(osm, 1, "amenity", "post_office", "brand", "PostNL", "brand:wikidata", "Q5921598",
+				"name", "PostNL", "name:nl", "Bruna");
 		// Белпошта: Почта is a part of the value, not its spelling
 		poi(osm, 5, "amenity", "post_office", "brand", "Белпошта", "brand:wikidata", "Q2662336",
 				"name", "Белпошта", "name:ru", "Белпочта", "name:en", "Belposhta");
 		poi(osm, 1, "amenity", "post_office", "brand", "Белпошта", "brand:wikidata", "Q2662336",
 				"name", "Белпошта", "name:ru", "Почта");
-		// Zara: a transliteration of the value on 1 POI stays
-		poi(osm, 6, "shop", "clothes", "brand", "Zara", "brand:wikidata", "Q147662", "name", "Zara", "name:ru", "Zara");
-		poi(osm, 1, "shop", "clothes", "brand", "Zara", "brand:wikidata", "Q147662", "name", "Zara", "name:ru", "Зара");
+		// Åhléns: the Swedish name without diacritics on 1 POI stays
+		poi(osm, 6, "shop", "department_store", "brand", "Åhléns", "brand:wikidata", "Q270851",
+				"name", "Åhléns", "name:en", "Åhléns");
+		poi(osm, 1, "shop", "department_store", "brand", "Åhléns", "brand:wikidata", "Q270851",
+				"name", "Åhléns", "name:en", "Ahlens");
 		// no brand:wikidata: no alternative names
-		poi(osm, 5, "shop", "convenience", "brand", "Родны кут", "name", "Родны кут", "name:ru", "Родной угол");
+		poi(osm, 5, "shop", "bakery", "brand", "Bakker Bart", "name", "Bakker Bart", "name:en", "Baker Bart");
 		osm.append("</osm>\n");
 
 		dir = Files.createTempDirectory("alt-names").toFile();
@@ -122,8 +129,13 @@ public class IndexPoiCreatorAltNamesTest {
 	}
 
 	@Test
-	public void otherBrandIsDropped() {
-		assertEquals("Q24933714;Вайлдберриз", brandNames.get("Wildberries"));
+	public void germanGenericWordOfTwoPoisIsDropped() {
+		assertEquals("Q13601825", brandNames.get("Sparkasse"));
+	}
+
+	@Test
+	public void otherShopIsDropped() {
+		assertEquals("Q5921598", brandNames.get("PostNL"));
 	}
 
 	@Test
@@ -132,17 +144,17 @@ public class IndexPoiCreatorAltNamesTest {
 	}
 
 	@Test
-	public void transliterationIsKept() {
-		assertEquals("Q147662;Зара", brandNames.get("Zara"));
+	public void spellingWithoutDiacriticsIsKept() {
+		assertEquals("Q270851;Ahlens", brandNames.get("Åhléns"));
 	}
 
 	@Test
 	public void valueWithoutWikidataHasNoAltNames() {
-		assertEquals("", brandNames.get("Родны кут"));
+		assertEquals("", brandNames.get("Bakker Bart"));
 	}
 
 	@Test
 	public void allBrandValuesAreWritten() {
-		assertEquals(Set.of("Wildberries", "Zara", "Беларусбанк", "Белпошта", "Родны кут"), brandNames.keySet());
+		assertEquals(Set.of("Bakker Bart", "PostNL", "Sparkasse", "Åhléns", "Беларусбанк", "Белпошта"), brandNames.keySet());
 	}
 }

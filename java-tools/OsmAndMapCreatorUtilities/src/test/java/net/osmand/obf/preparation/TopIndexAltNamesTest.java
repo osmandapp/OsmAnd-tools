@@ -24,7 +24,7 @@ public class TopIndexAltNamesTest {
 
 	@Test
 	public void genericWordOfFewPoisIsDropped() {
-		// Беларусбанк ATMs: node 1121996594 and 1121996765 carry name:ru=Банкомат, name:be=Банкамат
+		// Беларусбанк ATMs, nodes 1121996594 and 1121996765: name:ru=Банкомат, name:be=Банкамат
 		TopIndexAltNames names = new TopIndexAltNames("Беларусбанк");
 		addPois(names, 10, Map.of("ru", "Беларусбанк", "be", "Беларусбанк", "en", "Belarusbank"));
 		addPois(names, 2, Map.of("ru", "Банкомат", "be", "Банкамат"));
@@ -32,11 +32,39 @@ public class TopIndexAltNamesTest {
 	}
 
 	@Test
+	public void germanGenericWordOfFewPoisIsDropped() {
+		// the same with a German ATM
+		TopIndexAltNames names = new TopIndexAltNames("Sparkasse");
+		addPois(names, 10, Map.of("de", "Sparkasse"));
+		addPois(names, 2, Map.of("de", "Geldautomat"));
+		assertEquals(List.of(), altNames(names));
+	}
+
+	@Test
 	public void nameOfThreePoisIsKept() {
-		TopIndexAltNames names = new TopIndexAltNames("Беларусбанк");
-		addPois(names, 20, Map.of("ru", "Беларусбанк"));
-		addPois(names, 3, Map.of("ru", "Банкомат"));
-		assertEquals(List.of("Банкомат"), altNames(names));
+		TopIndexAltNames names = new TopIndexAltNames("Sparkasse");
+		addPois(names, 20, Map.of("de", "Sparkasse"));
+		addPois(names, 3, Map.of("de", "Geldautomat"));
+		assertEquals(List.of("Geldautomat"), altNames(names));
+	}
+
+	@Test
+	public void otherShopIsDropped() {
+		// a PostNL point inside a Bruna shop carries the shop name
+		TopIndexAltNames names = new TopIndexAltNames("PostNL");
+		addPois(names, 10, Map.of("nl", "PostNL"));
+		addPois(names, 1, Map.of("nl", "Bruna"));
+		assertEquals(List.of(), altNames(names));
+	}
+
+	@Test
+	public void namesOfOneLanguageEachAreKept() {
+		// Berlin: Penny with name:fa on 14 POIs and name:ja on 1
+		TopIndexAltNames names = new TopIndexAltNames("Penny");
+		addPois(names, 20, Map.of());
+		addPois(names, 14, Map.of("fa", "پنی"));
+		addPois(names, 1, Map.of("ja", "ペニー"));
+		assertEquals(Set.of("پنی", "ペニー"), names.getAltNames());
 	}
 
 	@Test
@@ -49,6 +77,16 @@ public class TopIndexAltNamesTest {
 	}
 
 	@Test
+	public void majorityInOneLanguageKeepsTheName() {
+		// a minority of name:en (1 of 10), but 1 of 2 POIs with a name:fr
+		TopIndexAltNames names = new TopIndexAltNames("Deutsche Bahn");
+		addPois(names, 9, Map.of("en", "Deutsche Bahn"));
+		addPois(names, 1, Map.of("en", "German Rail", "fr", "German Rail"));
+		addPois(names, 1, Map.of("fr", "Deutsche Bahn"));
+		assertEquals(List.of("German Rail"), altNames(names));
+	}
+
+	@Test
 	public void partOfTheValueIsDropped() {
 		// Почта is much shorter than Белпошта: not a spelling of it
 		TopIndexAltNames names = new TopIndexAltNames("Белпошта");
@@ -58,21 +96,21 @@ public class TopIndexAltNamesTest {
 	}
 
 	@Test
-	public void otherBrandIsDropped() {
-		// a Wildberries pick-up point inside a bank
-		TopIndexAltNames names = new TopIndexAltNames("Wildberries");
-		addPois(names, 10, Map.of("ru", "Вайлдберриз"));
-		addPois(names, 1, Map.of("ru", "Белагропромбанк"));
-		assertEquals(List.of("Вайлдберриз"), altNames(names));
-	}
-
-	@Test
 	public void transliterationOfTheValueIsKept() {
 		// Зара is a minority of name:ru, but it reads as Zara
 		TopIndexAltNames names = new TopIndexAltNames("Zara");
 		addPois(names, 8, Map.of("ru", "Zara"));
 		addPois(names, 1, Map.of("ru", "Зара"));
 		assertEquals(List.of("Зара"), altNames(names));
+	}
+
+	@Test
+	public void spellingWithoutDiacriticsIsKept() {
+		// Swedish Åhléns written without the diacritics in name:en
+		TopIndexAltNames names = new TopIndexAltNames("Åhléns");
+		addPois(names, 7, Map.of("en", "Åhléns"));
+		addPois(names, 1, Map.of("en", "Ahlens"));
+		assertEquals(List.of("Ahlens"), altNames(names));
 	}
 
 	@Test
@@ -86,33 +124,40 @@ public class TopIndexAltNamesTest {
 
 	@Test
 	public void singlePoiOfALanguageIsKept() {
-		// nothing to compare with: one POI with a name:ko
-		TopIndexAltNames names = new TopIndexAltNames("KUMON");
-		addPois(names, 5, Map.of("en", "KUMON"));
-		addPois(names, 1, Map.of("ko", "세븐일레븐"));
-		assertEquals(List.of("세븐일레븐"), altNames(names));
+		// Berlin: one Postbank has name:ar=مصرف ("bank"); nothing to compare with, so it stays (known limit)
+		TopIndexAltNames names = new TopIndexAltNames("Postbank");
+		addPois(names, 41, Map.of());
+		addPois(names, 1, Map.of("ar", "مصرف"));
+		assertEquals(List.of("مصرف"), altNames(names));
 	}
 
 	@Test
 	public void nameWithAnotherNumberOfWordsIsSkipped() {
-		TopIndexAltNames names = new TopIndexAltNames("Burger King");
+		// Amsterdam: name:en of a single store or of the full company name
+		TopIndexAltNames names = new TopIndexAltNames("Hunkemöller");
+		addPois(names, 1, Map.of("en", "Hunkemöller Flagship Store"));
+		assertEquals(List.of(), altNames(names));
+		names = new TopIndexAltNames("Enterprise");
+		addPois(names, 1, Map.of("en", "Enterprise Rent-A-Car", "nl", "Enterprise"));
+		assertEquals(List.of(), altNames(names));
+		names = new TopIndexAltNames("Burger King");
 		addPois(names, 1, Map.of("ru", "Бургер Кинг", "be", "Бургер"));
 		assertEquals(List.of("Бургер Кинг"), altNames(names));
 	}
 
 	@Test
 	public void valueAndCaseVariantsAreNotAltNames() {
-		TopIndexAltNames names = new TopIndexAltNames("Беларусбанк");
-		addPois(names, 3, Map.of("ru", "БЕЛАРУСБАНК", "be", "беларусбанк"));
+		TopIndexAltNames names = new TopIndexAltNames("IKEA");
+		addPois(names, 3, Map.of("de", "Ikea", "nl", "ikea", "sv", "IKEA"));
 		assertEquals(List.of(), altNames(names));
 	}
 
 	@Test
 	public void sameNameInSeveralLanguagesCountsOncePerPoi() {
-		// Банкомат in name:ru, name:uk and name:be of one POI is 1 POI, not 3 (3 POIs would keep it)
-		TopIndexAltNames names = new TopIndexAltNames("Беларусбанк");
-		addPois(names, 10, Map.of("ru", "Беларусбанк", "uk", "Беларусбанк", "be", "Беларусбанк"));
-		addPois(names, 1, Map.of("ru", "Банкомат", "uk", "Банкомат", "be", "Банкомат"));
+		// Geldautomat in name:de, name:nl and name:en of one POI is 1 POI, not 3 (3 POIs would keep it)
+		TopIndexAltNames names = new TopIndexAltNames("Sparkasse");
+		addPois(names, 10, Map.of("de", "Sparkasse", "nl", "Sparkasse", "en", "Sparkasse"));
+		addPois(names, 1, Map.of("de", "Geldautomat", "nl", "Geldautomat", "en", "Geldautomat"));
 		assertEquals(List.of(), altNames(names));
 	}
 
@@ -124,8 +169,15 @@ public class TopIndexAltNamesTest {
 	}
 
 	@Test
+	public void valueWithDotsGetsVariantsWithoutDots() {
+		TopIndexAltNames names = new TopIndexAltNames("Dr.Max");
+		addPois(names, 1, Map.of("en", "Dr.Max"));
+		assertEquals(List.of("Dr Max", "DrMax"), altNames(names));
+	}
+
+	@Test
 	public void noNamesNoAltNames() {
-		TopIndexAltNames names = new TopIndexAltNames("Беларусбанк");
+		TopIndexAltNames names = new TopIndexAltNames("Rossmann");
 		assertTrue(names.getAltNames().isEmpty());
 		names.addPoi(Map.of());
 		assertTrue(names.getAltNames().isEmpty());
@@ -140,13 +192,14 @@ public class TopIndexAltNamesTest {
 				TopIndexAltNames.normalize("Белпошта")), 1e-9);
 		assertTrue(TopIndexAltNames.similarity(TopIndexAltNames.normalize("Зара"),
 				TopIndexAltNames.normalize("Zara")) >= TopIndexAltNames.MIN_SIMILARITY);
-		assertTrue(TopIndexAltNames.similarity(TopIndexAltNames.normalize("Банкомат"),
-				TopIndexAltNames.normalize("Беларусбанк")) < TopIndexAltNames.MIN_SIMILARITY);
+		assertTrue(TopIndexAltNames.similarity(TopIndexAltNames.normalize("Geldautomat"),
+				TopIndexAltNames.normalize("Sparkasse")) < TopIndexAltNames.MIN_SIMILARITY);
 	}
 
 	@Test
 	public void normalize() {
 		assertEquals("bielarusbank", TopIndexAltNames.normalize("«Беларусбанк»"));
 		assertEquals("drmax", TopIndexAltNames.normalize("Dr. Max"));
+		assertEquals("ahlens", TopIndexAltNames.normalize("Åhléns"));
 	}
 }

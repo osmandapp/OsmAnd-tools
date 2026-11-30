@@ -65,6 +65,7 @@ public class TopIndexAltNames {
 			return Collections.emptySet();
 		}
 		Set<String> altNames = new TreeSet<>(NAME_COMPARATOR);
+		// only the variants of the value without dots: Dr.Max -> Dr Max, DrMax
 		addAltName(altNames, value);
 		for (Map.Entry<String, Integer> e : altNamePois.entrySet()) {
 			if (e.getValue() >= MIN_POIS || !isLanguageMinority(e.getKey())) {
@@ -87,19 +88,18 @@ public class TopIndexAltNames {
 		}
 	}
 
+	// a minority in every language that has it
 	private boolean isLanguageMinority(String name) {
-		Map<String, Integer> names = null;
-		int cnt = 0;
-		for (Map<String, Integer> l : langNames.values()) {
-			Integer c = l.get(name);
-			if (c != null && c > cnt) {
-				names = l;
-				cnt = c;
+		for (Map<String, Integer> names : langNames.values()) {
+			Integer cnt = names.get(name);
+			if (cnt != null && !isMinority(name, cnt, names)) {
+				return false;
 			}
 		}
-		if (names == null) {
-			return false;
-		}
+		return true;
+	}
+
+	private boolean isMinority(String name, int cnt, Map<String, Integer> names) {
 		int total = 0;
 		String mostUsed = null;
 		for (Map.Entry<String, Integer> e : names.entrySet()) {
