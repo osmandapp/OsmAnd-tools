@@ -810,7 +810,7 @@ public class UserSubscriptionService {
 		return null;
 	}
 
-	public boolean hasActivePurchase(CloudUsersRepository.CloudUser pu, String sku) {
+	public boolean hasIdenticalActivePurchase(CloudUsersRepository.CloudUser pu, String sku) {
 		String type = getPurchaseType(sku);
 		if (type == null) {
 			return false;
@@ -818,12 +818,20 @@ public class UserSubscriptionService {
 		Map<String, PurchasesDataLoader.Subscription> subMap = purchasesDataLoader.getSubscriptions();
 		Map<String, PurchasesDataLoader.InApp> inappMap = purchasesDataLoader.getInApps();
 		String name = subMap.containsKey(sku) ? subMap.get(sku).name() : inappMap.get(sku).name();
-		List<Map<String, String>> purchases = new ArrayList<>(getAllSubscriptionsInfo(subscriptionsRepo.findAllByUserId(pu.id), subMap));
-		purchases.addAll(getAllInAppsInfo(inAppPurchasesRepo.findByUserId(pu.id), inappMap));
+		if (PURCHASE_TYPE_ONE_TIME.equals(type)) {
+			return inAppPurchasesRepo.findByUserId(pu.id).stream()
+					.anyMatch(p -> Boolean.TRUE.equals(p.valid)
+							&& inappMap.containsKey(p.sku)
+							&& name.equals(inappMap.get(p.sku).name()));
+		}
 
-		return purchases.stream().anyMatch(p -> "true".equals(p.get(VALID_KEY))
-				&& name.equals(p.get(PURCHASE_NAME_KEY))
-				&& type.equals(p.getOrDefault(PURCHASE_TYPE_KEY, PURCHASE_TYPE_ONE_TIME)));
+		return subscriptionsRepo.findAllByUserId(pu.id).stream()
+				.anyMatch(s -> PLATFORM_FASTSPRING.equals(PurchaseHelper.getPlatformBySku(s.sku))
+						&& Boolean.TRUE.equals(s.valid)
+						&& Boolean.TRUE.equals(s.autorenewing)
+						&& subMap.containsKey(s.sku)
+						&& name.equals(subMap.get(s.sku).name())
+						&& type.equals(getPurchaseType(s.sku)));
 	}
 
 	private List<Map<String, String>> getAllInAppsInfo(List<SupporterDeviceInAppPurchase> purchases,
