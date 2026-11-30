@@ -6,6 +6,7 @@ import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.api.repo.CloudUsersRepository;
 import net.osmand.server.api.repo.ShareFileRepository;
 import net.osmand.server.api.services.GpxService;
+import net.osmand.server.api.services.NfcFileNameService;
 import net.osmand.server.api.services.OsmAndMapsService;
 import net.osmand.server.api.services.UserdataService;
 import net.osmand.server.api.services.ShareFileService;
@@ -45,6 +46,9 @@ public class ShareFileController {
 
 	@Autowired
 	ShareFileService shareFileService;
+
+	@Autowired
+	NfcFileNameService nfcFileNameService;
 
 	@Autowired
 	UserDataSearchService userDataSearchService;
@@ -179,7 +183,8 @@ public class ShareFileController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, fileName);
+		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid,
+				nfcFileNameService.getStoredName(dev.userid, fileName, fileType));
 		if (shareFile == null) {
 			if (createIfNotExists) {
 				CloudUserFilesRepository.UserFile userFile = userdataService.getUserFile(fileName, fileType, null, dev);
@@ -251,7 +256,8 @@ public class ShareFileController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, filePath);
+		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid,
+				nfcFileNameService.getStoredName(dev.userid, filePath, fileType));
 		if (shareFile == null) {
 			if (createIfNotExists) {
 				CloudUserFilesRepository.UserFile userFile = userdataService.getUserFile(filePath, fileType, null, dev);

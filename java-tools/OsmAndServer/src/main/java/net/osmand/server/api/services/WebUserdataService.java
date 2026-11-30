@@ -64,6 +64,9 @@ public class WebUserdataService {
 	UserdataService userdataService;
 
 	@Autowired
+	NfcFileNameService nfcFileNameService;
+
+	@Autowired
 	UserSessionResources sessionResources;
 
 	public static final String METADATA = "metadata";
@@ -605,7 +608,7 @@ public class WebUserdataService {
 	@Transactional
 	public ResponseEntity<String> renameFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev,
 	                                         boolean saveCopy, HttpSession session) throws IOException {
-		CloudUserFilesRepository.UserFile file = userdataService.getLastFileVersion(dev.userid, oldName, type);
+		CloudUserFilesRepository.UserFile file = nfcFileNameService.getNewestLiveVersion(dev.userid, oldName, type);
 		if (file != null && file.filesize != -1) {
 			File updatedFile = renameGpxTrack(file, newName);
 			StorageService.InternalZipFile zipFile = null;
@@ -713,7 +716,7 @@ public class WebUserdataService {
 
 	private boolean renameInfoFile(String oldName, String newName, CloudUserDevicesRepository.CloudUserDevice dev, boolean saveCopy,
 	                               HttpSession session) throws IOException {
-		CloudUserFilesRepository.UserFile file = userdataService.getLastFileVersion(dev.userid, oldName + INFO_FILE_EXT, FILE_TYPE_GPX);
+		CloudUserFilesRepository.UserFile file = nfcFileNameService.getNewestLiveVersion(dev.userid, oldName + INFO_FILE_EXT, FILE_TYPE_GPX);
 		if (file == null || file.filesize == -1) {
 			return true;
 		}

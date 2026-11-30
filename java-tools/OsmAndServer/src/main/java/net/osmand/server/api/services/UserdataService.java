@@ -1035,7 +1035,7 @@ public class UserdataService {
 
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
-        nfcFileNameService.lockNames(dev.userid);
+        nfcFileNameService.lockNames(dev.userid, name);
         for (String fileName : nfcFileNameService.getNamesToDelete(dev.userid, name, type)) {
             saveDeletionMarker(fileName, type, deviceId, clienttime, dev);
         }
@@ -1043,7 +1043,7 @@ public class UserdataService {
 
 	@Transactional
     public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
-        nfcFileNameService.lockNames(dev.userid);
+        nfcFileNameService.lockNames(dev.userid, oldName);
         for (String fileName : nfcFileNameService.getNamesToDeleteOnRename(dev.userid, oldName, newName, type)) {
             saveDeletionMarker(fileName, type, null, null, dev);
         }
@@ -1125,7 +1125,7 @@ public class UserdataService {
 		// GPX analysis is stored as a separate companion file and must not survive the source GPX.
 		if (FILE_TYPE_GPX.equals(fileType) && !fileName.endsWith(INFO_EXT)) {
 			List<UserFile> infoVersions = filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(
-					userid, storedName + INFO_EXT, fileType);
+					userid, nfcFileNameService.getStoredName(userid, fileName + INFO_EXT, fileType), fileType);
 			for (UserFile file : infoVersions) {
 				allVersions.put(file.id, file);
 			}
@@ -1256,7 +1256,7 @@ public class UserdataService {
 
     @Transactional
     public ResponseEntity<String> renameFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev, boolean saveCopy) throws IOException {
-        CloudUserFilesRepository.UserFile file = getLastFileVersion(dev.userid, oldName, type);
+        CloudUserFilesRepository.UserFile file = nfcFileNameService.getNewestLiveVersion(dev.userid, oldName, type);
         if (file != null) {
             try (InternalZipFile zipFile = getZipFile(file, newName)) {
                 if (zipFile != null) {

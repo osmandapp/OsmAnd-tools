@@ -9,6 +9,7 @@ import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 import org.apache.commons.logging.Log;
@@ -97,9 +98,27 @@ public class NfcFileNameService {
 		return getNamesToDelete(userid, oldName, storedName, type);
 	}
 
-	/** Per-user lock until the transaction ends: uploads, deletions and fix-nfc-names wait for each other. */
-	public void lockNames(int userid) {
-		filesRepository.lockFileNames(userid);
+	/** Per-user lock until the transaction ends, only for a name with two forms: only such names race with fix-nfc-names. */
+	public void lockNames(int userid, String name) {
+		if (hasTwoForms(name)) {
+			filesRepository.lockFileNames(userid);
+		}
+	}
+
+	/** The newest live version among the name forms, so a rename that deletes every form copies the latest content. */
+	public UserFile getNewestLiveVersion(int userid, String name, String type) {
+		String storedName = getStoredName(userid, name, type);
+		UserFile newest = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(userid, storedName, type);
+		for (String form : getForms(name)) {
+			if (form.equals(storedName)) {
+				continue;
+			}
+			UserFile last = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(userid, form, type);
+			if (isNewerLiveVersion(last, newest)) {
+				newest = last;
+			}
+		}
+		return newest;
 	}
 
 	private UploadName getUploadName(int userid, String name, String type) {
@@ -138,7 +157,7 @@ public class NfcFileNameService {
 	private List<String> getNamesToDelete(int userid, String name, String storedName, String type) {
 		List<String> names = new ArrayList<>();
 		names.add(storedName);
-		for (String form : new LinkedHashSet<>(List.of(KUnicode.INSTANCE.normalizeNFC(name), KUnicode.INSTANCE.normalizeNFD(name)))) {
+		for (String form : getForms(name)) {
 			if (!form.equals(storedName) && isLiveFile(userid, form, type)) {
 				names.add(form);
 			}
@@ -151,6 +170,21 @@ public class NfcFileNameService {
 		return last != null && UserdataService.hasContent(last);
 	}
 
+	private static boolean isNewerLiveVersion(UserFile version, UserFile current) {
+		if (version == null || !UserdataService.hasContent(version)) {
+			return false;
+		}
+		return current == null || !UserdataService.hasContent(current) || version.updatetime.after(current.updatetime);
+	}
+
+	private static Set<String> getForms(String name) {
+		return new LinkedHashSet<>(List.of(KUnicode.INSTANCE.normalizeNFC(name), KUnicode.INSTANCE.normalizeNFD(name)));
+	}
+
+	private static boolean hasTwoForms(String name) {
+		return getForms(name).size() > 1;
+	}
+
 	// Also used by fix-nfc-names
 
 	public static boolean isNfc(String name) {
@@ -161,7 +195,7 @@ public class NfcFileNameService {
 	public <T> T inNameLock(int userid, NameLockedAction<T> action) throws IOException {
 		try {
 			return new TransactionTemplate(transactionManager).execute(status -> {
-				lockNames(userid);
+				filesRepository.lockFileNames(userid);
 				try {
 					return action.run();
 				} catch (IOException e) {

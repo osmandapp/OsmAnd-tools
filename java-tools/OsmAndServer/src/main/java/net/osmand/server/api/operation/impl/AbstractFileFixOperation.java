@@ -211,7 +211,7 @@ public abstract class AbstractFileFixOperation extends AbstractParallelOperation
 		if (raw == null) {
 			return null;
 		}
-		try (InputStream in = new GZIPInputStream(new BufferedInputStream(raw))) {
+		try (InputStream source = raw; InputStream in = new GZIPInputStream(new BufferedInputStream(source))) {
 			return in.readAllBytes();
 		}
 	}
