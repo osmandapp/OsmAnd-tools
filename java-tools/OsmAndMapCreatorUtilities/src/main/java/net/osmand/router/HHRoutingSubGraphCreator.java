@@ -1261,9 +1261,16 @@ public class HHRoutingSubGraphCreator {
 			currentProcessingRegion.points = -1;
 			validateIntersectionRegions = new ArrayList<>();
 			allVerticesCache = new TLongObjectHashMap<>();
+			// The router keeps the copy of a road from the map loaded first, and all passes must see the same copy of
+			// a road stored in two maps: load maps in reverse processing order in every pass, so a road on a border
+			// always comes from the map processed later. Old runs loaded the current map last, so an earlier
+			// region used the later map's copy too, and a run resumed without --clean stays consistent.
 			List<NetworkRouteRegion> regionsForRouting = new ArrayList<>();
 			for (NetworkRouteRegion nr : routeRegions) {
 				if (nr == nrouteRegion) {
+					if (nrouteRegion.file != null) {
+						regionsForRouting.add(nrouteRegion);
+					}
 					continue;
 				}
 				if (nr.intersects(nrouteRegion, OVERLAP_FOR_VISITED)) {
@@ -1277,9 +1284,7 @@ public class HHRoutingSubGraphCreator {
 					nr.unload();
 				}
 			}
-			if (nrouteRegion.file != null) {
-				regionsForRouting.add(nrouteRegion);
-			}
+			Collections.reverse(regionsForRouting);
 			// force reload cause subregions could change on rerun
 			rctx = prepareContext.gcMemoryLimitToUnloadAll(rctx, regionsForRouting, true);
 
@@ -1412,6 +1417,7 @@ public class HHRoutingSubGraphCreator {
 			if (indProc < DEBUG_LIMIT_START_OFFSET || isCancelled()) {
 				System.out.println("SKIP PROCESS " + indProc);
 			} else {
+				object = loadedVersion(object);
 				// check long roads max segment
 				for (int pos = 0; pos < object.getPointsLength() - 1 && ctx.checkLongRoads; pos++) {
 					double dst = segmentDist(object, pos, pos+1);
@@ -1442,6 +1448,29 @@ public class HHRoutingSubGraphCreator {
 				}
 			}
 			return false;
+		}
+
+		/**
+		 * A road on a region border is stored in both maps, and the router keeps only the copy of the map loaded
+		 * first. If the copies differ (e.g. a point added by the generator in one map only), segment ids of this
+		 * copy point to other geometry in the routing graph, so clusters are started from the loaded copy.
+		 */
+		private RouteDataObject loadedVersion(RouteDataObject object) {
+			RouteSegment s = ctx.rctx.loadRouteSegment(object.getPoint31XTile(0), object.getPoint31YTile(0), 0);
+			while (s != null) {
+				RouteDataObject loaded = s.getRoad();
+				if (loaded.getId() == object.getId()) {
+					if (loaded != object && (!Arrays.equals(loaded.pointsX, object.pointsX)
+							|| !Arrays.equals(loaded.pointsY, object.pointsY))) {
+						logf("Road %d (osm %d) differs between maps: %d points here, %d points loaded - use loaded",
+								object.getId(), object.getId() / 64, object.getPointsLength(), loaded.getPointsLength());
+						return loaded;
+					}
+					return object;
+				}
+				s = s.getNext();
+			}
+			return object;
 		}
 
 		private double segmentDist(RouteDataObject object, int pos, int next) {
