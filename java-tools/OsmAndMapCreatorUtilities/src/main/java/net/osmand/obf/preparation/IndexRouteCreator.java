@@ -667,7 +667,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					Collection<RelationMember> fromL = r.getMembers("from"); //$NON-NLS-1$
 					Collection<RelationMember> toL = r.getMembers("to"); //$NON-NLS-1$
 					Collection<RelationMember> viaL = r.getMembers("via"); //$NON-NLS-1$
-					if (addMultiViaRestriction(r, ctx, fromL, viaL, toL, type)) {
+					TLongHashSet absent = completeRestriction(r, ctx, fromL, viaL, toL);
+					if (addMultiViaRestriction(ctx, fromL, viaL, toL, type, absent)) {
 						return;
 					}
 					if (!toL.isEmpty()) {
@@ -680,12 +681,12 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 								List<RestrictionInfo> rdList = highwayRestrictions.get(from.getEntityId().getId());
 								for (RelationMember to : toL) {
 									RestrictionInfo rd = new RestrictionInfo();
-									rd.toWay = to.getEntityId().getId();
+									rd.toWay = mapId(to, absent, ctx);
 									rd.type = type;
 									if (!viaL.isEmpty()) {
 										RelationMember via = viaL.iterator().next();
 										if (via.getEntityId().getType() == EntityType.WAY) {
-											rd.viaWay = via.getEntityId().getId();
+											rd.viaWay = mapId(via, absent, ctx);
 										}
 									}
 									rdList.add(rd);
@@ -706,27 +707,47 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
-	// 2+ via ways: written by MultiViaRestrictions (copies of via ways), false - the usual record is written
-	private boolean addMultiViaRestriction(Relation r, OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
-			Collection<RelationMember> viaL, Collection<RelationMember> toL, byte type) {
-		if (fromL.size() != 1 || toL.size() != 1 || viaL.size() < 2) {
-			return false;
-		}
-		// A road on a region border is in both maps, while the via ways may be in one of them only. The copies
-		// change `from` (point M, restrictions), and `from` must be the same in every map: road ids and segment
-		// indexes are shared by all maps (HH routing, client deduplication). So the relation is completed from
-		// Overpass, at the date of the extract, and every map takes the same decision.
-		// members absent from this extract keep their OSM id (OsmDbCreator.convertId), see withMapId
+	/**
+	 * A member way absent from this extract (the relation crosses the region border) keeps its OSM id, so the
+	 * restriction never matches the road stored with the geohash id in the neighbour map. Such a relation is
+	 * completed from Overpass at the date of the extract, when this map writes it: `from` is here, or it is a
+	 * 2+ via relation, whose copies and point M must be the same in every map (road ids and segment indexes are
+	 * shared by all maps: HH routing, client deduplication).
+	 * @return ids of the member ways absent from the extract, see mapId
+	 */
+	private TLongHashSet completeRestriction(Relation r, OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL) {
 		TLongHashSet absent = new TLongHashSet();
+		boolean fromHere = false;
 		for (RelationMember m : r.getMembers()) {
+			if (m.getEntityId().getType() != EntityType.WAY) {
+				continue;
+			}
 			// loadEntityRelation() gives a way absent from the database no nodes
 			boolean noWay = m.getEntity() == null || (m.getEntity() instanceof Way w && w.getNodeIds().isEmpty());
-			if (noWay && m.getEntityId().getType() == EntityType.WAY) {
+			if (noWay) {
 				absent.add(m.getEntityId().getId());
+			} else if (fromL.contains(m)) {
+				fromHere = true;
 			}
 		}
-		if (!OverpassFetcher.getInstance().getIncompleteWayIdsForRelation(r).isEmpty()) {
+		boolean multiVia = fromL.size() == 1 && toL.size() == 1 && viaL.size() > 1;
+		if ((fromHere || multiVia) && !OverpassFetcher.getInstance().getIncompleteWayIdsForRelation(r).isEmpty()) {
 			OverpassFetcher.getInstance().fetchCompleteGeometryRelation(r, ctx, lastModifiedDate, true);
+		}
+		return absent;
+	}
+
+	private static long mapId(RelationMember m, TLongHashSet absent, OsmDbAccessorContext ctx) {
+		long id = m.getEntityId().getId();
+		return absent.contains(id) && m.getEntity() instanceof Way w ? withMapId(w, ctx).getId() : id;
+	}
+
+	// 2+ via ways: written by MultiViaRestrictions (copies of via ways), false - the usual record is written
+	private boolean addMultiViaRestriction(OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL, byte type, TLongHashSet absent) {
+		if (fromL.size() != 1 || toL.size() != 1 || viaL.size() < 2) {
+			return false;
 		}
 		List<RelationMember> ms = new ArrayList<>(viaL);
 		ms.add(fromL.iterator().next());

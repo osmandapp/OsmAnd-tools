@@ -143,6 +143,12 @@ public class OverpassFetcher {
 
 				long targetId = internalIdByOsmId == null
 						? wayId : internalIdByOsmId.getOrDefault(wayId, wayId);
+				EntityId key = new EntityId(Entity.EntityType.WAY, targetId);
+				// a member absent from the extract keeps its OSM id, and its decoded id (id >> SHIFT_ID) may be
+				// another existing way: the way with exactly the asked id wins, in any order of the answer
+				if (targetId != wayId && fetchedEntities.containsKey(key)) {
+					continue;
+				}
 				Way way = new Way(targetId);
 				JSONObject tags = withTags ? element.optJSONObject("tags") : null;
 				if (tags != null) {
@@ -168,7 +174,7 @@ public class OverpassFetcher {
 						}
 					}
 				}
-				fetchedEntities.put(new EntityId(Entity.EntityType.WAY, targetId), way);
+				fetchedEntities.put(key, way);
 			}
 		}
 		return fetchedEntities;
