@@ -9,6 +9,7 @@ import net.osmand.data.changeset.OsmAndLiveReports;
 import net.osmand.exceptionanalyzer.ExceptionAnalyzerMain;
 import net.osmand.purchases.UpdateInAppPurchase;
 import net.osmand.purchases.UpdateSubscription;
+import net.osmand.mailsender.DeliverabilityCheckMain;
 import net.osmand.mailsender.EmailSenderMain;
 import net.osmand.server.osmgpx.DownloadOsmGPX;
 import net.osmand.server.osmgpx.SyncRemoteOsmGpx;
@@ -30,6 +31,8 @@ public class ServerUtilities {
 			ApkPublisher.main(subArgsArray);
 		} else if (utl.equals("send-email")) {
 			EmailSenderMain.main(subArgsArray);
+		} else if (utl.equals("check-deliverability")) {
+			DeliverabilityCheckMain.main(subArgsArray);
 		} else if (utl.equals("analyze-exceptions")) {
 			ExceptionAnalyzerMain.main(subArgsArray);
 		} else if (utl.equals("update-countries-for-changeset")) {
