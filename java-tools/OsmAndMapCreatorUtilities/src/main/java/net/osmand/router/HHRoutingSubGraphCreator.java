@@ -33,6 +33,7 @@ import javax.xml.stream.XMLStreamException;
 import org.apache.commons.logging.Log;
 
 import gnu.trove.iterator.TIntIntIterator;
+import gnu.trove.iterator.TLongIntIterator;
 import gnu.trove.map.hash.TIntIntHashMap;
 import gnu.trove.map.hash.TLongIntHashMap;
 import gnu.trove.map.hash.TLongObjectHashMap;
@@ -582,6 +583,12 @@ public class HHRoutingSubGraphCreator {
 			throw new IllegalStateException(String.format("%d %s was already locally visited", vertex.getId(), vertex.toString()));
 		}
 		if (c.ctx.testGlobalVisited(vertex.getId())) {
+			try {
+				c.ctx.logGlobalVisited(c, vertex);
+			} catch (Exception e) {
+				// Diagnostics must not replace the original routing failure.
+				LOG.error("Could not log globally visited segment " + vertex.getId(), e);
+			}
 			throw new IllegalStateException(String.format("%d %s was already globally visited: %s",
 					vertex.getId(), vertex.toString(), c.ctx.globalVisitedMessage(vertex.getId())));
 		}
@@ -1224,18 +1231,20 @@ public class HHRoutingSubGraphCreator {
 			return networkPointToDbInd.size();
 		}
 
-		public String globalVisitedMessage(long k) {
-			NetworkRouteRegion r = null;
+		private NetworkRouteRegion findVisitedRegion(long k) {
 			if (currentProcessingRegion != null && currentProcessingRegion.visitedVertices.containsKey(k)) {
-				r = currentProcessingRegion;
-			} else {
-				for (NetworkRouteRegion n : validateIntersectionRegions) {
-					if (n.visitedVertices.containsKey(k)) {
-						r = n;
-						break;
-					}
+				return currentProcessingRegion;
+			}
+			for (NetworkRouteRegion n : validateIntersectionRegions) {
+				if (n.visitedVertices.containsKey(k)) {
+					return n;
 				}
 			}
+			return null;
+		}
+
+		public String globalVisitedMessage(long k) {
+			NetworkRouteRegion r = findVisitedRegion(k);
 			if (r != null) {
 				return String.format("%s region %d cluster", r.getName(), r.visitedVertices.get(k));
 			}
@@ -1243,15 +1252,92 @@ public class HHRoutingSubGraphCreator {
 		}
 
 		public boolean testGlobalVisited(long k) {
-			if (currentProcessingRegion != null && currentProcessingRegion.visitedVertices.containsKey(k)) {
-				return true;
+			return findVisitedRegion(k) != null;
+		}
+
+		private String roadSource(RouteDataObject road) {
+			BinaryMapIndexReader reader = rctx.reverseMap.get(road.region);
+			return String.format("sourceRegion=%s sourceFile=%s", road.region.getName(),
+					reader == null ? "not loaded" : reader.getFile().getAbsolutePath());
+		}
+
+		private void logVisitedSegment(String label, long id, RouteSegment segment) {
+			if (segment == null) {
+				int start = (int) ((id & ((1L << HHRoutePlanner.ROUTE_POINTS) - 1)) >> 1);
+				long roadId = id >> HHRoutePlanner.ROUTE_POINTS;
+				logf("HH %s pointId=%d roadId=%d osmOrSyntheticId=%d [%d-%d] source=not cached",
+						label, id, roadId, roadId >> 6, start, start + 1);
+				return;
 			}
-			for (NetworkRouteRegion n : validateIntersectionRegions) {
-				if (n.visitedVertices.containsKey(k)) {
-					return true;
+			RouteDataObject road = segment.getRoad();
+			logf("HH %s pointId=%d roadId=%d osmOrSyntheticId=%d [%d-%d] points=%d "
+					+ "sx31=%d sy31=%d ex31=%d ey31=%d name='%s' %s",
+					label, id, road.getId(), road.getId() >> 6, segment.getSegmentStart(), segment.getSegmentEnd(),
+					road.getPointsLength(), segment.getStartPointX(), segment.getStartPointY(),
+					segment.getEndPointX(), segment.getEndPointY(), road.getName(), roadSource(road));
+		}
+
+		public void logGlobalVisited(NetworkIsland island, RouteSegmentVertex vertex) throws IOException {
+			NetworkRouteRegion owner = findVisitedRegion(vertex.getId());
+			int clusterId = owner.visitedVertices.get(vertex.getId());
+			logf("HH global visit BEGIN profile=%s pointId=%d previousClusterId=%d ownerRegion=%s currentRegion=%s start=%s",
+					ROUTING_PROFILE, vertex.getId(), clusterId, owner.getName(),
+					currentProcessingRegion == null ? "none" : currentProcessingRegion.getName(), island.startToString);
+			for (BinaryMapIndexReader reader : rctx.map.keySet()) {
+				logf("HH routing file (in load order): %s", reader.getFile().getAbsolutePath());
+			}
+			TLongObjectHashMap<RouteDataObject> pathRoads = new TLongObjectHashMap<>();
+			Set<RouteSegment> path = new HashSet<>();
+			for (RouteSegment s = vertex; s != null && s.getRoad() != null && path.add(s); s = s.getParentRoute()) {
+				logVisitedSegment("path", calcUniDirRoutePointInternalId(s), s);
+				pathRoads.put(s.getRoad().getId(), s.getRoad());
+			}
+			int count = 0;
+			TLongIntIterator it = owner.visitedVertices.iterator();
+			while (it.hasNext()) {
+				it.advance();
+				if (it.value() == clusterId) {
+					logVisitedSegment("previous cluster", it.key(), allVerticesCache.get(it.key()));
+					count++;
 				}
 			}
-			return false;
+			logf("HH previous cluster END clusterId=%d segments=%d", clusterId, count);
+			logPathRoadCopies(pathRoads);
+			logf("HH global visit END pointId=%d", vertex.getId());
+			System.out.flush();
+		}
+
+		private void logPathRoadCopies(TLongObjectHashMap<RouteDataObject> roads) throws IOException {
+			int left = Integer.MAX_VALUE, top = Integer.MAX_VALUE, right = 0, bottom = 0;
+			for (RouteDataObject road : roads.valueCollection()) {
+				for (int i = 0; i < road.getPointsLength(); i++) {
+					left = Math.min(left, road.getPoint31XTile(i));
+					right = Math.max(right, road.getPoint31XTile(i));
+					top = Math.min(top, road.getPoint31YTile(i));
+					bottom = Math.max(bottom, road.getPoint31YTile(i));
+				}
+			}
+			// Include the four coordinate bits rounded off when routing data is written to OBF.
+			BinaryMapIndexReader.SearchRequest<RouteDataObject> request = BinaryMapIndexReader.buildSearchRouteRequest(
+					Math.max(0, left - 16), (int) Math.min(Integer.MAX_VALUE, (long) right + 16),
+					Math.max(0, top - 16), (int) Math.min(Integer.MAX_VALUE, (long) bottom + 16), null);
+			for (BinaryMapIndexReader reader : rctx.map.keySet()) {
+				for (RouteRegion region : reader.getRoutingIndexes()) {
+					List<RouteSubregion> subregions = reader.searchRouteIndexTree(request, region.getSubregions());
+					for (RouteSubregion subregion : subregions) {
+						// Read OBF directly: RoutingContext would discard the other versions of the same road ID.
+						for (RouteDataObject road : reader.loadRouteIndexData(subregion)) {
+							RouteDataObject cached = road == null ? null : roads.get(road.getId());
+							if (cached != null) {
+								logf("HH road variant roadId=%d osmOrSyntheticId=%d points=%d matchesPathGeometry=%s "
+										+ "%s x31=%s y31=%s", road.getId(), road.getId() >> 6, road.getPointsLength(),
+										Arrays.equals(cached.pointsX, road.pointsX) && Arrays.equals(cached.pointsY, road.pointsY),
+										roadSource(road), Arrays.toString(road.pointsX), Arrays.toString(road.pointsY));
+							}
+						}
+					}
+				}
+			}
 		}
 
 		public void startRegionProcess(NetworkRouteRegion nrouteRegion, double overlapBbox) throws IOException, SQLException {
