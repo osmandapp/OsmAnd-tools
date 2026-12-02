@@ -10,9 +10,19 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.zip.GZIPInputStream;
 
 import org.apache.commons.logging.Log;
@@ -33,7 +43,13 @@ public class OverpassFetcher {
 
 	private static final Log log = LogFactory.getLog(OverpassFetcher.class);
 	private static OverpassFetcher instance;
+	private static final int PREFETCH_BATCH = 2000;
+	private static final int PREFETCH_THREADS = 4;
 	private final String overpassUrl;
+	// way elements of Overpass answers by OSM id, see prefetchWays()
+	private final Map<Long, JSONObject> prefetchedWays = new HashMap<>();
+	private final Set<Long> prefetchedIds = new HashSet<>();
+	private String prefetchedDate;
 
 	private OverpassFetcher() {
 		this.overpassUrl = System.getenv("OVERPASS_URL");
@@ -251,25 +267,8 @@ public class OverpassFetcher {
 
 		long startTime = System.currentTimeMillis();
 
-		// Member ids here are already in OsmAnd's internal encoding - OsmDbCreator.convertId()
-		// shifts every positive OSM id left by ObfConstants.SHIFT_ID and packs a geohash into the
-		// low bits. Asking Overpass for those (way 99214274955 rather than way 1550223046) simply
-		// finds nothing, the relation stays incomplete and, before this, was dropped whole. Ask for
-		// the decoded ids and remember which internal id each one belongs to.
-		Map<Long, Long> internalIdByOsmId = new HashMap<>();
-		for (Long internalId : wayIdsToFetch) {
-			internalIdByOsmId.putIfAbsent(internalId, internalId);
-			long decoded = internalId >> ObfConstants.SHIFT_ID;
-			if (decoded > 0) {
-				internalIdByOsmId.putIfAbsent(decoded, internalId);
-			}
-		}
-		String wayIds = String.join(",",
-				internalIdByOsmId.keySet().stream().map(String::valueOf).toArray(String[]::new));
-		String dateHeader = buildDateHeader(lastModifiedDate);
-		String query = "[out:json]" + dateHeader + ";way(id:" + wayIds + "); out geom;";
-
-        JSONArray elements = executeOverpassQuery(query);
+		Map<Long, Long> internalIdByOsmId = osmIdsToAsk(wayIdsToFetch);
+		JSONArray elements = queryWays(internalIdByOsmId.keySet(), buildDateHeader(lastModifiedDate));
 		Map<EntityId, Entity> fetchedEntities = parseEntities(elements, ctx, internalIdByOsmId);
 
 		relation.initializeLinks(fetchedEntities);
@@ -285,6 +284,123 @@ public class OverpassFetcher {
 					stillIncomplete.subList(0, Math.min(5, stillIncomplete.size())),
 					elements == null ? -1 : elements.length()));
 		}
+	}
+
+	/**
+	 * Member ids here are already in OsmAnd's internal encoding - OsmDbCreator.convertId() shifts every positive
+	 * OSM id left by ObfConstants.SHIFT_ID and packs a geohash into the low bits. Asking Overpass for those (way
+	 * 99214274955 rather than way 1550223046) simply finds nothing, the relation stays incomplete and, before this,
+	 * was dropped whole. Ask for the decoded ids and remember which internal id each one belongs to.
+	 * @return internal id by the OSM id to ask for
+	 */
+	private static Map<Long, Long> osmIdsToAsk(Collection<Long> internalIds) {
+		Map<Long, Long> internalIdByOsmId = new LinkedHashMap<>();
+		for (Long internalId : internalIds) {
+			internalIdByOsmId.putIfAbsent(internalId, internalId);
+			long decoded = internalId >> ObfConstants.SHIFT_ID;
+			if (decoded > 0) {
+				internalIdByOsmId.putIfAbsent(decoded, internalId);
+			}
+		}
+		return internalIdByOsmId;
+	}
+
+	private static String wayQuery(Collection<Long> osmIds, String dateHeader) {
+		return "[out:json][timeout:900]" + dateHeader + ";way(id:"
+				+ String.join(",", osmIds.stream().map(String::valueOf).toArray(String[]::new)) + "); out geom;";
+	}
+
+	/**
+	 * Asks Overpass for the missing member ways of many relations at once, in batches: a relation pass with a
+	 * request per relation spends minutes on an OsmAnd Live file. fetchCompleteGeometryRelation() then takes the
+	 * ways from here and asks Overpass only for the ones not asked yet.
+	 * @param absentWays member ids of ways absent from the database: they keep the OSM id, and their decoded id
+	 *                   (id >> SHIFT_ID) is someone else's way, not asked
+	 * @param incompleteWays member ids of ways in the database with nodes missing: geohash ids, the decoded id is
+	 *                       the OSM id
+	 */
+	public void prefetchWays(Collection<Long> absentWays, Collection<Long> incompleteWays, Long lastModifiedDate)
+			throws InterruptedException {
+		clearPrefetched();
+		if (!isOverpassConfigured() || (absentWays.isEmpty() && incompleteWays.isEmpty())) {
+			return;
+		}
+		long startTime = System.currentTimeMillis();
+		String dateHeader = buildDateHeader(lastModifiedDate);
+		Set<Long> ask = new LinkedHashSet<>(absentWays);
+		Set<Long> notAsked = new HashSet<>();
+		for (Long id : absentWays) {
+			notAsked.add(id >> ObfConstants.SHIFT_ID);
+		}
+		for (Long id : incompleteWays) {
+			ask.add(id >> ObfConstants.SHIFT_ID);
+			notAsked.add(id);
+		}
+		notAsked.removeAll(ask);
+		List<Long> ids = new ArrayList<>(ask);
+		List<List<Long>> batches = new ArrayList<>();
+		for (int i = 0; i < ids.size(); i += PREFETCH_BATCH) {
+			batches.add(ids.subList(i, Math.min(ids.size(), i + PREFETCH_BATCH)));
+		}
+		ExecutorService pool = Executors.newFixedThreadPool(PREFETCH_THREADS);
+		try {
+			List<Future<JSONArray>> answers = new ArrayList<>();
+			for (List<Long> batch : batches) {
+				answers.add(pool.submit(() -> executeOverpassQuery(wayQuery(batch, dateHeader))));
+			}
+			for (int i = 0; i < batches.size(); i++) {
+				JSONArray elements = answers.get(i).get();
+				if (elements == null) {
+					// not marked as asked: fetchCompleteGeometryRelation() asks for them again
+					continue;
+				}
+				for (int j = 0; j < elements.length(); j++) {
+					JSONObject element = elements.getJSONObject(j);
+					if ("way".equals(element.optString("type"))) {
+						prefetchedWays.put(element.getLong("id"), element);
+					}
+				}
+				prefetchedIds.addAll(batches.get(i));
+			}
+		} catch (ExecutionException e) {
+			log.error("Prefetch from Overpass failed", e);
+		} finally {
+			pool.shutdown();
+		}
+		prefetchedIds.addAll(notAsked);
+		prefetchedDate = dateHeader;
+		log.info(String.format("Prefetched %d of %d member ways in %d requests (%.2f sec)", prefetchedWays.size(),
+				ids.size(), batches.size(), (System.currentTimeMillis() - startTime) / 1e3));
+	}
+
+	public void clearPrefetched() {
+		prefetchedWays.clear();
+		prefetchedIds.clear();
+		prefetchedDate = null;
+	}
+
+	// the ways in ascending id order, as Overpass answers: a way with an exactly asked id comes after a decoded one
+	private JSONArray queryWays(Collection<Long> osmIds, String dateHeader) {
+		if (!dateHeader.equals(prefetchedDate)) {
+			return executeOverpassQuery(wayQuery(osmIds, dateHeader));
+		}
+		List<Long> missing = new ArrayList<>();
+		Map<Long, JSONObject> res = new TreeMap<>();
+		for (Long id : osmIds) {
+			if (!prefetchedIds.contains(id)) {
+				missing.add(id);
+			} else if (prefetchedWays.containsKey(id)) {
+				res.put(id, prefetchedWays.get(id));
+			}
+		}
+		JSONArray fetched = missing.isEmpty() ? null : executeOverpassQuery(wayQuery(missing, dateHeader));
+		for (int j = 0; fetched != null && j < fetched.length(); j++) {
+			JSONObject element = fetched.getJSONObject(j);
+			if ("way".equals(element.optString("type"))) {
+				res.put(element.getLong("id"), element);
+			}
+		}
+		return new JSONArray(res.values());
 	}
 
 	public List<Long> getIncompleteWayIdsForRelation(Relation relation) {
