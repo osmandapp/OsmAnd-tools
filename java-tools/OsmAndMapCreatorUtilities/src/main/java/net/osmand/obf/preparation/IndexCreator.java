@@ -533,7 +533,8 @@ public class IndexCreator {
 		this.indexPoiCreator = new IndexPoiCreator(settings, renderingTypes);
 		this.indexAddressCreator = new IndexAddressCreator(logMapDataWarn, settings);
 		this.indexMapCreator = new IndexVectorMapCreator(logMapDataWarn, mapZooms, renderingTypes, settings, propagateToNodes, getLastModifiedDate());
-		this.indexRouteCreator = new IndexRouteCreator(renderingTypes, logMapDataWarn, settings, propagateToNodes);
+		this.indexRouteCreator = new IndexRouteCreator(renderingTypes, logMapDataWarn, settings, propagateToNodes,
+				getLastModifiedDate());
 		this.indexRouteRelationCreatorV1 = new IndexRouteRelationCreatorV1(logMapDataWarn, mapZooms, renderingTypes, settings);
 		this.indexRouteRelationCreatorV2 = new IndexRouteRelationCreator(indexPoiCreator, indexMapCreator, getLastModifiedDate());
 

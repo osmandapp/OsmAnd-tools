@@ -70,6 +70,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	private TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
 	private final MultiViaRestrictions multiViaRestrictions = new MultiViaRestrictions(highwayRestrictions);
+	private final Long lastModifiedDate;
 	private TLongObjectHashMap<WayNodeId> basemapRemovedNodes = new TLongObjectHashMap<WayNodeId>();
 	private TLongObjectHashMap<RouteMissingPoints> basemapNodesToReinsert = new TLongObjectHashMap<RouteMissingPoints> ();
 
@@ -130,7 +131,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	}
 
-	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings, PropagateToNodes propagateToNodes) {
+	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings,
+			PropagateToNodes propagateToNodes, Long lastModifiedDate) {
+		this.lastModifiedDate = lastModifiedDate;
 		this.renderingTypes = renderingTypes;
 		this.logMapDataWarn = logMapDataWarn;
 		this.settings = settings;
@@ -664,7 +667,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					Collection<RelationMember> fromL = r.getMembers("from"); //$NON-NLS-1$
 					Collection<RelationMember> toL = r.getMembers("to"); //$NON-NLS-1$
 					Collection<RelationMember> viaL = r.getMembers("via"); //$NON-NLS-1$
-					if (addMultiViaRestriction(fromL, viaL, toL, type)) {
+					if (addMultiViaRestriction(r, ctx, fromL, viaL, toL, type)) {
 						return;
 					}
 					if (!toL.isEmpty()) {
@@ -704,10 +707,26 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	}
 
 	// 2+ via ways: written by MultiViaRestrictions (copies of via ways), false - the usual record is written
-	private boolean addMultiViaRestriction(Collection<RelationMember> fromL, Collection<RelationMember> viaL,
-			Collection<RelationMember> toL, byte type) {
+	private boolean addMultiViaRestriction(Relation r, OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL, byte type) {
 		if (fromL.size() != 1 || toL.size() != 1 || viaL.size() < 2) {
 			return false;
+		}
+		// A road on a region border is in both maps, while the via ways may be in one of them only. The copies
+		// change `from` (point M, restrictions), and `from` must be the same in every map: road ids and segment
+		// indexes are shared by all maps (HH routing, client deduplication). So the relation is completed from
+		// Overpass, at the date of the extract, and every map takes the same decision.
+		// members absent from this extract keep their OSM id (OsmDbCreator.convertId), see withMapId
+		TLongHashSet absent = new TLongHashSet();
+		for (RelationMember m : r.getMembers()) {
+			// loadEntityRelation() gives a way absent from the database no nodes
+			boolean noWay = m.getEntity() == null || (m.getEntity() instanceof Way w && w.getNodeIds().isEmpty());
+			if (noWay && m.getEntityId().getType() == EntityType.WAY) {
+				absent.add(m.getEntityId().getId());
+			}
+		}
+		if (!OverpassFetcher.getInstance().getIncompleteWayIdsForRelation(r).isEmpty()) {
+			OverpassFetcher.getInstance().fetchCompleteGeometryRelation(r, ctx, lastModifiedDate, true);
 		}
 		List<RelationMember> ms = new ArrayList<>(viaL);
 		ms.add(fromL.iterator().next());
@@ -717,11 +736,34 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			if (!(m.getEntity() instanceof Way)) {
 				return false;
 			}
-			ws.add((Way) m.getEntity());
+			Way w = (Way) m.getEntity();
+			ws.add(absent.contains(w.getId()) ? withMapId(w, ctx) : w);
 		}
 		Way t = ws.remove(ws.size() - 1), f = ws.remove(ws.size() - 1);
 		List<Way> vias = MultiViaRestrictions.orderVias(f, ws);
 		return vias != null && multiViaRestrictions.addRestriction(f, vias, t, type);
+	}
+
+	/**
+	 * A member way absent from the extract keeps its OSM id in the relation, while a map with this way stores it
+	 * with the geohash id: the copy ids and restrictions written here must refer to the same ids as there.
+	 */
+	private static Way withMapId(Way w, OsmDbAccessorContext ctx) {
+		List<Node> nodes = w.getNodes();
+		if (nodes.isEmpty() || nodes.contains(null)) {
+			return w;
+		}
+		long id = w.getId();
+		long mapId = ctx.convertMissingWayId(id, nodes);
+		if (mapId == id) {
+			return w;
+		}
+		Way res = new Way(mapId);
+		for (Node n : nodes) {
+			res.addNode(n);
+		}
+		res.replaceTags(w.getTags());
+		return res;
 	}
 
 	public void createRTreeFiles(String rTreeRouteIndexPackFileName) throws RTreeException {

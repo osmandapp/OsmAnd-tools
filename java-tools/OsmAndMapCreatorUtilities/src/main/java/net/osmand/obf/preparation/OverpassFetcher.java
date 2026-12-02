@@ -103,16 +103,17 @@ public class OverpassFetcher {
 	}
 
 	private Map<EntityId, Entity> parseEntities(JSONArray elements, OsmDbAccessorContext ctx) {
-		return parseEntities(elements, ctx, null);
+		return parseEntities(elements, ctx, null, false);
 	}
 
 	/**
 	 * @param internalIdByOsmId maps the id Overpass answers with back to the id the relation refers
 	 *                          to, so initializeLinks() can match what was fetched. Null when the
 	 *                          caller already works in plain OSM ids.
+	 * @param withTags copy the tags of fetched ways
 	 */
 	private Map<EntityId, Entity> parseEntities(JSONArray elements, OsmDbAccessorContext ctx,
-			Map<Long, Long> internalIdByOsmId) {
+			Map<Long, Long> internalIdByOsmId, boolean withTags) {
 		Map<EntityId, Entity> fetchedEntities = new HashMap<>();
 		if (elements == null) {
 			return fetchedEntities;
@@ -143,6 +144,12 @@ public class OverpassFetcher {
 				long targetId = internalIdByOsmId == null
 						? wayId : internalIdByOsmId.getOrDefault(wayId, wayId);
 				Way way = new Way(targetId);
+				JSONObject tags = withTags ? element.optJSONObject("tags") : null;
+				if (tags != null) {
+					for (String k : tags.keySet()) {
+						way.putTag(k, tags.getString(k));
+					}
+				}
 				if (nodeIds != null) {
 					for (int j = 0; j < nodeIds.length(); j++) {
 						long nodeId = nodeIds.getLong(j);
@@ -237,6 +244,14 @@ public class OverpassFetcher {
 	}
 
 	public void fetchCompleteGeometryRelation(Relation relation, OsmDbAccessorContext ctx, Long lastModifiedDate) {
+		fetchCompleteGeometryRelation(relation, ctx, lastModifiedDate, false);
+	}
+
+	/**
+	 * @param withTags fetched member ways also get their tags (e.g. oneway for turn restrictions)
+	 */
+	public void fetchCompleteGeometryRelation(Relation relation, OsmDbAccessorContext ctx, Long lastModifiedDate,
+			boolean withTags) {
 		if (relation == null) {
 			return;
 		}
@@ -270,7 +285,7 @@ public class OverpassFetcher {
 		String query = "[out:json]" + dateHeader + ";way(id:" + wayIds + "); out geom;";
 
         JSONArray elements = executeOverpassQuery(query);
-		Map<EntityId, Entity> fetchedEntities = parseEntities(elements, ctx, internalIdByOsmId);
+		Map<EntityId, Entity> fetchedEntities = parseEntities(elements, ctx, internalIdByOsmId, withTags);
 
 		relation.initializeLinks(fetchedEntities);
 
