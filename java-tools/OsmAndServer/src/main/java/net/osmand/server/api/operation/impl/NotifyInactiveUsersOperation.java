@@ -55,7 +55,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 
 	public record NextStep(String step, LocalDate date) {
 		public boolean isDue() {
-			return !LocalDate.now(ZoneOffset.UTC).isBefore(date);
+			return !today().isBefore(date);
 		}
 	}
 
@@ -98,7 +98,6 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private final EmailSenderService emailSender;
 	private final ShareFileService shareFileService;
 	private final EmailRegistryService emailRegistry;
-	private final Object dbLock = new Object();
 
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 	                                    UserdataService userdataService, StorageService storageService,
@@ -134,7 +133,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		if (!test && isPartial(params)) {
 			throw new IllegalArgumentException("A non-test run must cover all users");
 		}
-		LocalDate today = LocalDate.now(ZoneOffset.UTC);
+		LocalDate today = today();
 
 		UserList list = noticeRepository.findOpenList().orElse(null);
 		if (list == null) {
@@ -159,7 +158,11 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	public NextStep nextStep() {
 		return noticeRepository.findOpenList()
 				.map(list -> new NextStep(list.nextStep(), dueDate(list, Step.valueOf(list.nextStep()))))
-				.orElseGet(() -> new NextStep(Step.COLLECT.name(), LocalDate.now(ZoneOffset.UTC)));
+				.orElseGet(() -> new NextStep(Step.COLLECT.name(), today()));
+	}
+
+	private static LocalDate today() {
+		return LocalDate.now(ZoneOffset.UTC);
 	}
 
 	private static LocalDate dueDate(UserList list, Step step) {
@@ -227,10 +230,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 
 	private void collectUser(int userId, Integer listId, boolean test, Result result) {
 		result.users.incrementAndGet();
-		Notice notice;
-		synchronized (dbLock) {
-			notice = noticeRepository.find(userId).orElse(null);
-		}
+		Notice notice = noticeRepository.find(userId).orElse(null);
 		InactiveUser inactive = findInactive(userId);
 		if (inactive == null) {
 			if (notice != null) {
@@ -254,9 +254,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				: InactiveUserNoticeRepository.CATEGORY_NEVER_PRO;
 		result.listed.add(category, userId);
 		if (!test) {
-			synchronized (dbLock) {
-				noticeRepository.addToList(userId, inactive.user().email, category, listId);
-			}
+			noticeRepository.addToList(userId, inactive.user().email, category, listId);
 		}
 	}
 
@@ -283,9 +281,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			result.notMailed.add(notice.category(), notice.userid());
 			return;
 		}
-		synchronized (dbLock) {
-			noticeRepository.markMailSent(notice.userid(), step.mail);
-		}
+		noticeRepository.markMailSent(notice.userid(), step.mail);
 		result.mailed.add(notice.category(), notice.userid());
 	}
 
@@ -340,9 +336,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				|| blocked.contains(EmailSenderTemplate.trimLowerCaseEmail(inactive.user().email))) {
 			result.bounced.add(notice.category(), userId);
 			if (!test) {
-				synchronized (dbLock) {
-					noticeRepository.markBounced(userId);
-				}
+				noticeRepository.markBounced(userId);
 			}
 			return;
 		}
@@ -360,18 +354,14 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			filesRepository.findById(f.id).ifPresent(file ->
 					userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
 		}
-		synchronized (dbLock) {
-			noticeRepository.markDeleted(userId);
-		}
+		noticeRepository.markDeleted(userId);
 		result.deleted.add(notice.category(), userId);
 	}
 
 	private void drop(Notice notice, boolean test, Result result) {
 		result.dropped.add(notice.category(), notice.userid());
 		if (!test) {
-			synchronized (dbLock) {
-				noticeRepository.delete(notice.userid());
-			}
+			noticeRepository.delete(notice.userid());
 		}
 	}
 

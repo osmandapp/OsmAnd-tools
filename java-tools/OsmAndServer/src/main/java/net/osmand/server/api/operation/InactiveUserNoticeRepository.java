@@ -42,24 +42,24 @@ public class InactiveUserNoticeRepository {
 		this.jdbc = jdbc;
 	}
 
-	public Optional<Notice> find(int userId) {
+	public synchronized Optional<Notice> find(int userId) {
 		return jdbc.query("SELECT * FROM inactive_user_notice WHERE userid = ?", MAPPER, userId).stream().findFirst();
 	}
 
-	public List<Notice> findAll() {
+	public synchronized List<Notice> findAll() {
 		return jdbc.query("SELECT * FROM inactive_user_notice", MAPPER);
 	}
 
-	public List<Notice> findListed(int listId) {
+	public synchronized List<Notice> findListed(int listId) {
 		return jdbc.query("SELECT * FROM inactive_user_notice WHERE list_id = ? AND status = ?",
 				MAPPER, listId, STATUS_NOTIFIED);
 	}
 
-	public List<Notice> findBounced() {
+	public synchronized List<Notice> findBounced() {
 		return jdbc.query("SELECT * FROM inactive_user_notice WHERE status = ?", MAPPER, STATUS_BOUNCED);
 	}
 
-	public void addToList(int userId, String email, String category, int listId) {
+	public synchronized void addToList(int userId, String email, String category, int listId) {
 		jdbc.update("INSERT INTO inactive_user_notice(userid, email, category, status, notified_time, list_id, " +
 						"mails_sent, last_mail, updated_time) " +
 						"VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 0, 0, CURRENT_TIMESTAMP) " +
@@ -69,43 +69,43 @@ public class InactiveUserNoticeRepository {
 				userId, email, category, STATUS_NOTIFIED, listId);
 	}
 
-	public void markMailSent(int userId, int mail) {
+	public synchronized void markMailSent(int userId, int mail) {
 		jdbc.update("UPDATE inactive_user_notice SET mails_sent = mails_sent + 1, last_mail = ?, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", mail, userId);
 	}
 
-	public void markBounced(int userId) {
+	public synchronized void markBounced(int userId) {
 		jdbc.update("UPDATE inactive_user_notice SET status = ?, bounced_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_BOUNCED, userId);
 	}
 
-	public void markDeleted(int userId) {
+	public synchronized void markDeleted(int userId) {
 		jdbc.update("UPDATE inactive_user_notice SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_DELETED, userId);
 	}
 
-	public void delete(int userId) {
+	public synchronized void delete(int userId) {
 		jdbc.update("DELETE FROM inactive_user_notice WHERE userid = ?", userId);
 	}
 
-	public Optional<UserList> findOpenList() {
+	public synchronized Optional<UserList> findOpenList() {
 		return jdbc.query("SELECT * FROM inactive_user_list WHERE next_step <> ? ORDER BY id DESC LIMIT 1",
 				LIST_MAPPER, LIST_DONE).stream().findFirst();
 	}
 
-	public UserList createList(LocalDate deletionDate, String nextStep) {
+	public synchronized UserList createList(LocalDate deletionDate, String nextStep) {
 		long id = OperationRepository.insertReturningId(jdbc, "INSERT INTO inactive_user_list(deletion_date, next_step, " +
 				"created_time, updated_time) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
 				deletionDate.toString(), nextStep);
 		return new UserList((int) id, deletionDate, nextStep);
 	}
 
-	public void setNextStep(int listId, String nextStep) {
+	public synchronized void setNextStep(int listId, String nextStep) {
 		jdbc.update("UPDATE inactive_user_list SET next_step = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				nextStep, listId);
 	}
 
-	public void setDeletionDate(int listId, LocalDate deletionDate) {
+	public synchronized void setDeletionDate(int listId, LocalDate deletionDate) {
 		jdbc.update("UPDATE inactive_user_list SET deletion_date = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				deletionDate.toString(), listId);
 	}

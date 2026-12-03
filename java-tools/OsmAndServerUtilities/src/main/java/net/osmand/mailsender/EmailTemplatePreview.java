@@ -19,7 +19,7 @@ import java.util.stream.Stream;
 Run as Application in module OsmAndServerUtilities:
 
 	EMAIL_TEMPLATES=/path/to/web-server-config/templates/email (environment)
-	--id=marketing/start (optional argument, default all emails)
+	--id=cloud/inactive/never-pro (optional argument, default all emails)
 	--lang=de (optional argument, default en)
 
 Prints a link to each email built in web-server-config/templates/email-preview/<lang>/.
