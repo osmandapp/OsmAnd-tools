@@ -125,6 +125,11 @@ public class OperationRepository {
 		return jdbc.query(RUN_SELECT + " WHERE r.id = ?", runMapper, id).stream().findFirst();
 	}
 
+	public Optional<RunItem> getLastRun(long jobId) {
+		return jdbc.query(RUN_SELECT + " WHERE r.job_id = ? ORDER BY r.id DESC LIMIT 1", runListMapper, jobId)
+				.stream().findFirst();
+	}
+
 	public long insertRun(long jobId, String paramsJson) {
 		jdbc.update("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, updated_time) " +
 				"VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", jobId, paramsJson);
@@ -162,6 +167,12 @@ public class OperationRepository {
 	public void saveProgressResult(long runId, String resultJson, long elapsedMs) {
 		jdbc.update("UPDATE run SET result_json = ?, elapsed_ms = ?, updated_time = CURRENT_TIMESTAMP " +
 				"WHERE id = ? AND status = 'RUNNING'", compress(resultJson), elapsedMs, runId);
+	}
+
+	public void failInterruptedRuns() {
+		jdbc.update("UPDATE run SET status = 'FAILED', error_text = 'Interrupted by a server restart', " +
+				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP " +
+				"WHERE status IN ('PENDING', 'RUNNING')");
 	}
 
 	public void requestCancel(long runId) {

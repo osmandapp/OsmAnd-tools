@@ -119,6 +119,14 @@ public class OperationService {
 		return repository.getRun(id).map(this::overlayProgress);
 	}
 
+	public Optional<RunItem> getLastRun(long jobId) {
+		return repository.getLastRun(jobId).map(this::overlayProgress);
+	}
+
+	public Optional<RunItem> getRunningRun() {
+		return running.keySet().stream().findFirst().flatMap(this::getRun);
+	}
+
 	private RunItem overlayProgress(RunItem run) {
 		RunningOperation active = running.get(run.id());
 		if (active == null) {

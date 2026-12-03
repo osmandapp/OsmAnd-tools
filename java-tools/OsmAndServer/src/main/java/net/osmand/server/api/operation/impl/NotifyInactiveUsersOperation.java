@@ -44,6 +44,18 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	public record Extra(Boolean deleteUndelivered) {
 	}
 
+	public static final String PARAM_TEST_RUN = "testRun";
+	public static final String PARAM_USER_ID = "userId";
+	public static final String PARAM_USERS_FROM = "usersFrom";
+	public static final String PARAM_USERS_PERCENT = "usersPercent";
+	public static final String PARAM_DELETE_UNDELIVERED = "deleteUndelivered";
+
+	public record NextStep(String step, LocalDate date) {
+		public boolean isDue() {
+			return !LocalDate.now(ZoneOffset.UTC).isBefore(date);
+		}
+	}
+
 	private static final long YEAR_MS = 365L * 86400000L;
 	private static final long TWO_YEARS_MS = 2 * YEAR_MS;
 
@@ -126,7 +138,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 					: noticeRepository.createList(deletionDate, Step.COLLECT.name());
 		}
 		Step step = Step.valueOf(list.nextStep());
-		LocalDate due = list.deletionDate().minusDays(step.daysBefore);
+		LocalDate due = dueDate(list, step);
 		if (today.isBefore(due)) {
 			result.deletionDate = list.deletionDate();
 			result.nextStep = step + " on " + due;
@@ -139,6 +151,16 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		return result.toResult();
 	}
 
+	public NextStep nextStep() {
+		return noticeRepository.findOpenList()
+				.map(list -> new NextStep(list.nextStep(), dueDate(list, Step.valueOf(list.nextStep()))))
+				.orElseGet(() -> new NextStep(Step.COLLECT.name(), LocalDate.now(ZoneOffset.UTC)));
+	}
+
+	private static LocalDate dueDate(UserList list, Step step) {
+		return list.deletionDate().minusDays(step.daysBefore);
+	}
+
 	private static boolean isPartial(Params params) {
 		return params.userId() != null
 				|| (params.usersFrom() != null && params.usersFrom() > 0)
@@ -148,7 +170,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private boolean doStep(UserList list, Step step, LocalDate today, Params params, OperationContext ctx,
 	                       Result result) {
 		boolean test = isTest(params);
-		boolean late = step.isMail() && today.isAfter(list.deletionDate().minusDays(step.daysBefore));
+		boolean late = step.isMail() && today.isAfter(dueDate(list, step));
 		LocalDate deletionDate = late ? today.plusDays(step.daysBefore) : list.deletionDate();
 		if (late && !test) {
 			noticeRepository.setDeletionDate(list.id(), deletionDate);
