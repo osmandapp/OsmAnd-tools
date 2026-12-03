@@ -85,6 +85,9 @@ public class UserdataController {
 	@Autowired
 	CloudMapFilesService cloudMapFilesService;
 
+	@Autowired
+	RestoreKeyService restoreKeyService;
+
     @Autowired
     DeviceInAppPurchasesRepository iapsRepository;
 
@@ -312,6 +315,51 @@ public class UserdataController {
 		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		String accessToken = UUID.randomUUID().toString();
 		return userdataService.registerNewDevice(email, token, deviceId, accessToken, lang, brand, model);
+	}
+
+	// Android Restore Credentials: zero-tap sign-in on a new phone, see RestoreKeyService
+	@GetMapping(value = "/restore-key/create-options")
+	public ResponseEntity<String> restoreKeyCreateOptions(@RequestParam(name = "deviceid") int deviceId,
+	                                                      @RequestParam(name = "accessToken") String accessToken) {
+		CloudUserDevice dev = checkToken(deviceId, accessToken);
+		CloudUser user = dev == null ? null : usersRepository.findById(dev.userid);
+		if (user == null) {
+			return userdataService.tokenNotValidError();
+		}
+		return ResponseEntity.ok(restoreKeyService.createOptions(dev, user));
+	}
+
+	@PostMapping(value = "/restore-key/register")
+	public ResponseEntity<String> restoreKeyRegister(@RequestParam(name = "deviceid") int deviceId,
+	                                                 @RequestParam(name = "accessToken") String accessToken,
+	                                                 @RequestParam(name = "response") String response) {
+		CloudUserDevice dev = checkToken(deviceId, accessToken);
+		if (dev == null) {
+			return userdataService.tokenNotValidError();
+		}
+		restoreKeyService.register(dev, response);
+		return ResponseEntity.ok(gson.toJson(Collections.singletonMap("status", "ok")));
+	}
+
+	@GetMapping(value = "/restore-key/login-options")
+	public ResponseEntity<String> restoreKeyLoginOptions() {
+		return ResponseEntity.ok(restoreKeyService.loginOptions());
+	}
+
+	// a new device row with a new access token; the device that created the key keeps its own
+	@PostMapping(value = "/restore-key/login")
+	public ResponseEntity<String> restoreKeyLogin(@RequestParam(name = "response") String response,
+	                                              @RequestParam(name = "deviceid", required = false) String deviceId,
+	                                              @RequestParam(name = "brand", required = false) String brand,
+	                                              @RequestParam(name = "model", required = false) String model,
+	                                              @RequestParam(name = "lang", required = false) String lang) {
+		CloudUser user = restoreKeyService.login(response);
+		CloudUserDevice device = userdataService.createDevice(user, deviceId, UUID.randomUUID().toString(),
+				lang, brand, model);
+		com.google.gson.JsonObject result = gson.toJsonTree(device).getAsJsonObject();
+		result.addProperty("email", user.email);
+		LOG.info(String.format("restore-key: signed in new device %d of user %d", device.id, user.id));
+		return ResponseEntity.ok(gson.toJson(result));
 	}
 
 	@PostMapping(value = "/delete-file")
