@@ -1,21 +1,26 @@
 package net.osmand.server.controllers.pub;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Optional;
+import java.util.regex.Pattern;
+
+import jakarta.servlet.http.HttpServletResponse;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import net.osmand.server.api.operation.OperationRepository.JobItem;
 import net.osmand.server.api.operation.OperationRepository.RunItem;
@@ -31,6 +36,8 @@ public class InactiveUsersHookController {
 	private static final String TOKEN_HEADER = "X-Hook-Token";
 	private static final String TOKEN_ENV = "INACTIVE_USERS_HOOK_TOKEN";
 	private static final String JOB_NAME = "hook";
+	private static final long PROGRESS_INTERVAL_MS = 20_000;
+	private static final Pattern ID_LIST = Pattern.compile("\\d+(,\\d+)*");
 
 	@Autowired
 	private OperationService operationService;
@@ -38,44 +45,74 @@ public class InactiveUsersHookController {
 	@Autowired
 	private NotifyInactiveUsersOperation operation;
 
+	@Autowired
+	private ObjectMapper mapper;
+
 	@Value("${" + TOKEN_ENV + ":}")
 	private String token;
 
-	@PostMapping(path = "/internal/inactive-users/tick", produces = MediaType.TEXT_PLAIN_VALUE)
-	public ResponseEntity<String> tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key) {
+	@PostMapping(path = "/internal/inactive-users/tick")
+	public void tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key, HttpServletResponse response)
+			throws IOException, InterruptedException {
+		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
 		if (token.isBlank()) {
-			return reply(HttpStatus.SERVICE_UNAVAILABLE, List.of(TOKEN_ENV + " is not set"));
+			reply(response, HttpStatus.SERVICE_UNAVAILABLE, "FAILED " + TOKEN_ENV + " is not set");
+			return;
 		}
 		if (key == null || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
 				key.getBytes(StandardCharsets.UTF_8))) {
-			return reply(HttpStatus.UNAUTHORIZED, List.of("Wrong token"));
+			reply(response, HttpStatus.UNAUTHORIZED, "FAILED wrong token");
+			return;
 		}
-		JobItem job = hookJob();
-		List<String> lines = new ArrayList<>();
-		previousFailure(job).ifPresent(lines::add);
-		HttpStatus status = lines.isEmpty() ? HttpStatus.OK : HttpStatus.INTERNAL_SERVER_ERROR;
 		NextStep next = operation.nextStep();
 		if (!next.isDue()) {
-			lines.add("Nothing today, next step " + next.step() + " on " + next.date());
-			return reply(status, lines);
+			reply(response, HttpStatus.OK, "SUCCESS nothing today, next step " + next.step() + " on " + next.date());
+			return;
 		}
+		RunItem run;
 		try {
-			RunItem run = operationService.startRun(job.id(), new RunRequest(runParams()));
-			lines.add("Started run " + run.id() + ": " + next.step() + " due " + next.date());
-			return reply(status, lines);
+			run = operationService.startRun(hookJob().id(), new RunRequest(runParams()));
 		} catch (IllegalStateException e) {
 			String running = operationService.getRunningRun()
 					.map(r -> r.operationName() + " (run " + r.id() + ")").orElse("another operation");
-			lines.add("Not started, running: " + running);
-			return reply(HttpStatus.CONFLICT, lines);
+			reply(response, HttpStatus.CONFLICT, "FAILED not started, running: " + running);
+			return;
 		}
+		streamRun(run, next, response.getOutputStream());
 	}
 
-	private Optional<String> previousFailure(JobItem job) {
-		return operationService.getLastRun(job.id())
-				.filter(run -> "FAILED".equals(run.status()))
-				.map(run -> "Previous run " + run.id() + " failed: "
-						+ (run.errorText() == null ? "" : run.errorText().lines().findFirst().orElse("")));
+	private void streamRun(RunItem run, NextStep next, OutputStream out) throws IOException, InterruptedException {
+		try {
+			print(out, "Started run " + run.id() + ": " + next.step() + " due " + next.date());
+			while (!operationService.awaitRun(run.id(), PROGRESS_INTERVAL_MS)) {
+				print(out, progress(run.id()));
+			}
+		} catch (IOException e) {
+			operationService.cancelRun(run.id());
+			return;
+		}
+		RunItem done = operationService.getRun(run.id()).orElseThrow();
+		String summary = done.resultJson() == null ? null : summary(done.resultJson());
+		if (summary != null) {
+			print(out, summary);
+		}
+		if (done.errorText() != null) {
+			print(out, done.errorText());
+		}
+		print(out, done.status() + " run " + done.id());
+	}
+
+	private String progress(long runId) {
+		return operationService.getRunContext(runId)
+				.map(c -> c.getProgressText() != null ? c.getProgressText()
+						: "processed " + c.getProcessed() + "/" + c.getTotal())
+				.orElse("running");
+	}
+
+	private String summary(String resultJson) throws JsonProcessingException {
+		Map<String, Object> result = mapper.readValue(resultJson, new TypeReference<>() {});
+		result.values().removeIf(value -> value instanceof String s && ID_LIST.matcher(s).matches());
+		return mapper.writeValueAsString(result);
 	}
 
 	private static Map<String, Object> runParams() {
@@ -88,8 +125,14 @@ public class InactiveUsersHookController {
 		return params;
 	}
 
-	private static ResponseEntity<String> reply(HttpStatus status, List<String> lines) {
-		return ResponseEntity.status(status).body(String.join("\n", lines) + "\n");
+	private static void reply(HttpServletResponse response, HttpStatus status, String line) throws IOException {
+		response.setStatus(status.value());
+		print(response.getOutputStream(), line);
+	}
+
+	private static void print(OutputStream out, String line) throws IOException {
+		out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+		out.flush();
 	}
 
 	private synchronized JobItem hookJob() {

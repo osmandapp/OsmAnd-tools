@@ -9,11 +9,13 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,12 +121,27 @@ public class OperationService {
 		return repository.getRun(id).map(this::overlayProgress);
 	}
 
-	public Optional<RunItem> getLastRun(long jobId) {
-		return repository.getLastRun(jobId).map(this::overlayProgress);
-	}
-
 	public Optional<RunItem> getRunningRun() {
 		return running.keySet().stream().findFirst().flatMap(this::getRun);
+	}
+
+	public Optional<OperationContext> getRunContext(long runId) {
+		return Optional.ofNullable(running.get(runId)).map(RunningOperation::context);
+	}
+
+	public boolean awaitRun(long runId, long timeoutMs) throws InterruptedException {
+		RunningOperation op = running.get(runId);
+		if (op == null) {
+			return true;
+		}
+		try {
+			op.future().get(timeoutMs, TimeUnit.MILLISECONDS);
+			return true;
+		} catch (TimeoutException e) {
+			return false;
+		} catch (ExecutionException | CancellationException e) {
+			return true;
+		}
 	}
 
 	private RunItem overlayProgress(RunItem run) {

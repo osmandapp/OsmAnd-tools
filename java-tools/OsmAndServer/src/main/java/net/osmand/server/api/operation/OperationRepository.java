@@ -125,11 +125,6 @@ public class OperationRepository {
 		return jdbc.query(RUN_SELECT + " WHERE r.id = ?", runMapper, id).stream().findFirst();
 	}
 
-	public Optional<RunItem> getLastRun(long jobId) {
-		return jdbc.query(RUN_SELECT + " WHERE r.job_id = ? ORDER BY r.id DESC LIMIT 1", runListMapper, jobId)
-				.stream().findFirst();
-	}
-
 	public long insertRun(long jobId, String paramsJson) {
 		jdbc.update("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, updated_time) " +
 				"VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", jobId, paramsJson);
