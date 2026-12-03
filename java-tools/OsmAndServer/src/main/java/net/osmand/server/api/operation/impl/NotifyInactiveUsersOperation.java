@@ -24,6 +24,7 @@ import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFileNoData;
 import net.osmand.server.api.repo.CloudUsersRepository;
 import net.osmand.server.api.repo.CloudUsersRepository.CloudUser;
+import net.osmand.server.api.services.EmailSenderService;
 import net.osmand.server.api.services.StorageService;
 import net.osmand.server.api.services.UserSubscriptionService;
 import net.osmand.server.api.services.UserdataService;
@@ -40,16 +41,18 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 	private static final int BOUNCED_RETRY_MONTHS = 6;
 
 	private enum Step {
-		COLLECT(60), MAIL_1(60), MAIL_2(30), MAIL_3(10), DELETE(0);
+		COLLECT(60, 0), MAIL_1(60, 1), MAIL_2(30, 2), MAIL_3(10, 3), DELETE(0, 0);
 
 		final int daysBefore;
+		final int mail;
 
-		Step(int daysBefore) {
+		Step(int daysBefore, int mail) {
 			this.daysBefore = daysBefore;
+			this.mail = mail;
 		}
 
 		boolean isMail() {
-			return this != COLLECT && this != DELETE;
+			return mail > 0;
 		}
 
 		String next() {
@@ -57,7 +60,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		}
 	}
 
-	private record InactiveUser(CloudUser user, boolean hadPro) {
+	private record InactiveUser(CloudUser user, boolean hadPro, String lang) {
 	}
 
 	private final UserBatchReader users;
@@ -65,18 +68,20 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 	private final CloudUserDevicesRepository devicesRepository;
 	private final UserSubscriptionService userSubService;
 	private final InactiveUserNoticeRepository noticeRepository;
+	private final EmailSenderService emailSender;
 	private final Object dbLock = new Object();
 
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 	                                    UserdataService userdataService, StorageService storageService,
 	                                    CloudUserDevicesRepository devicesRepository, UserSubscriptionService userSubService,
-	                                    InactiveUserNoticeRepository noticeRepository) {
+	                                    InactiveUserNoticeRepository noticeRepository, EmailSenderService emailSender) {
 		super(usersRepository, filesRepository, userdataService, storageService);
 		this.users = new UserBatchReader(usersRepository);
 		this.usersRepository = usersRepository;
 		this.devicesRepository = devicesRepository;
 		this.userSubService = userSubService;
 		this.noticeRepository = noticeRepository;
+		this.emailSender = emailSender;
 	}
 
 	@Override
@@ -118,12 +123,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 	private boolean doStep(UserList list, Step step, LocalDate today, Params params, OperationContext ctx,
 	                       Result result) {
 		boolean test = isTest(params);
-		LocalDate deletionDate = list.deletionDate();
-		if (step.isMail() && today.isAfter(deletionDate.minusDays(step.daysBefore))) {
-			deletionDate = today.plusDays(step.daysBefore);
-			if (!test) {
-				noticeRepository.setDeletionDate(list.id(), deletionDate);
-			}
+		boolean late = step.isMail() && today.isAfter(list.deletionDate().minusDays(step.daysBefore));
+		LocalDate deletionDate = late ? today.plusDays(step.daysBefore) : list.deletionDate();
+		if (late && !test) {
+			noticeRepository.setDeletionDate(list.id(), deletionDate);
 		}
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
@@ -146,7 +149,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 			int total = listed.size();
 			AtomicInteger done = new AtomicInteger();
 			forEach(threads, listed, ctx, notice -> {
-				checkListedUser(notice, step, test, result);
+				checkListedUser(notice, step, deletionDate, test, result);
 				ctx.setProgress(done.incrementAndGet(), total);
 			});
 		}
@@ -197,13 +200,34 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		}
 	}
 
-	private void checkListedUser(Notice notice, Step step, boolean test, Result result) {
+	private void checkListedUser(Notice notice, Step step, LocalDate deletionDate, boolean test, Result result) {
 		result.checked.incrementAndGet();
-		if (findInactive(notice.userid()) == null) {
+		InactiveUser inactive = findInactive(notice.userid());
+		if (inactive == null) {
 			drop(notice, test, result);
 			return;
 		}
-		(step == Step.DELETE ? result.toDelete : result.toMail).add(notice.category(), notice.userid());
+		if (step == Step.DELETE) {
+			result.toDelete.add(notice.category(), notice.userid());
+		} else if (notice.lastMail() >= step.mail) {
+			result.mailedBefore.add(notice.category(), notice.userid());
+		} else if (test) {
+			result.toMail.add(notice.category(), notice.userid());
+		} else {
+			sendMail(notice, inactive, step, deletionDate, result);
+		}
+	}
+
+	private void sendMail(Notice notice, InactiveUser inactive, Step step, LocalDate deletionDate, Result result) {
+		if (!emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), notice.category(),
+				deletionDate)) {
+			result.notMailed.add(notice.category(), notice.userid());
+			return;
+		}
+		synchronized (dbLock) {
+			noticeRepository.markMailSent(notice.userid(), step.mail);
+		}
+		result.mailed.add(notice.category(), notice.userid());
 	}
 
 	private void drop(Notice notice, boolean test, Result result) {
@@ -226,15 +250,16 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 			return null;
 		}
 		long proExpiry = userSubService.latestProExpiry(userId);
-		return isFreeAndInactive(userId, user, proExpiry) ? new InactiveUser(user, proExpiry > 0) : null;
-	}
-
-	private boolean isFreeAndInactive(int userId, CloudUser user, long proExpiry) {
 		long now = System.currentTimeMillis();
 		UserFilesResults res = userdataService.generateFiles(userId, null, true, false, null);
-		return freeOver2Years(user, now, proExpiry)
-				&& now - lastDeviceSync(userId) > TWO_YEARS_MS
-				&& now - lastFileActivity(res) > YEAR_MS;
+		if (!freeOver2Years(user, now, proExpiry) || now - lastFileActivity(res) <= YEAR_MS) {
+			return null;
+		}
+		List<CloudUserDevice> devices = devicesRepository.findByUserid(userId);
+		if (now - lastDeviceSync(devices) <= TWO_YEARS_MS) {
+			return null;
+		}
+		return new InactiveUser(user, proExpiry > 0, EmailSenderService.getLatestUserLang(devices));
 	}
 
 	private boolean freeOver2Years(CloudUser user, long now, long proExpiry) {
@@ -252,9 +277,9 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		return last;
 	}
 
-	private long lastDeviceSync(int userId) {
+	private static long lastDeviceSync(List<CloudUserDevice> devices) {
 		long last = 0;
-		for (CloudUserDevice d : devicesRepository.findByUserid(userId)) {
+		for (CloudUserDevice d : devices) {
 			if (d.udpatetime != null) {
 				last = Math.max(last, d.udpatetime.getTime());
 			}
@@ -295,6 +320,9 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		final UserLists skippedDeleted = new UserLists();
 		final UserLists skippedBounced = new UserLists();
 		final UserLists toMail = new UserLists();
+		final UserLists mailed = new UserLists();
+		final UserLists notMailed = new UserLists();
+		final UserLists mailedBefore = new UserLists();
 		final UserLists toDelete = new UserLists();
 		final AtomicInteger users = new AtomicInteger();
 		final AtomicInteger checked = new AtomicInteger();
@@ -319,7 +347,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 			dropped.putTo(r, "dropped");
 			skippedDeleted.putTo(r, "skippedDeleted");
 			skippedBounced.putTo(r, "skippedBounced");
-			toMail.putTo(r, "toMail");
+			if (testRun) {
+				toMail.putTo(r, "toMail");
+			} else {
+				mailed.putTo(r, "mailed");
+				notMailed.putTo(r, "notMailed");
+			}
+			mailedBefore.putTo(r, "mailedBefore");
 			toDelete.putTo(r, "toDelete");
 			return r;
 		}

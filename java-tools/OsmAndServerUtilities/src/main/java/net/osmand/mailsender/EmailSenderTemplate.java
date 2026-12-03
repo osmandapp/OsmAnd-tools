@@ -1,5 +1,7 @@
 package net.osmand.mailsender;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.sendgrid.*;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -54,6 +56,8 @@ Public methods:
 	subject() - set Subject: (optional)
 
 	to() - add email(s) To:
+	bypassUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
+	locale() - locale of the loaded translations, for dates (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -84,6 +88,7 @@ public class EmailSenderTemplate {
 	private final HashMap<String, String> vars = new HashMap<>(); // set by set()
 	private String fromEmail, fromName, subject, body; // read from the template
 	private final HashMap<String, String> headers = new HashMap<>(); // optional email headers (read from the template)
+	private boolean bypassUnsubscribes;
 
 	private final String defaultEngine = System.getenv("DEFAULT_ENGINE");
 	private final String excludedDomains = System.getenv("EXCLUDE_DOMAINS");
@@ -144,6 +149,9 @@ public class EmailSenderTemplate {
 
 			Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
 			mailObject.from = fromObject;
+			if (bypassUnsubscribes) {
+				mailObject.setMailSettings(new BypassUnsubscribeSettings());
+			}
 
 			try {
 				Response response = sender.send(mailObject);
@@ -240,6 +248,15 @@ public class EmailSenderTemplate {
 		return this;
 	}
 
+	public EmailSenderTemplate bypassUnsubscribes() {
+		bypassUnsubscribes = true;
+		return this;
+	}
+
+	public Locale locale() {
+		return Locale.forLanguageTag(vars.getOrDefault("HTML_LANG", EmailTemplate.DEFAULT_LANG));
+	}
+
 	public boolean hasEmptyToList() {
 		return toList.isEmpty();
 	}
@@ -326,6 +343,16 @@ public class EmailSenderTemplate {
 			return null;
 		}
 		return email.replace("\u200F", "").replace("\u2028", "").trim().toLowerCase(Locale.ROOT);
+	}
+
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private static class BypassUnsubscribeSettings extends MailSettings {
+		@JsonProperty("bypass_unsubscribe_management")
+		private final Setting bypassUnsubscribeManagement = new Setting();
+
+		BypassUnsubscribeSettings() {
+			bypassUnsubscribeManagement.setEnable(true);
+		}
 	}
 
 	// compatible with SendGrid

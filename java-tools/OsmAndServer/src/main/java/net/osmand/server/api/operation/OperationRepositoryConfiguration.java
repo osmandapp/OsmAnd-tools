@@ -22,6 +22,7 @@ public class OperationRepositoryConfiguration {
 			{"inactive_user_notice", "list_id", "INTEGER REFERENCES inactive_user_list(id)"},
 			{"inactive_user_notice", "mails_sent", "INTEGER NOT NULL DEFAULT 0"},
 			{"inactive_user_notice", "bounced_time", "TIMESTAMP"},
+			{"inactive_user_notice", "last_mail", "INTEGER NOT NULL DEFAULT 0"},
 	};
 
 	private boolean operationDataSourceInitialized = false;

@@ -34,7 +34,7 @@ public class InactiveUserNoticeRepository {
 
 	public record Notice(int userid, String email, String category, String status,
 	                     LocalDateTime notifiedTime, LocalDateTime deletedTime,
-	                     Integer listId, int mailsSent, LocalDateTime bouncedTime) {
+	                     Integer listId, int mailsSent, int lastMail, LocalDateTime bouncedTime) {
 	}
 
 	public record UserList(Integer id, LocalDate deletionDate, String nextStep) {
@@ -61,11 +61,17 @@ public class InactiveUserNoticeRepository {
 
 	public void addToList(int userId, String email, String category, int listId) {
 		jdbc.update("INSERT INTO inactive_user_notice(userid, email, category, status, notified_time, list_id, " +
-						"mails_sent, updated_time) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 0, CURRENT_TIMESTAMP) " +
+						"mails_sent, last_mail, updated_time) " +
+						"VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?, 0, 0, CURRENT_TIMESTAMP) " +
 						"ON CONFLICT(userid) DO UPDATE SET email = excluded.email, category = excluded.category, " +
 						"status = excluded.status, notified_time = excluded.notified_time, list_id = excluded.list_id, " +
-						"mails_sent = 0, bounced_time = NULL, updated_time = CURRENT_TIMESTAMP",
+						"mails_sent = 0, last_mail = 0, bounced_time = NULL, updated_time = CURRENT_TIMESTAMP",
 				userId, email, category, STATUS_NOTIFIED, listId);
+	}
+
+	public void markMailSent(int userId, int mail) {
+		jdbc.update("UPDATE inactive_user_notice SET mails_sent = mails_sent + 1, last_mail = ?, " +
+				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", mail, userId);
 	}
 
 	public void delete(int userId) {
@@ -103,7 +109,7 @@ public class InactiveUserNoticeRepository {
 	private static final RowMapper<Notice> MAPPER = (rs, n) -> new Notice(
 			rs.getInt("userid"), rs.getString("email"), rs.getString("category"), rs.getString("status"),
 			ts(rs, "notified_time"), ts(rs, "deleted_time"),
-			intOrNull(rs, "list_id"), rs.getInt("mails_sent"), ts(rs, "bounced_time"));
+			intOrNull(rs, "list_id"), rs.getInt("mails_sent"), rs.getInt("last_mail"), ts(rs, "bounced_time"));
 
 	private static final RowMapper<UserList> LIST_MAPPER = (rs, n) -> new UserList(
 			rs.getInt("id"), LocalDate.parse(rs.getString("deletion_date")), rs.getString("next_step"));

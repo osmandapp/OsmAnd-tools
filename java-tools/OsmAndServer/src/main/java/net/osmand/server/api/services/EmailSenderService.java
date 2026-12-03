@@ -3,6 +3,9 @@ package net.osmand.server.api.services;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
@@ -58,9 +61,14 @@ public class EmailSenderService {
 
 	@Nullable
 	public String getLatestUserLang(int userid) {
+		return getLatestUserLang(devicesRepository.findByUserid(userid));
+	}
+
+	@Nullable
+	public static String getLatestUserLang(List<CloudUserDevicesRepository.CloudUserDevice> devices) {
 		String lang = null;
 		Date latest = null;
-		for (CloudUserDevicesRepository.CloudUserDevice device : devicesRepository.findByUserid(userid)) {
+		for (CloudUserDevicesRepository.CloudUserDevice device : devices) {
 			if (Algorithms.isEmpty(device.lang)) {
 				continue;
 			}
@@ -93,6 +101,26 @@ public class EmailSenderService {
 				.send()
 				.isSuccess();
 	    LOGGER.info("sendOsmAndCloudPromoEmail to: " + shortenEmail(email) + " (" + ok + ")");
+	}
+
+	public boolean sendCloudInactiveEmail(String email, String lang, String category, LocalDate deletionDate) {
+		boolean ok;
+		try {
+			EmailSenderTemplate sender = new EmailSenderTemplate().load("cloud/inactive/" + category, lang);
+			ok = sender
+					.set("DELETION_DATE", deletionDate.format(
+							DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(sender.locale())))
+					.bypassUnsubscribes()
+					.to(email)
+					.send()
+					.isSuccess();
+		} catch (Exception e) {
+			LOGGER.error("Failed to send Cloud inactive email: " + e.getMessage(), e);
+			ok = false;
+		}
+		LOGGER.info("sendCloudInactiveEmail " + category + " to: " + shortenEmail(email)
+				+ " (" + ok + ") [" + lang + "]");
+		return ok;
 	}
     
 	public enum CloudAccountAction {
