@@ -17,7 +17,6 @@ import java.security.spec.ECPublicKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.Date;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -33,8 +32,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
 
-import net.osmand.server.api.repo.CloudRestoreKeysRepository;
-import net.osmand.server.api.repo.CloudRestoreKeysRepository.CloudRestoreKey;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUsersRepository;
@@ -44,8 +41,9 @@ import net.osmand.util.Algorithms;
 
 /**
  * Zero-tap sign-in on a new Android phone (Android Restore Credentials, a WebAuthn ES256 key kept by Google Play
- * services). A signed-in device registers the public key of its restore key; after the user moves to a new phone,
- * the app signs a challenge with the restored key and gets a new device row with its own access token.
+ * services). A signed-in device keeps the public key of its restore key in its device row (restorekey); after the
+ * user moves to a new phone, the app signs a challenge with the restored key and gets a new device row with its own
+ * access token. The key goes away together with the device row that created it.
  * The old phone keeps its device and token.
  *
  * Stateless: the app makes the challenge itself, 8 bytes of its current time (ms, big-endian) and 16 random bytes,
@@ -69,9 +67,6 @@ public class RestoreKeyService {
 	private static final Base64.Decoder B64URL_DECODER = Base64.getUrlDecoder();
 
 	@Autowired
-	CloudRestoreKeysRepository restoreKeysRepository;
-
-	@Autowired
 	CloudUserDevicesRepository devicesRepository;
 
 	@Autowired
@@ -84,37 +79,25 @@ public class RestoreKeyService {
 	private final ObjectMapper json = new ObjectMapper();
 	private final ObjectMapper cbor = new ObjectMapper(new CBORFactory());
 
+	// one restore key per app on a device: a new key replaces the old one
 	public void register(CloudUserDevice dev, String responseJson) {
-		RestoreKey key = verifyRegistration(responseJson);
-		restoreKeysRepository.deleteByDeviceid(dev.id);
-		CloudRestoreKey row = new CloudRestoreKey();
-		row.userid = dev.userid;
-		row.deviceid = dev.id;
-		row.credentialid = key.credentialId;
-		row.publickey = Base64.getEncoder().encodeToString(key.publicKey.getEncoded());
-		row.createtime = new Date();
-		restoreKeysRepository.saveAndFlush(row);
+		PublicKey key = verifyRegistration(responseJson);
+		devicesRepository.updateRestoreKey(dev.id, Base64.getEncoder().encodeToString(key.getEncoded()));
 		LOG.info(String.format("restore-key: registered for device %d", dev.id));
 	}
 
 	// returns the user the key belongs to; the caller creates the new device
 	public CloudUser login(String responseJson) {
-		CloudRestoreKey key = verifyAssertion(responseJson);
-		CloudUserDevice creator = devicesRepository.findById(key.deviceid);
-		if (creator == null) {
-			// the device that made the key logged in again or was removed: the key went with it
-			restoreKeysRepository.delete(key);
-			throw invalid("restore key is no longer valid");
-		}
-		CloudUser user = usersRepository.findById(key.userid);
+		CloudUserDevice creator = verifyAssertion(responseJson);
+		CloudUser user = usersRepository.findById(creator.userid);
 		if (user == null) {
 			throw invalid("restore key is no longer valid");
 		}
-		restoreKeysRepository.updateLastUseTime(key.id, new Date());
+		LOG.info(String.format("restore-key: key of device %d used", creator.id));
 		return user;
 	}
 
-	RestoreKey verifyRegistration(String responseJson) {
+	PublicKey verifyRegistration(String responseJson) {
 		try {
 			JsonNode response = json.readTree(responseJson);
 			JsonNode body = response.path("response");
@@ -139,7 +122,7 @@ public class RestoreKeyService {
 			try (JsonParser parser = cbor.getFactory().createParser(authData, buf.position(), buf.remaining())) {
 				coseKey = cbor.readTree(parser);
 			}
-			return new RestoreKey(B64URL.encodeToString(credentialId), es256PublicKey(coseKey));
+			return es256PublicKey(coseKey);
 		} catch (IOException | GeneralSecurityException | RuntimeException e) {
 			if (e instanceof OsmAndPublicApiException pe) {
 				throw pe;
@@ -149,7 +132,8 @@ public class RestoreKeyService {
 		}
 	}
 
-	CloudRestoreKey verifyAssertion(String responseJson) {
+	// the device whose restore key signed the response
+	CloudUserDevice verifyAssertion(String responseJson) {
 		try {
 			JsonNode response = json.readTree(responseJson);
 			JsonNode body = response.path("response");
@@ -158,25 +142,25 @@ public class RestoreKeyService {
 			byte[] authData = b64(body.path("authenticatorData").asText());
 			checkRpIdHash(authData);
 
-			CloudRestoreKey key = restoreKeysRepository.findByCredentialid(
-					B64URL.encodeToString(b64(response.path("id").asText())));
-			if (key == null) {
-				throw invalid("restore key is not registered");
+			int userId = parseUserHandle(body.path("userHandle").asText(""));
+			byte[] signed = b64(body.path("signature").asText());
+			byte[] clientDataHash = sha256(clientData);
+			// a user has a few devices: try the key of each
+			for (CloudUserDevice device : devicesRepository.findByUserid(userId)) {
+				if (Algorithms.isEmpty(device.restorekey)) {
+					continue;
+				}
+				PublicKey publicKey = KeyFactory.getInstance("EC")
+						.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(device.restorekey)));
+				Signature signature = Signature.getInstance("SHA256withECDSA");
+				signature.initVerify(publicKey);
+				signature.update(authData);
+				signature.update(clientDataHash);
+				if (signature.verify(signed)) {
+					return device;
+				}
 			}
-			String userHandle = body.path("userHandle").asText("");
-			if (!userHandle.isEmpty() && !Arrays.equals(b64(userHandle), b64(userHandle(key.userid)))) {
-				throw invalid("restore key belongs to another user");
-			}
-			PublicKey publicKey = KeyFactory.getInstance("EC")
-					.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(key.publickey)));
-			Signature signature = Signature.getInstance("SHA256withECDSA");
-			signature.initVerify(publicKey);
-			signature.update(authData);
-			signature.update(sha256(clientData));
-			if (!signature.verify(b64(body.path("signature").asText()))) {
-				throw invalid("restore key signature is not valid");
-			}
-			return key;
+			throw invalid("restore key is not registered or no longer valid");
 		} catch (IOException | GeneralSecurityException | RuntimeException e) {
 			if (e instanceof OsmAndPublicApiException pe) {
 				throw pe;
@@ -250,6 +234,17 @@ public class RestoreKeyService {
 		return B64URL.encodeToString(String.valueOf(userId).getBytes(StandardCharsets.UTF_8));
 	}
 
+	private static int parseUserHandle(String userHandle) {
+		if (userHandle.isEmpty()) {
+			throw invalid("no user handle");
+		}
+		try {
+			return Integer.parseInt(new String(b64(userHandle), StandardCharsets.UTF_8));
+		} catch (NumberFormatException e) {
+			throw invalid("wrong user handle");
+		}
+	}
+
 	private static byte[] b64(String value) {
 		return B64URL_DECODER.decode(value);
 	}
@@ -260,8 +255,5 @@ public class RestoreKeyService {
 
 	private static OsmAndPublicApiException invalid(String message) {
 		return new OsmAndPublicApiException(UserdataService.ERROR_CODE_PROVIDED_TOKEN_IS_NOT_VALID, message);
-	}
-
-	record RestoreKey(String credentialId, PublicKey publicKey) {
 	}
 }

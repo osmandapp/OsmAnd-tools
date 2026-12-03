@@ -4,7 +4,9 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.fail;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,9 +20,10 @@ import java.security.MessageDigest;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.List;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -30,8 +33,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
 import com.fasterxml.jackson.dataformat.cbor.CBORGenerator;
 
-import net.osmand.server.api.repo.CloudRestoreKeysRepository;
-import net.osmand.server.api.repo.CloudRestoreKeysRepository.CloudRestoreKey;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUsersRepository;
@@ -50,7 +51,7 @@ public class RestoreKeyServiceTest {
 	private RestoreKeyService service;
 	private KeyPair keyPair;
 	private final byte[] credentialId = "credential-1".getBytes(StandardCharsets.UTF_8);
-	private final AtomicReference<CloudRestoreKey> stored = new AtomicReference<>();
+	private final List<CloudUserDevice> devices = new ArrayList<>();
 	private CloudUserDevice oldPhone;
 	private CloudUser user;
 
@@ -69,26 +70,38 @@ public class RestoreKeyServiceTest {
 
 		service = new RestoreKeyService();
 		service.allowedOrigins = "";
-		service.restoreKeysRepository = mock(CloudRestoreKeysRepository.class);
 		service.devicesRepository = mock(CloudUserDevicesRepository.class);
 		service.usersRepository = mock(CloudUsersRepository.class);
-		when(service.restoreKeysRepository.saveAndFlush(any())).thenAnswer(inv -> {
-			stored.set(inv.getArgument(0));
-			return inv.getArgument(0);
-		});
-		when(service.restoreKeysRepository.findByCredentialid(any()))
-				.thenAnswer(inv -> stored.get() != null && stored.get().credentialid.equals(inv.getArgument(0))
-						? stored.get() : null);
-		when(service.devicesRepository.findById(oldPhone.id)).thenReturn(oldPhone);
+		// another device of the user with a key of its own, and one without a key
+		CloudUserDevice tablet = new CloudUserDevice();
+		tablet.id = 8;
+		tablet.userid = user.id;
+		KeyPairGenerator generator2 = KeyPairGenerator.getInstance("EC");
+		generator2.initialize(new ECGenParameterSpec("secp256r1"));
+		tablet.restorekey = Base64.getEncoder().encodeToString(generator2.generateKeyPair().getPublic().getEncoded());
+		CloudUserDevice web = new CloudUserDevice();
+		web.id = 9;
+		web.userid = user.id;
+		devices.add(tablet);
+		devices.add(web);
+		devices.add(oldPhone);
+		doAnswer(inv -> {
+			for (CloudUserDevice d : devices) {
+				if (d.id == (int) inv.getArgument(0)) {
+					d.restorekey = inv.getArgument(1);
+				}
+			}
+			return null;
+		}).when(service.devicesRepository).updateRestoreKey(anyInt(), anyString());
+		when(service.devicesRepository.findByUserid(user.id)).thenAnswer(inv -> new ArrayList<>(devices));
 		when(service.usersRepository.findById(user.id)).thenReturn(user);
 	}
 
 	@Test
 	public void newPhoneSignsInWithRestoredKey() throws Exception {
 		register();
-		assertNotNull(stored.get());
-		assertEquals(user.id, stored.get().userid);
-		assertEquals(oldPhone.id, stored.get().deviceid);
+		assertNotNull(oldPhone.restorekey);
+		assertEquals(oldPhone.id, service.verifyAssertion(assertion(challenge(0), ORIGIN, false)).id);
 
 		CloudUser signedIn = service.login(assertion(challenge(0), ORIGIN, false));
 		assertSame(user, signedIn);
@@ -142,7 +155,7 @@ public class RestoreKeyServiceTest {
 	@Test
 	public void keyOfLoggedOutDeviceIsRejected() throws Exception {
 		register();
-		when(service.devicesRepository.findById(oldPhone.id)).thenReturn(null);
+		devices.remove(oldPhone);
 		expectRejected(assertion(challenge(0), ORIGIN, false));
 	}
 

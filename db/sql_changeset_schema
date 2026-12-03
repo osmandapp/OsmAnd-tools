@@ -51,10 +51,7 @@ CREATE UNIQUE INDEX user_oauth_grants_codehash_idx on user_oauth_grants(codehash
 CREATE UNIQUE INDEX user_oauth_grants_accesshash_idx on user_oauth_grants(accesshash);
 CREATE UNIQUE INDEX user_oauth_grants_refreshhash_idx on user_oauth_grants(refreshhash);
 -- Android Restore Credentials: zero-tap Cloud sign-in on a new phone (RestoreKeyService)
-CREATE TABLE user_restore_keys(id serial primary key, userid integer not null REFERENCES user_accounts(id) ON DELETE CASCADE,
-    deviceid integer not null, credentialid text not null, publickey text not null, createtime timestamp, lastusetime timestamp);
-CREATE UNIQUE INDEX user_restore_keys_credentialid_idx on user_restore_keys(credentialid);
-CREATE INDEX user_restore_keys_deviceid_idx on user_restore_keys(deviceid);
+ALTER TABLE user_account_devices ADD COLUMN restorekey text;
 ---
 --- alter table user_files add column storage text;
 --- alter table user_files alter column filesize type bigint;
