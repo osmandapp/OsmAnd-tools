@@ -6,8 +6,11 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.*;
 import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /*
@@ -30,6 +33,7 @@ public class EmailTemplatePreview {
 	private static final String PREVIEW_DIR = "email-preview";
 	private static final String LAYOUT_TEMPLATES = "LAYOUT_TEMPLATES";
 	private static final String SAMPLE_TO = "user@example.com";
+	private static final Pattern ISO_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
 	private final String templates;
 	private final Map<String, String> samples;
@@ -87,7 +91,7 @@ public class EmailTemplatePreview {
 	}
 
 	public String render(String id, @Nullable String lang) {
-		return new EmailSenderTemplate().load(id, lang).set(samples).fillBodyKeepingMissing(SAMPLE_TO);
+		return withSamples(new EmailSenderTemplate().load(id, lang)).fillBodyKeepingMissing(SAMPLE_TO);
 	}
 
 	public Draft renderMarkup(String id, String markup, String texts, String params, String styles, String headers,
@@ -95,7 +99,7 @@ public class EmailTemplatePreview {
 		Map<String, Map<String, String>> addedLines = Map.of(
 				EmailTemplate.translationsFile(EmailTemplate.DEFAULT_LANG), lines(texts), EmailTemplate.PARAMS_FILE, lines(params),
 				EmailTemplate.STYLES_FILE, lines(styles), EmailTemplate.HEADERS_FILE, lines(headers));
-		EmailSenderTemplate email = new EmailSenderTemplate().loadMarkup(id, markup, addedLines, lang).set(samples);
+		EmailSenderTemplate email = withSamples(new EmailSenderTemplate().loadMarkup(id, markup, addedLines, lang));
 		String html = email.fillBodyKeepingMissing(SAMPLE_TO);
 		return new Draft(email.subjectKeepingMissing(), html, email.headersKeepingMissing());
 	}
@@ -107,6 +111,30 @@ public class EmailTemplatePreview {
 			missing.add(matcher.group(1));
 		}
 		return new ArrayList<>(missing);
+	}
+
+	private EmailSenderTemplate withSamples(EmailSenderTemplate email) {
+		samples.forEach((key, value) -> {
+			LocalDate date = parseDate(value);
+			if (date != null) {
+				email.setDate(key, date);
+			} else {
+				email.set(key, value);
+			}
+		});
+		return email;
+	}
+
+	@Nullable
+	private static LocalDate parseDate(String value) {
+		if (!ISO_DATE.matcher(value).matches()) {
+			return null;
+		}
+		try {
+			return LocalDate.parse(value);
+		} catch (DateTimeParseException e) {
+			return null;
+		}
 	}
 
 	private static Map<String, String> lines(String properties) {

@@ -193,6 +193,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		if (test || ctx.isCancelled()) {
 			return false;
 		}
+		if (step.isMail() && result.mailed.size() == 0 && result.mailedBefore.size() == 0
+				&& result.notMailed.size() > 0) {
+			throw new IllegalStateException("No " + step + " email was accepted by the mail server");
+		}
 		noticeRepository.setNextStep(list.id(), step.next());
 		return true;
 	}
@@ -415,8 +419,12 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 					.add(String.valueOf(userId));
 		}
 
+		int size() {
+			return hadPro.size() + neverPro.size();
+		}
+
 		void putTo(Map<String, Object> r, String name) {
-			r.put(name + "Count", hadPro.size() + neverPro.size());
+			r.put(name + "Count", size());
 			if (!hadPro.isEmpty()) {
 				r.put(name + "HadPro", String.join(",", new ArrayList<>(hadPro)));
 			}

@@ -4,8 +4,6 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.time.format.FormatStyle;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
@@ -106,10 +104,9 @@ public class EmailSenderService {
 	public boolean sendCloudInactiveEmail(String email, String lang, String category, LocalDate deletionDate) {
 		boolean ok;
 		try {
-			EmailSenderTemplate sender = new EmailSenderTemplate().load("cloud/inactive/" + category, lang);
-			ok = sender
-					.set("DELETION_DATE", deletionDate.format(
-							DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(sender.locale())))
+			ok = new EmailSenderTemplate()
+					.load("cloud/inactive/" + category, lang)
+					.setDate("DELETION_DATE", deletionDate)
 					.bypassUnsubscribes()
 					.to(email)
 					.send()

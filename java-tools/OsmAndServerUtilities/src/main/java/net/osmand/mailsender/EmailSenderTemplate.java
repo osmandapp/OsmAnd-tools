@@ -12,8 +12,11 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.Year;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -51,13 +54,13 @@ Public methods:
 	load() - load template from file (+lang)
 
 	set() - set template variable (@TOKEN@ etc)
+	setDate() - set a date variable in the long format of the loaded language
 
 	from() / name() - set From: email / name (optional)
 	subject() - set Subject: (optional)
 
 	to() - add email(s) To:
 	bypassUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
-	locale() - locale of the loaded translations, for dates (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -248,13 +251,14 @@ public class EmailSenderTemplate {
 		return this;
 	}
 
+	public EmailSenderTemplate setDate(String key, LocalDate date) {
+		Locale locale = Locale.forLanguageTag(vars.getOrDefault("HTML_LANG", EmailTemplate.DEFAULT_LANG));
+		return set(key, date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)));
+	}
+
 	public EmailSenderTemplate bypassUnsubscribes() {
 		bypassUnsubscribes = true;
 		return this;
-	}
-
-	public Locale locale() {
-		return Locale.forLanguageTag(vars.getOrDefault("HTML_LANG", EmailTemplate.DEFAULT_LANG));
 	}
 
 	public boolean hasEmptyToList() {
