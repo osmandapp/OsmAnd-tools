@@ -74,6 +74,16 @@ public class InactiveUserNoticeRepository {
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", mail, userId);
 	}
 
+	public void markBounced(int userId) {
+		jdbc.update("UPDATE inactive_user_notice SET status = ?, bounced_time = CURRENT_TIMESTAMP, " +
+				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_BOUNCED, userId);
+	}
+
+	public void markDeleted(int userId) {
+		jdbc.update("UPDATE inactive_user_notice SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
+				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_DELETED, userId);
+	}
+
 	public void delete(int userId) {
 		jdbc.update("DELETE FROM inactive_user_notice WHERE userid = ?", userId);
 	}
