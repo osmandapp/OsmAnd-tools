@@ -1,5 +1,7 @@
 package net.osmand.server.api.operation.impl;
 
+import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -12,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.stereotype.Component;
 
 import net.osmand.mailsender.EmailSenderTemplate;
@@ -61,6 +64,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 
 	private static final int BOUNCED_RETRY_MONTHS = 6;
 	private static final int MAILS_PER_LIST = Step.MAIL_3.mail;
+
+	private static final String SQL_STATE_CONNECTION = "08";
 
 	private enum Step {
 		COLLECT(60, 0), MAIL_1(60, 1), MAIL_2(30, 2), MAIL_3(10, 3), DELETE(0, 0);
@@ -183,12 +188,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 					drop(notice, test, result);
 				}
 			}
-			forEachWithProgress(params, sampleUsers(params, ctx), ctx,
-					userId -> collectUser(userId, list.id(), test, result));
+			forEachWithProgress(params, sampleUsers(params, ctx), ctx, userId ->
+					catchUserError(userId, result, () -> collectUser(userId, list.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
-			forEachWithProgress(params, noticeRepository.findListed(list.id()), ctx,
-					notice -> checkListedUser(notice, step, deletionDate, blocked, test, result));
+			forEachWithProgress(params, filterUser(params, noticeRepository.findListed(list.id())), ctx,
+					notice -> catchUserError(notice.userid(), result,
+							() -> checkListedUser(notice, step, deletionDate, blocked, test, result)));
 		}
 		if (test || ctx.isCancelled()) {
 			return false;
@@ -286,15 +292,35 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
 		boolean test = isTest(params);
 		result.steps.add("DELETE_UNDELIVERED");
-		List<Notice> bounced = noticeRepository.findBounced().stream()
-				.filter(notice -> params.userId() == null || notice.userid() == params.userId())
-				.toList();
-		forEachWithProgress(params, bounced, ctx, notice -> {
-			InactiveUser inactive = recheck(notice, test, result);
-			if (inactive != null) {
-				deleteFiles(notice, inactive, test, result);
+		forEachWithProgress(params, filterUser(params, noticeRepository.findBounced()), ctx, notice ->
+				catchUserError(notice.userid(), result, () -> {
+					InactiveUser inactive = recheck(notice, test, result);
+					if (inactive != null) {
+						deleteFiles(notice, inactive, test, result);
+					}
+				}));
+	}
+
+	private static List<Notice> filterUser(Params params, List<Notice> notices) {
+		return params.userId() == null ? notices
+				: notices.stream().filter(notice -> notice.userid() == params.userId()).toList();
+	}
+
+	private static void catchUserError(int userId, Result result, Runnable action) {
+		try {
+			action.run();
+		} catch (RuntimeException e) {
+			if (isConnectionError(e)) {
+				throw e;
 			}
-		});
+			result.failed.add(Map.of("userid", userId, "error", String.valueOf(e.getMessage())));
+		}
+	}
+
+	private static boolean isConnectionError(Throwable e) {
+		return ExceptionUtils.getThrowableList(e).stream().anyMatch(cause ->
+				cause instanceof SQLTransientConnectionException || (cause instanceof SQLException sql
+						&& sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION)));
 	}
 
 	private InactiveUser recheck(Notice notice, boolean test, Result result) {
@@ -329,15 +355,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			result.toDelete.add(notice.category(), userId);
 			return;
 		}
-		try {
-			shareFileService.deleteAllShareFiles(userId);
-			for (UserFileNoData f : inactive.files()) {
-				filesRepository.findById(f.id).ifPresent(file ->
-						userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
-			}
-		} catch (Exception e) {
-			result.deleteFailed.add(Map.of("userid", userId, "error", String.valueOf(e.getMessage())));
-			return;
+		shareFileService.deleteAllShareFiles(userId);
+		for (UserFileNoData f : inactive.files()) {
+			filesRepository.findById(f.id).ifPresent(file ->
+					userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
 		}
 		synchronized (dbLock) {
 			noticeRepository.markDeleted(userId);
@@ -364,7 +385,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		if (user == null) {
 			return null;
 		}
-		long proExpiry = userSubService.latestProExpiry(userId);
+		long proExpiry = userSubService.latestProExpiry(user);
 		long now = System.currentTimeMillis();
 		if (!freeOver2Years(user, now, proExpiry)) {
 			return null;
@@ -449,7 +470,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		final UserLists toDelete = new UserLists();
 		final UserLists bounced = new UserLists();
 		final UserLists deleted = new UserLists();
-		final List<Map<String, Object>> deleteFailed = Collections.synchronizedList(new ArrayList<>());
+		final List<Map<String, Object>> failed = Collections.synchronizedList(new ArrayList<>());
 		final AtomicInteger users = new AtomicInteger();
 		final AtomicInteger checked = new AtomicInteger();
 		final AtomicInteger skippedNoFiles = new AtomicInteger();
@@ -480,10 +501,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				toDelete.putTo(r, "toDelete");
 			} else {
 				deleted.putTo(r, "deleted");
-				r.put("deleteFailedCount", deleteFailed.size());
-				if (!deleteFailed.isEmpty()) {
-					r.put("deleteFailed", new ArrayList<>(deleteFailed));
-				}
+			}
+			r.put("failedCount", failed.size());
+			if (!failed.isEmpty()) {
+				r.put("failed", new ArrayList<>(failed));
 			}
 			return r;
 		}

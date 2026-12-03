@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -117,7 +118,7 @@ public class EmailTemplatePreview {
 		samples.forEach((key, value) -> {
 			LocalDate date = parseDate(value);
 			if (date != null) {
-				email.setDate(key, date);
+				email.setDate(key, date, FormatStyle.LONG);
 			} else {
 				email.set(key, value);
 			}

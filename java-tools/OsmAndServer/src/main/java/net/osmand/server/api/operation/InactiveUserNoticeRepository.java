@@ -1,9 +1,7 @@
 package net.osmand.server.api.operation;
 
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -13,8 +11,6 @@ import java.util.Optional;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -98,16 +94,10 @@ public class InactiveUserNoticeRepository {
 	}
 
 	public UserList createList(LocalDate deletionDate, String nextStep) {
-		KeyHolder key = new GeneratedKeyHolder();
-		jdbc.update(con -> {
-			PreparedStatement ps = con.prepareStatement("INSERT INTO inactive_user_list(deletion_date, next_step, " +
-					"created_time, updated_time) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-					Statement.RETURN_GENERATED_KEYS);
-			ps.setString(1, deletionDate.toString());
-			ps.setString(2, nextStep);
-			return ps;
-		}, key);
-		return new UserList(key.getKey().intValue(), deletionDate, nextStep);
+		long id = OperationRepository.insertReturningId(jdbc, "INSERT INTO inactive_user_list(deletion_date, next_step, " +
+				"created_time, updated_time) VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+				deletionDate.toString(), nextStep);
+		return new UserList((int) id, deletionDate, nextStep);
 	}
 
 	public void setNextStep(int listId, String nextStep) {

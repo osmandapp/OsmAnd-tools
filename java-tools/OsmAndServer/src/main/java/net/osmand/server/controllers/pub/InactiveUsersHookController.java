@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -91,7 +92,11 @@ public class InactiveUsersHookController {
 			operationService.cancelRun(run.id());
 			return;
 		}
-		RunItem done = operationService.getRun(run.id()).orElseThrow();
+		RunItem done = operationService.getRun(run.id()).orElse(null);
+		if (done == null) {
+			print(out, "FAILED run " + run.id() + " was deleted");
+			return;
+		}
 		String summary = done.resultJson() == null ? null : summary(done.resultJson());
 		if (summary != null) {
 			print(out, summary);
@@ -111,7 +116,8 @@ public class InactiveUsersHookController {
 
 	private String summary(String resultJson) throws JsonProcessingException {
 		Map<String, Object> result = mapper.readValue(resultJson, new TypeReference<>() {});
-		result.values().removeIf(value -> value instanceof String s && ID_LIST.matcher(s).matches());
+		result.values().removeIf(value -> value instanceof List<?>
+				|| value instanceof String s && ID_LIST.matcher(s).matches());
 		return mapper.writeValueAsString(result);
 	}
 

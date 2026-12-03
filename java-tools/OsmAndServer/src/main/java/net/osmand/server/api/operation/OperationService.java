@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -165,8 +166,9 @@ public class OperationService {
 		}
 		long runId = repository.insertRun(jobId, toJson(params));
 		OperationContext context = new OperationContext();
-		Future<?> future = executor.submit(() -> executeRun(runId, job.className(), params, context));
-		running.put(runId, new RunningOperation(future, context, System.currentTimeMillis()));
+		FutureTask<Void> task = new FutureTask<>(() -> executeRun(runId, job.className(), params, context), null);
+		running.put(runId, new RunningOperation(task, context, System.currentTimeMillis()));
+		executor.execute(task);
 		return repository.getRun(runId).orElseThrow();
 	}
 

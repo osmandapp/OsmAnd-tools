@@ -16,6 +16,7 @@ import java.time.LocalDate;
 import java.time.Year;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DecimalStyle;
 import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -54,7 +55,7 @@ Public methods:
 	load() - load template from file (+lang)
 
 	set() - set template variable (@TOKEN@ etc)
-	setDate() - set a date variable in the long format of the loaded language
+	setDate() - set a date variable in the format of the loaded language
 
 	from() / name() - set From: email / name (optional)
 	subject() - set Subject: (optional)
@@ -251,9 +252,10 @@ public class EmailSenderTemplate {
 		return this;
 	}
 
-	public EmailSenderTemplate setDate(String key, LocalDate date) {
+	public EmailSenderTemplate setDate(String key, LocalDate date, FormatStyle style) {
 		Locale locale = Locale.forLanguageTag(vars.getOrDefault("HTML_LANG", EmailTemplate.DEFAULT_LANG));
-		return set(key, date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)));
+		return set(key, date.format(DateTimeFormatter.ofLocalizedDate(style).withLocale(locale)
+				.withDecimalStyle(DecimalStyle.of(locale))));
 	}
 
 	public EmailSenderTemplate bypassUnsubscribes() {
