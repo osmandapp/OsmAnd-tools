@@ -318,17 +318,6 @@ public class UserdataController {
 	}
 
 	// Android Restore Credentials: zero-tap sign-in on a new phone, see RestoreKeyService
-	@GetMapping(value = "/restore-key/create-options")
-	public ResponseEntity<String> restoreKeyCreateOptions(@RequestParam(name = "deviceid") int deviceId,
-	                                                      @RequestParam(name = "accessToken") String accessToken) {
-		CloudUserDevice dev = checkToken(deviceId, accessToken);
-		CloudUser user = dev == null ? null : usersRepository.findById(dev.userid);
-		if (user == null) {
-			return userdataService.tokenNotValidError();
-		}
-		return ResponseEntity.ok(restoreKeyService.createOptions(dev, user));
-	}
-
 	@PostMapping(value = "/restore-key/register")
 	public ResponseEntity<String> restoreKeyRegister(@RequestParam(name = "deviceid") int deviceId,
 	                                                 @RequestParam(name = "accessToken") String accessToken,
@@ -339,11 +328,6 @@ public class UserdataController {
 		}
 		restoreKeyService.register(dev, response);
 		return ResponseEntity.ok(gson.toJson(Collections.singletonMap("status", "ok")));
-	}
-
-	@GetMapping(value = "/restore-key/login-options")
-	public ResponseEntity<String> restoreKeyLoginOptions() {
-		return ResponseEntity.ok(restoreKeyService.loginOptions());
 	}
 
 	// a new device row with a new access token; the device that created the key keeps its own

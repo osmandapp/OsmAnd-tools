@@ -9,7 +9,6 @@ import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.MessageDigest;
 import java.security.PublicKey;
-import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.ECParameterSpec;
@@ -32,10 +31,7 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 
 import net.osmand.server.api.repo.CloudRestoreKeysRepository;
 import net.osmand.server.api.repo.CloudRestoreKeysRepository.CloudRestoreKey;
@@ -51,6 +47,10 @@ import net.osmand.util.Algorithms;
  * services). A signed-in device registers the public key of its restore key; after the user moves to a new phone,
  * the app signs a challenge with the restored key and gets a new device row with its own access token.
  * The old phone keeps its device and token.
+ *
+ * Stateless: the app makes the challenge itself, 8 bytes of its current time (ms, big-endian) and 16 random bytes,
+ * and the server accepts it within CHALLENGE_MAX_AGE_MS of its own clock. A captured sign-in response can be
+ * replayed only inside that window, like the device access token that goes with every request anyway.
  */
 @Service
 public class RestoreKeyService {
@@ -58,12 +58,12 @@ public class RestoreKeyService {
 	protected static final Log LOG = LogFactory.getLog(RestoreKeyService.class);
 
 	public static final String RP_ID = "osmand.net";
-	private static final String RP_NAME = "OsmAnd";
 	private static final String ANDROID_ORIGIN_PREFIX = "android:apk-key-hash:";
 	private static final int COSE_ALG_ES256 = -7;
 	private static final int FLAG_ATTESTED_CREDENTIAL_DATA = 0x40;
-	private static final int CHALLENGE_BYTES = 32;
-	private static final int LOGIN_CHALLENGE = -1;
+	private static final int CHALLENGE_TIME_BYTES = 8;
+	private static final int CHALLENGE_MIN_BYTES = CHALLENGE_TIME_BYTES + 16;
+	static final long CHALLENGE_MAX_AGE_MS = TimeUnit.MINUTES.toMillis(5);
 
 	private static final Base64.Encoder B64URL = Base64.getUrlEncoder().withoutPadding();
 	private static final Base64.Decoder B64URL_DECODER = Base64.getUrlDecoder();
@@ -83,33 +83,9 @@ public class RestoreKeyService {
 
 	private final ObjectMapper json = new ObjectMapper();
 	private final ObjectMapper cbor = new ObjectMapper(new CBORFactory());
-	private final SecureRandom random = new SecureRandom();
-
-	// challenge -> device id that asked to create a key, or LOGIN_CHALLENGE; used once
-	private final Cache<String, Integer> challenges = CacheBuilder.newBuilder()
-			.expireAfterWrite(10, TimeUnit.MINUTES)
-			.maximumSize(100_000)
-			.build();
-
-	public String createOptions(CloudUserDevice dev, CloudUser user) {
-		ObjectNode options = json.createObjectNode();
-		options.put("challenge", newChallenge(dev.id));
-		options.putObject("rp").put("id", RP_ID).put("name", RP_NAME);
-		options.putObject("user")
-				.put("id", userHandle(user.id))
-				.put("name", user.email)
-				.put("displayName", user.email);
-		options.putArray("pubKeyCredParams").addObject().put("type", "public-key").put("alg", COSE_ALG_ES256);
-		options.put("attestation", "none");
-		options.putObject("authenticatorSelection")
-				.put("requireResidentKey", true)
-				.put("residentKey", "required")
-				.put("userVerification", "required");
-		return options.toString();
-	}
 
 	public void register(CloudUserDevice dev, String responseJson) {
-		RestoreKey key = verifyRegistration(dev.id, responseJson);
+		RestoreKey key = verifyRegistration(responseJson);
 		restoreKeysRepository.deleteByDeviceid(dev.id);
 		CloudRestoreKey row = new CloudRestoreKey();
 		row.userid = dev.userid;
@@ -119,15 +95,6 @@ public class RestoreKeyService {
 		row.createtime = new Date();
 		restoreKeysRepository.saveAndFlush(row);
 		LOG.info(String.format("restore-key: registered for device %d", dev.id));
-	}
-
-	public String loginOptions() {
-		ObjectNode options = json.createObjectNode();
-		options.put("challenge", newChallenge(LOGIN_CHALLENGE));
-		options.putArray("allowCredentials");
-		options.put("rpId", RP_ID);
-		options.put("userVerification", "discouraged");
-		return options.toString();
 	}
 
 	// returns the user the key belongs to; the caller creates the new device
@@ -147,11 +114,11 @@ public class RestoreKeyService {
 		return user;
 	}
 
-	RestoreKey verifyRegistration(int deviceId, String responseJson) {
+	RestoreKey verifyRegistration(String responseJson) {
 		try {
 			JsonNode response = json.readTree(responseJson);
 			JsonNode body = response.path("response");
-			checkClientData(b64(body.path("clientDataJSON").asText()), "webauthn.create", deviceId);
+			checkClientData(b64(body.path("clientDataJSON").asText()), "webauthn.create");
 
 			JsonNode attestation = cbor.readTree(b64(body.path("attestationObject").asText()));
 			byte[] authData = attestation.path("authData").binaryValue();
@@ -187,7 +154,7 @@ public class RestoreKeyService {
 			JsonNode response = json.readTree(responseJson);
 			JsonNode body = response.path("response");
 			byte[] clientData = b64(body.path("clientDataJSON").asText());
-			checkClientData(clientData, "webauthn.get", LOGIN_CHALLENGE);
+			checkClientData(clientData, "webauthn.get");
 			byte[] authData = b64(body.path("authenticatorData").asText());
 			checkRpIdHash(authData);
 
@@ -219,17 +186,20 @@ public class RestoreKeyService {
 		}
 	}
 
-	private void checkClientData(byte[] clientDataJson, String type, int challengeOwner) throws IOException {
+	private void checkClientData(byte[] clientDataJson, String type) throws IOException {
 		JsonNode clientData = json.readTree(clientDataJson);
 		if (!type.equals(clientData.path("type").asText())) {
 			throw invalid("wrong client data type");
 		}
-		String challenge = clientData.path("challenge").asText();
-		Integer owner = challenges.getIfPresent(challenge);
-		if (owner == null || owner != challengeOwner) {
-			throw invalid("challenge is unknown or expired");
+		byte[] challenge = b64(clientData.path("challenge").asText());
+		if (challenge.length < CHALLENGE_MIN_BYTES) {
+			throw invalid("challenge is too short");
 		}
-		challenges.invalidate(challenge);
+		long time = ByteBuffer.wrap(challenge, 0, CHALLENGE_TIME_BYTES).getLong();
+		if (Math.abs(System.currentTimeMillis() - time) > CHALLENGE_MAX_AGE_MS) {
+			LOG.warn("restore-key: challenge time is off by " + (System.currentTimeMillis() - time) + " ms");
+			throw invalid("challenge is expired, check the device time");
+		}
 		String origin = clientData.path("origin").asText();
 		if (!isAllowedOrigin(origin)) {
 			LOG.warn("restore-key: origin is not allowed: " + origin);
@@ -275,14 +245,7 @@ public class RestoreKeyService {
 		return KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(new ECPoint(x, y), spec));
 	}
 
-	private String newChallenge(int owner) {
-		byte[] bytes = new byte[CHALLENGE_BYTES];
-		random.nextBytes(bytes);
-		String challenge = B64URL.encodeToString(bytes);
-		challenges.put(challenge, owner);
-		return challenge;
-	}
-
+	// user.id the app puts into the creation options: base64url of the decimal Cloud user id (BACKUP_USER_ID)
 	static String userHandle(int userId) {
 		return B64URL.encodeToString(String.valueOf(userId).getBytes(StandardCharsets.UTF_8));
 	}

@@ -25,7 +25,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
 import org.junit.Test;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
@@ -91,57 +90,64 @@ public class RestoreKeyServiceTest {
 		assertEquals(user.id, stored.get().userid);
 		assertEquals(oldPhone.id, stored.get().deviceid);
 
-		CloudUser signedIn = service.login(assertion(challenge(service.loginOptions()), ORIGIN, false));
+		CloudUser signedIn = service.login(assertion(challenge(0), ORIGIN, false));
 		assertSame(user, signedIn);
 	}
 
 	@Test
-	public void challengeWorksOnce() throws Exception {
+	public void deviceClockWithinWindowIsAccepted() throws Exception {
 		register();
-		String response = assertion(challenge(service.loginOptions()), ORIGIN, false);
-		service.login(response);
-		expectRejected(response);
+		long skew = RestoreKeyService.CHALLENGE_MAX_AGE_MS - 60_000;
+		assertSame(user, service.login(assertion(challenge(-skew), ORIGIN, false)));
+		assertSame(user, service.login(assertion(challenge(skew), ORIGIN, false)));
+	}
+
+	@Test
+	public void oldChallengeIsRejected() throws Exception {
+		register();
+		expectRejected(assertion(challenge(-RestoreKeyService.CHALLENGE_MAX_AGE_MS - 60_000), ORIGIN, false));
+	}
+
+	@Test
+	public void futureChallengeIsRejected() throws Exception {
+		register();
+		expectRejected(assertion(challenge(RestoreKeyService.CHALLENGE_MAX_AGE_MS + 60_000), ORIGIN, false));
+	}
+
+	@Test
+	public void shortChallengeIsRejected() throws Exception {
+		register();
+		expectRejected(assertion(B64URL.encodeToString(ByteBuffer.allocate(8)
+				.putLong(System.currentTimeMillis()).array()), ORIGIN, false));
 	}
 
 	@Test
 	public void wrongSignatureIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(service.loginOptions()), ORIGIN, true));
+		expectRejected(assertion(challenge(0), ORIGIN, true));
 	}
 
 	@Test
 	public void webOriginIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(service.loginOptions()), "https://osmand.net", false));
+		expectRejected(assertion(challenge(0), "https://osmand.net", false));
 	}
 
 	@Test
-	public void unknownChallengeIsRejected() throws Exception {
+	public void registrationDataCannotSignIn() throws Exception {
 		register();
-		String foreign = B64URL.encodeToString(new byte[32]);
-		expectRejected(assertion(foreign, ORIGIN, false));
-	}
-
-	@Test
-	public void createChallengeCannotSignIn() throws Exception {
-		register();
-		String createChallenge = challenge(service.createOptions(oldPhone, user));
-		expectRejected(assertion(createChallenge, ORIGIN, false));
+		expectRejected(assertion("webauthn.create", challenge(0), ORIGIN, false));
 	}
 
 	@Test
 	public void keyOfLoggedOutDeviceIsRejected() throws Exception {
 		register();
 		when(service.devicesRepository.findById(oldPhone.id)).thenReturn(null);
-		expectRejected(assertion(challenge(service.loginOptions()), ORIGIN, false));
+		expectRejected(assertion(challenge(0), ORIGIN, false));
 	}
 
 	private void register() throws Exception {
-		JsonNode options = json.readTree(service.createOptions(oldPhone, user));
-		assertEquals(RestoreKeyService.RP_ID, options.path("rp").path("id").asText());
-		assertEquals(RestoreKeyService.userHandle(user.id), options.path("user").path("id").asText());
-
-		byte[] clientData = clientData("webauthn.create", options.path("challenge").asText(), ORIGIN);
+		byte[] clientData = clientData("webauthn.create", challenge(0), ORIGIN);
 		ByteArrayOutputStream authData = new ByteArrayOutputStream();
 		authData.write(sha256(RestoreKeyService.RP_ID.getBytes(StandardCharsets.UTF_8)));
 		authData.write(0x45); // UP, UV, AT
@@ -171,7 +177,11 @@ public class RestoreKeyServiceTest {
 	}
 
 	private String assertion(String challenge, String origin, boolean tamper) throws Exception {
-		byte[] clientData = clientData("webauthn.get", challenge, origin);
+		return assertion("webauthn.get", challenge, origin, tamper);
+	}
+
+	private String assertion(String type, String challenge, String origin, boolean tamper) throws Exception {
+		byte[] clientData = clientData(type, challenge, origin);
 		ByteArrayOutputStream authData = new ByteArrayOutputStream();
 		authData.write(sha256(RestoreKeyService.RP_ID.getBytes(StandardCharsets.UTF_8)));
 		authData.write(0x00); // restore keys come back without UP and UV
@@ -233,8 +243,12 @@ public class RestoreKeyServiceTest {
 		return result;
 	}
 
-	private String challenge(String optionsJson) throws Exception {
-		return json.readTree(optionsJson).path("challenge").asText();
+	// what the app sends: its current time (shifted by skewMs) and 16 random bytes
+	private static String challenge(long skewMs) {
+		byte[] random = new byte[16];
+		new java.security.SecureRandom().nextBytes(random);
+		return B64URL.encodeToString(ByteBuffer.allocate(24)
+				.putLong(System.currentTimeMillis() + skewMs).put(random).array());
 	}
 
 	private static byte[] sha256(byte[] data) throws Exception {
