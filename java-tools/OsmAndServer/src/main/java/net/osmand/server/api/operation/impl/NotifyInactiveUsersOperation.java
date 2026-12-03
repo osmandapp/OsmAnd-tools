@@ -10,11 +10,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import org.springframework.stereotype.Component;
 
 import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.operation.AdminOperation;
+import net.osmand.server.api.operation.ExtraParamsOperation;
 import net.osmand.server.api.operation.InactiveUserNoticeRepository;
 import net.osmand.server.api.operation.InactiveUserNoticeRepository.Notice;
 import net.osmand.server.api.operation.InactiveUserNoticeRepository.UserList;
@@ -37,7 +39,10 @@ import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
 /** One list of free-inactive users at a time; a run does the step that is due today. */
 @Component
 @AdminOperation(name = "notify-inactive-users")
-public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
+public class NotifyInactiveUsersOperation extends AbstractFileFixOperation implements ExtraParamsOperation {
+
+	public record Extra(Boolean deleteUndelivered) {
+	}
 
 	private static final long YEAR_MS = 365L * 86400000L;
 	private static final long TWO_YEARS_MS = 2 * YEAR_MS;
@@ -95,10 +100,20 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 	}
 
 	@Override
+	public Class<?> extraParamsType() {
+		return Extra.class;
+	}
+
+	@Override
 	public Object run(Params params, OperationContext ctx) {
 		boolean test = isTest(params);
-		Result result = new Result(test);
+		boolean undeliveredRun = ctx.getExtraParams() instanceof Extra e && Boolean.TRUE.equals(e.deleteUndelivered());
+		Result result = new Result(test, undeliveredRun);
 		ctx.setResultSupplier(result::toResult);
+		if (undeliveredRun) {
+			deleteUndelivered(params, ctx, result);
+			return result.toResult();
+		}
 		if (!test && isPartial(params)) {
 			throw new IllegalArgumentException("A non-test run must cover all users");
 		}
@@ -140,35 +155,33 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		}
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
-		int threads = clampThreads(params.threads());
 		if (step == Step.COLLECT) {
 			for (Notice notice : noticeRepository.findAll()) {
 				if (usersRepository.findById(notice.userid()) == null) {
 					drop(notice, test, result);
 				}
 			}
-			List<Integer> userIds = sampleUsers(params, ctx);
-			int total = userIds.size();
-			AtomicInteger done = new AtomicInteger();
-			forEach(threads, userIds, ctx, userId -> {
-				collectUser(userId, list.id(), test, result);
-				ctx.setProgress(done.incrementAndGet(), total);
-			});
+			forEachWithProgress(params, sampleUsers(params, ctx), ctx,
+					userId -> collectUser(userId, list.id(), test, result));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
-			List<Notice> listed = noticeRepository.findListed(list.id());
-			int total = listed.size();
-			AtomicInteger done = new AtomicInteger();
-			forEach(threads, listed, ctx, notice -> {
-				checkListedUser(notice, step, deletionDate, blocked, test, result);
-				ctx.setProgress(done.incrementAndGet(), total);
-			});
+			forEachWithProgress(params, noticeRepository.findListed(list.id()), ctx,
+					notice -> checkListedUser(notice, step, deletionDate, blocked, test, result));
 		}
 		if (test || ctx.isCancelled()) {
 			return false;
 		}
 		noticeRepository.setNextStep(list.id(), step.next());
 		return true;
+	}
+
+	private <T> void forEachWithProgress(Params params, List<T> items, OperationContext ctx, Consumer<T> action) {
+		int total = items.size();
+		AtomicInteger done = new AtomicInteger();
+		forEach(clampThreads(params.threads()), items, ctx, item -> {
+			action.accept(item);
+			ctx.setProgress(done.incrementAndGet(), total);
+		});
 	}
 
 	private List<Integer> sampleUsers(Params params, OperationContext ctx) {
@@ -217,10 +230,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 
 	private void checkListedUser(Notice notice, Step step, LocalDate deletionDate, Set<String> blocked,
 	                             boolean test, Result result) {
-		result.checked.incrementAndGet();
-		InactiveUser inactive = findInactive(notice.userid());
-		if (inactive == null || inactive.files().isEmpty()) {
-			drop(notice, test, result);
+		InactiveUser inactive = recheck(notice, test, result);
+		if (inactive == null) {
 			return;
 		}
 		if (step == Step.DELETE) {
@@ -246,6 +257,30 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		result.mailed.add(notice.category(), notice.userid());
 	}
 
+	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
+		boolean test = isTest(params);
+		result.steps.add("DELETE_UNDELIVERED");
+		List<Notice> bounced = noticeRepository.findBounced().stream()
+				.filter(notice -> params.userId() == null || notice.userid() == params.userId())
+				.toList();
+		forEachWithProgress(params, bounced, ctx, notice -> {
+			InactiveUser inactive = recheck(notice, test, result);
+			if (inactive != null) {
+				deleteFiles(notice, inactive, test, result);
+			}
+		});
+	}
+
+	private InactiveUser recheck(Notice notice, boolean test, Result result) {
+		result.checked.incrementAndGet();
+		InactiveUser inactive = findInactive(notice.userid());
+		if (inactive == null || inactive.files().isEmpty()) {
+			drop(notice, test, result);
+			return null;
+		}
+		return inactive;
+	}
+
 	private void deleteIfDelivered(Notice notice, InactiveUser inactive, Set<String> blocked, boolean test,
 	                               Result result) {
 		int userId = notice.userid();
@@ -259,6 +294,11 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 			}
 			return;
 		}
+		deleteFiles(notice, inactive, test, result);
+	}
+
+	private void deleteFiles(Notice notice, InactiveUser inactive, boolean test, Result result) {
+		int userId = notice.userid();
 		if (test) {
 			result.toDelete.add(notice.category(), userId);
 			return;
@@ -366,6 +406,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 
 	private static final class Result {
 		final boolean testRun;
+		final boolean undeliveredRun;
 		final List<String> steps = Collections.synchronizedList(new ArrayList<>());
 		final UserLists listed = new UserLists();
 		final UserLists dropped = new UserLists();
@@ -385,40 +426,52 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation {
 		LocalDate deletionDate;
 		String nextStep;
 
-		Result(boolean testRun) {
+		Result(boolean testRun, boolean undeliveredRun) {
 			this.testRun = testRun;
+			this.undeliveredRun = undeliveredRun;
 		}
 
 		Map<String, Object> toResult() {
 			Map<String, Object> r = new LinkedHashMap<>();
 			r.put("testRun", testRun);
 			r.put("steps", String.join(", ", new ArrayList<>(steps)));
-			r.put("deletionDate", String.valueOf(deletionDate));
+			if (deletionDate != null) {
+				r.put("deletionDate", deletionDate.toString());
+			}
 			if (nextStep != null) {
 				r.put("nextStep", nextStep);
 			}
-			r.put("users", users.get());
 			r.put("checked", checked.get());
-			listed.putTo(r, "listed");
 			dropped.putTo(r, "dropped");
-			skippedDeleted.putTo(r, "skippedDeleted");
-			skippedBounced.putTo(r, "skippedBounced");
-			r.put("skippedNoFilesCount", skippedNoFiles.get());
+			if (!undeliveredRun) {
+				putListSteps(r);
+			}
 			if (testRun) {
-				toMail.putTo(r, "toMail");
 				toDelete.putTo(r, "toDelete");
 			} else {
-				mailed.putTo(r, "mailed");
-				notMailed.putTo(r, "notMailed");
 				deleted.putTo(r, "deleted");
 				r.put("deleteFailedCount", deleteFailed.size());
 				if (!deleteFailed.isEmpty()) {
 					r.put("deleteFailed", new ArrayList<>(deleteFailed));
 				}
 			}
+			return r;
+		}
+
+		private void putListSteps(Map<String, Object> r) {
+			r.put("users", users.get());
+			listed.putTo(r, "listed");
+			skippedDeleted.putTo(r, "skippedDeleted");
+			skippedBounced.putTo(r, "skippedBounced");
+			r.put("skippedNoFilesCount", skippedNoFiles.get());
+			if (testRun) {
+				toMail.putTo(r, "toMail");
+			} else {
+				mailed.putTo(r, "mailed");
+				notMailed.putTo(r, "notMailed");
+			}
 			mailedBefore.putTo(r, "mailedBefore");
 			bounced.putTo(r, "bounced");
-			return r;
 		}
 	}
 }

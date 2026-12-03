@@ -59,6 +59,10 @@ public class InactiveUserNoticeRepository {
 				MAPPER, listId, STATUS_NOTIFIED);
 	}
 
+	public List<Notice> findBounced() {
+		return jdbc.query("SELECT * FROM inactive_user_notice WHERE status = ?", MAPPER, STATUS_BOUNCED);
+	}
+
 	public void addToList(int userId, String email, String category, int listId) {
 		jdbc.update("INSERT INTO inactive_user_notice(userid, email, category, status, notified_time, list_id, " +
 						"mails_sent, last_mail, updated_time) " +
