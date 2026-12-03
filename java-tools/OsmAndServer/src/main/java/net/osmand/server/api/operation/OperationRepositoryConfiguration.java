@@ -18,6 +18,12 @@ import net.osmand.server.DatasourceConfiguration;
 public class OperationRepositoryConfiguration {
 	protected static final Log LOG = LogFactory.getLog(OperationRepositoryConfiguration.class);
 
+	private static final String[][] ADDED_COLUMNS = {
+			{"inactive_user_notice", "list_id", "INTEGER REFERENCES inactive_user_list(id)"},
+			{"inactive_user_notice", "mails_sent", "INTEGER NOT NULL DEFAULT 0"},
+			{"inactive_user_notice", "bounced_time", "TIMESTAMP"},
+	};
+
 	private boolean operationDataSourceInitialized = false;
 
 	@Bean
@@ -68,11 +74,17 @@ public class OperationRepositoryConfiguration {
 					"userid INTEGER PRIMARY KEY, email TEXT, category TEXT NOT NULL, status TEXT NOT NULL, " +
 					"notified_time TIMESTAMP NOT NULL, deleted_time TIMESTAMP, " +
 					"updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+			jdbc.execute("CREATE TABLE IF NOT EXISTS inactive_user_list (" +
+					"id INTEGER PRIMARY KEY AUTOINCREMENT, deletion_date TEXT NOT NULL, next_step TEXT NOT NULL, " +
+					"created_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
+					"updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+			DatasourceConfiguration.addMissingSqliteColumns(jdbc.getDataSource(), "Operation database", ADDED_COLUMNS);
 			jdbc.execute("CREATE INDEX IF NOT EXISTS job_class_name_idx ON job(class_name)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS job_updated_time_idx ON job(updated_time)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_job_id_idx ON run(job_id)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_status_idx ON run(status)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_created_time_idx ON run(created_time)");
+			jdbc.execute("CREATE INDEX IF NOT EXISTS inactive_user_notice_list_id_idx ON inactive_user_notice(list_id)");
 		};
 	}
 
