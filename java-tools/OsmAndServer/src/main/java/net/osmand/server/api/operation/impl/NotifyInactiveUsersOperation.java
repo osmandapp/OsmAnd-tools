@@ -213,6 +213,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private <T> void forEachWithProgress(Params params, List<T> items, OperationContext ctx, Consumer<T> action) {
 		int total = items.size();
 		AtomicInteger done = new AtomicInteger();
+		ctx.setProgress(0, total);
 		forEach(clampThreads(params.threads()), items, ctx, item -> {
 			action.accept(item);
 			ctx.setProgress(done.incrementAndGet(), total);
