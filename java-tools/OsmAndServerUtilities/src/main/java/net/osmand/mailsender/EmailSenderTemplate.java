@@ -140,22 +140,7 @@ public class EmailSenderTemplate {
 		}
 
 		for (String to : toList) {
-			String html = fillBody(to);
-
-			// build SendGrid-compatible objects
-
-			Email toObject = new Email(to);
-
-			Email fromObject = new Email(fill(fromEmail));
-			fromObject.setName(fill(fromName));
-
-			Content contentObject = new Content("text/html", html);
-
-			Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
-			mailObject.from = fromObject;
-			if (bypassUnsubscribes) {
-				mailObject.setMailSettings(new BypassUnsubscribeSettings());
-			}
+			Mail mailObject = sendGridMail(to);
 
 			try {
 				Response response = sender.send(mailObject);
@@ -168,6 +153,26 @@ public class EmailSenderTemplate {
 			}
 		}
 		return this;
+	}
+
+	Mail sendGridMail(String to) {
+		String html = fillBody(to);
+
+		// build SendGrid-compatible objects
+
+		Email toObject = new Email(to);
+
+		Email fromObject = new Email(fill(fromEmail));
+		fromObject.setName(fill(fromName));
+
+		Content contentObject = new Content("text/html", html);
+
+		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
+		mailObject.from = fromObject;
+		if (bypassUnsubscribes) {
+			mailObject.setMailSettings(new BypassUnsubscribeSettings());
+		}
+		return mailObject;
 	}
 
 	// lang comes from request parameters (e.g. the public /mapapi/auth/register) and becomes part of a translations
