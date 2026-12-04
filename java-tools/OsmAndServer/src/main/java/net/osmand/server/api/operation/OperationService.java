@@ -130,7 +130,7 @@ public class OperationService {
 		return Optional.ofNullable(running.get(runId)).map(RunningOperation::context);
 	}
 
-	public boolean awaitRun(long runId, long timeoutMs) throws InterruptedException {
+	public boolean awaitRunEnd(long runId, long timeoutMs) throws InterruptedException {
 		RunningOperation op = running.get(runId);
 		if (op == null) {
 			return true;

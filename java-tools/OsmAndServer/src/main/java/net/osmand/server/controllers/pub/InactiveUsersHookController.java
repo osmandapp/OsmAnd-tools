@@ -85,7 +85,7 @@ public class InactiveUsersHookController {
 	private void streamRun(RunItem run, NextStep next, OutputStream out) throws IOException, InterruptedException {
 		try {
 			print(out, "Started run " + run.id() + ": " + next.step() + " due " + next.date());
-			while (!operationService.awaitRun(run.id(), PROGRESS_INTERVAL_MS)) {
+			while (!operationService.awaitRunEnd(run.id(), PROGRESS_INTERVAL_MS)) {
 				print(out, progress(run.id()));
 			}
 		} catch (IOException e) {
