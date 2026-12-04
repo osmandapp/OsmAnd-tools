@@ -256,8 +256,8 @@ public class ShareFileController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid,
-				nfcFileNameService.getStoredName(dev.userid, filePath, fileType));
+		String storedPath = nfcFileNameService.getStoredName(dev.userid, filePath, fileType);
+		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, storedPath);
 		if (shareFile == null) {
 			if (createIfNotExists) {
 				CloudUserFilesRepository.UserFile userFile = userdataService.getUserFile(filePath, fileType, null, dev);
@@ -276,7 +276,7 @@ public class ShareFileController {
 		if (shareType.equals(PRIVATE_SHARE_TYPE)) {
 			return ResponseEntity.ok(FILE_WAS_DELETED);
 		}
-		shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, filePath);
+		shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, storedPath);
 		ShareFileRepository.ShareFileDTO shareFileDto = new ShareFileRepository.ShareFileDTO(shareFile, !shareFile.publicAccess);
 
 		return ResponseEntity.ok(gson.toJson(shareFileDto));

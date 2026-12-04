@@ -3,13 +3,23 @@ package net.osmand.server.api.operation.impl;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -30,6 +40,10 @@ public class FixNfcNamesOperationTest {
 	private static final String NFC_NAME = "favorites-Köln-Test.gpx";
 	private static final String NFD_NAME = "favorites-Köln-Test.gpx";
 	private static final String TYPE = UserdataService.FILE_TYPE_FAVOURITES;
+	private static final String GPX = UserdataService.FILE_TYPE_GPX;
+	private static final String NFC_TRACK = "Köln-Test.gpx";
+	private static final String NFD_TRACK = "Köln-Test.gpx";
+	private static final String TRACKS_FOLDER = "/tracks/";
 	private static final Params REAL_RUN = new Params(null, false, null, null, null, null, null, null, null, null);
 
 	private UserdataService userdataService;
@@ -68,6 +82,53 @@ public class FixNfcNamesOperationTest {
 
 		assertEquals(NFC_NAME, file.name);
 		assertNull(file.storagename);
+	}
+
+	@Test
+	public void infoKeepsTrackPathWhileTrackHasNonNfcName() throws IOException {
+		UserFile info = nfdInfoInCloud();
+		when(filesRepository.existsByUseridAndNameAndType(1, NFD_TRACK, GPX)).thenReturn(true);
+
+		assertTrue(operation.fix(info, REAL_RUN));
+
+		assertEquals(NFC_TRACK + UserdataService.INFO_EXT, info.name);
+		assertEquals(TRACKS_FOLDER + NFD_TRACK, getInfoTrackPath(info));
+	}
+
+	@Test
+	public void infoGetsNfcTrackPathOnceTrackIsNfc() throws IOException {
+		UserFile info = nfdInfoInCloud();
+		when(filesRepository.updateContent(anyLong(), any(), anyLong(), anyLong())).thenReturn(1);
+
+		assertTrue(operation.fix(info, REAL_RUN));
+
+		assertEquals(NFC_TRACK + UserdataService.INFO_EXT, info.name);
+		assertEquals(TRACKS_FOLDER + NFC_TRACK, getInfoTrackPath(info));
+	}
+
+	private UserFile nfdInfoInCloud() throws IOException {
+		byte[] json = ("{\"type\":\"GPX\",\"file\":\"" + TRACKS_FOLDER + NFD_TRACK + "\"}").getBytes(StandardCharsets.UTF_8);
+		ByteArrayOutputStream gzipped = new ByteArrayOutputStream();
+		try (GZIPOutputStream out = new GZIPOutputStream(gzipped)) {
+			out.write(json);
+		}
+		UserFile info = new UserFile();
+		info.id = 2;
+		info.userid = 1;
+		info.type = GPX;
+		info.name = NFD_TRACK + UserdataService.INFO_EXT;
+		info.updatetime = new Date(1_794_486_051_979L);
+		info.storage = StorageService.LOCAL_STORAGE;
+		info.data = gzipped.toByteArray();
+		info.filesize = (long) json.length;
+		when(filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, info.name, GPX)).thenReturn(List.of(info));
+		return info;
+	}
+
+	private static String getInfoTrackPath(UserFile info) throws IOException {
+		try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(info.data))) {
+			return new ObjectMapper().readTree(in).path(UserdataService.INFO_FILE_FIELD).textValue();
+		}
 	}
 
 	private UserFile nfdVersionInCloud(long filesize) {
