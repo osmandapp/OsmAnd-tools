@@ -64,15 +64,23 @@ public class OperationRepositoryConfiguration {
 					"started_time TIMESTAMP, finished_time TIMESTAMP, created_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
 					"updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
 					"FOREIGN KEY (job_id) REFERENCES job(id) ON DELETE CASCADE)");
-			jdbc.execute("CREATE TABLE IF NOT EXISTS inactive_user_notice (" +
-					"userid INTEGER PRIMARY KEY, email TEXT, category TEXT NOT NULL, status TEXT NOT NULL, " +
-					"notified_time TIMESTAMP NOT NULL, deleted_time TIMESTAMP, " +
+			jdbc.execute("CREATE TABLE IF NOT EXISTS inactive_user_cycle (" +
+					"id INTEGER PRIMARY KEY AUTOINCREMENT, deletion_date TEXT NOT NULL, next_step TEXT NOT NULL, " +
+					"created_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
 					"updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
+			jdbc.execute("CREATE TABLE IF NOT EXISTS inactive_cleanup_user (" +
+					"userid INTEGER PRIMARY KEY, email TEXT, category TEXT NOT NULL, status TEXT NOT NULL, " +
+					"cycle_id INTEGER NOT NULL REFERENCES inactive_user_cycle(id), " +
+					"mails_sent INTEGER NOT NULL DEFAULT 0, last_mail INTEGER NOT NULL DEFAULT 0, " +
+					"listed_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, undelivered_time TIMESTAMP, " +
+					"deleted_time TIMESTAMP, updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS job_class_name_idx ON job(class_name)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS job_updated_time_idx ON job(updated_time)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_job_id_idx ON run(job_id)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_status_idx ON run(status)");
 			jdbc.execute("CREATE INDEX IF NOT EXISTS run_created_time_idx ON run(created_time)");
+			jdbc.execute("CREATE INDEX IF NOT EXISTS inactive_cleanup_user_cycle_id_idx " +
+					"ON inactive_cleanup_user(cycle_id)");
 		};
 	}
 

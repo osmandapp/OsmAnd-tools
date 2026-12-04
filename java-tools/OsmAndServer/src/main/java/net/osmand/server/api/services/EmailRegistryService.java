@@ -5,12 +5,16 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
+
+import net.osmand.mailsender.EmailSenderTemplate;
 
 @Service
 public class EmailRegistryService {
@@ -27,6 +31,11 @@ public class EmailRegistryService {
 		searchEmails.addAll(parseEmails(emailPart, "email", "timestamp", null, "email_blocked", "Blocked (No emails sent!)"));
 		searchEmails.addAll(parseEmails(emailPart, "email", "timestamp", "channel", "email_unsubscribed","Unsubscribed (No emails sent by channel!)"));
 		return searchEmails;
+	}
+
+	public Set<String> getBlockedEmails() {
+		return jdbcTemplate.queryForList("select email from email_blocked", String.class).stream()
+				.map(EmailSenderTemplate::trimLowerCaseEmail).collect(Collectors.toSet());
 	}
 
 	private List<EmailId> parseEmails(String emailPart, String emailCol, String dateCol, String channelCol,

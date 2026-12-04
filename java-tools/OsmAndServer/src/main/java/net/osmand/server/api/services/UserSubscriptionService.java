@@ -215,10 +215,16 @@ public class UserSubscriptionService {
 		}
 	}
 
-	public long latestProExpiry(int userId) {
+	public long latestProExpiry(CloudUsersRepository.CloudUser user) {
+		List<SupporterDeviceSubscription> subscriptions = new ArrayList<>(subscriptionsRepo.findAllByUserId(user.id));
+		List<SupporterDeviceInAppPurchase> inApps = new ArrayList<>(inAppPurchasesRepo.findByUserId(user.id));
+		if (!Algorithms.isEmpty(user.orderid)) {
+			subscriptions.addAll(subscriptionsRepo.findByOrderId(user.orderid));
+			inApps.addAll(inAppPurchasesRepo.findByOrderId(user.orderid));
+		}
 		long last = 0;
 		Map<String, PurchasesDataLoader.Subscription> subMap = purchasesDataLoader.getSubscriptions();
-		for (SupporterDeviceSubscription s : subscriptionsRepo.findAllByUserId(userId)) {
+		for (SupporterDeviceSubscription s : subscriptions) {
 			boolean isPro = s.sku != null && (s.sku.contains(OSMAND_PROMO_SUBSCRIPTION)
 					|| (subMap.get(s.sku) != null && subMap.get(s.sku).isPro()));
 			if (isPro && s.expiretime != null) {
@@ -226,7 +232,7 @@ public class UserSubscriptionService {
 			}
 		}
 		Map<String, PurchasesDataLoader.InApp> inappMap = purchasesDataLoader.getInApps();
-		for (SupporterDeviceInAppPurchase p : inAppPurchasesRepo.findByUserId(userId)) {
+		for (SupporterDeviceInAppPurchase p : inApps) {
 			Date expire = getInappExpireTime(p, inappMap);
 			if (expire != null) {
 				last = Math.max(last, expire.getTime());

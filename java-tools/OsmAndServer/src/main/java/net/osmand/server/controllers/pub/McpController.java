@@ -523,7 +523,7 @@ public class McpController {
 
 	private Map<String, Object> getAccount(int userId) {
 		CloudUser pu = usersRepository.findById(userId);
-		long proExpiry = userSubService.latestProExpiry(userId);
+		long proExpiry = pu == null ? 0 : userSubService.latestProExpiry(pu);
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("email", pu != null ? pu.email : null);
 		res.put("pro", proExpiry > System.currentTimeMillis());
