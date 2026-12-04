@@ -14,10 +14,10 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 /**
- * State for notify-inactive-users: the current cycle with its deletion date and the users in it.
+ * State for notify-inactive-users: the cycles with their deletion dates and every user taken into a cycle.
  */
 @Repository
-public class InactiveUserNoticeRepository {
+public class InactiveUserCleanupRepository {
 
 	public static final String STATUS_NOTIFIED = "NOTIFIED";
 	public static final String STATUS_DELETED = "DELETED";
@@ -28,8 +28,8 @@ public class InactiveUserNoticeRepository {
 
 	public static final String CYCLE_DONE = "DONE";
 
-	public record Notice(int userid, String category, String status, int mailsSent, int lastMail,
-	                     LocalDateTime undeliveredTime) {
+	public record CleanupUser(int userid, String category, String status, int mailsSent, int lastMail,
+	                          LocalDateTime undeliveredTime) {
 	}
 
 	public record Cycle(Integer id, LocalDate deletionDate, String nextStep) {
@@ -37,50 +37,51 @@ public class InactiveUserNoticeRepository {
 
 	private final JdbcTemplate jdbc;
 
-	public InactiveUserNoticeRepository(@Qualifier("operationJdbcTemplate") JdbcTemplate jdbc) {
+	public InactiveUserCleanupRepository(@Qualifier("operationJdbcTemplate") JdbcTemplate jdbc) {
 		this.jdbc = jdbc;
 	}
 
-	public synchronized Optional<Notice> find(int userId) {
-		return jdbc.query("SELECT * FROM inactive_user_notice WHERE userid = ?", MAPPER, userId).stream().findFirst();
+	public synchronized Optional<CleanupUser> find(int userId) {
+		return jdbc.query("SELECT * FROM inactive_cleanup_user WHERE userid = ?", CLEANUP_USER_MAPPER, userId)
+				.stream().findFirst();
 	}
 
-	public synchronized List<Notice> findAll() {
-		return jdbc.query("SELECT * FROM inactive_user_notice", MAPPER);
+	public synchronized List<CleanupUser> findAll() {
+		return jdbc.query("SELECT * FROM inactive_cleanup_user", CLEANUP_USER_MAPPER);
 	}
 
-	public synchronized List<Notice> findListed(int cycleId) {
-		return jdbc.query("SELECT * FROM inactive_user_notice WHERE cycle_id = ? AND status = ?",
-				MAPPER, cycleId, STATUS_NOTIFIED);
+	public synchronized List<CleanupUser> findListed(int cycleId) {
+		return jdbc.query("SELECT * FROM inactive_cleanup_user WHERE cycle_id = ? AND status = ?",
+				CLEANUP_USER_MAPPER, cycleId, STATUS_NOTIFIED);
 	}
 
-	public synchronized List<Notice> findUndelivered() {
-		return jdbc.query("SELECT * FROM inactive_user_notice WHERE status = ?", MAPPER, STATUS_UNDELIVERED);
+	public synchronized List<CleanupUser> findUndelivered() {
+		return jdbc.query("SELECT * FROM inactive_cleanup_user WHERE status = ?", CLEANUP_USER_MAPPER,
+				STATUS_UNDELIVERED);
 	}
 
 	public synchronized void addToList(int userId, String email, String category, int cycleId) {
-		jdbc.update("INSERT OR REPLACE INTO inactive_user_notice" +
-				"(userid, email, category, status, notified_time, cycle_id) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)",
-				userId, email, category, STATUS_NOTIFIED, cycleId);
+		jdbc.update("INSERT OR REPLACE INTO inactive_cleanup_user(userid, email, category, status, cycle_id) " +
+				"VALUES (?, ?, ?, ?, ?)", userId, email, category, STATUS_NOTIFIED, cycleId);
 	}
 
 	public synchronized void markMailSent(int userId, int mail) {
-		jdbc.update("UPDATE inactive_user_notice SET mails_sent = mails_sent + 1, last_mail = ?, " +
+		jdbc.update("UPDATE inactive_cleanup_user SET mails_sent = mails_sent + 1, last_mail = ?, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", mail, userId);
 	}
 
 	public synchronized void markUndelivered(int userId) {
-		jdbc.update("UPDATE inactive_user_notice SET status = ?, undelivered_time = CURRENT_TIMESTAMP, " +
+		jdbc.update("UPDATE inactive_cleanup_user SET status = ?, undelivered_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_UNDELIVERED, userId);
 	}
 
 	public synchronized void markDeleted(int userId) {
-		jdbc.update("UPDATE inactive_user_notice SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
+		jdbc.update("UPDATE inactive_cleanup_user SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_DELETED, userId);
 	}
 
 	public synchronized void delete(int userId) {
-		jdbc.update("DELETE FROM inactive_user_notice WHERE userid = ?", userId);
+		jdbc.update("DELETE FROM inactive_cleanup_user WHERE userid = ?", userId);
 	}
 
 	public synchronized Optional<Cycle> findOpenCycle() {
@@ -104,7 +105,7 @@ public class InactiveUserNoticeRepository {
 				deletionDate.toString(), cycleId);
 	}
 
-	private static final RowMapper<Notice> MAPPER = (rs, n) -> new Notice(
+	private static final RowMapper<CleanupUser> CLEANUP_USER_MAPPER = (rs, n) -> new CleanupUser(
 			rs.getInt("userid"), rs.getString("category"), rs.getString("status"),
 			rs.getInt("mails_sent"), rs.getInt("last_mail"), ts(rs, "undelivered_time"));
 

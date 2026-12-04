@@ -20,9 +20,9 @@ import org.springframework.stereotype.Component;
 import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.operation.AdminOperation;
 import net.osmand.server.api.operation.ExtraParamsOperation;
-import net.osmand.server.api.operation.InactiveUserNoticeRepository;
-import net.osmand.server.api.operation.InactiveUserNoticeRepository.Notice;
-import net.osmand.server.api.operation.InactiveUserNoticeRepository.Cycle;
+import net.osmand.server.api.operation.InactiveUserCleanupRepository;
+import net.osmand.server.api.operation.InactiveUserCleanupRepository.CleanupUser;
+import net.osmand.server.api.operation.InactiveUserCleanupRepository.Cycle;
 import net.osmand.server.api.operation.OperationContext;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
@@ -83,7 +83,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 
 		String next() {
-			return this == DELETE ? InactiveUserNoticeRepository.CYCLE_DONE : values()[ordinal() + 1].name();
+			return this == DELETE ? InactiveUserCleanupRepository.CYCLE_DONE : values()[ordinal() + 1].name();
 		}
 	}
 
@@ -94,7 +94,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private final CloudUsersRepository usersRepository;
 	private final CloudUserDevicesRepository devicesRepository;
 	private final UserSubscriptionService userSubService;
-	private final InactiveUserNoticeRepository noticeRepository;
+	private final InactiveUserCleanupRepository cleanupRepository;
 	private final EmailSenderService emailSender;
 	private final ShareFileService shareFileService;
 	private final EmailRegistryService emailRegistry;
@@ -102,14 +102,14 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 	                                    UserdataService userdataService, StorageService storageService,
 	                                    CloudUserDevicesRepository devicesRepository, UserSubscriptionService userSubService,
-	                                    InactiveUserNoticeRepository noticeRepository, EmailSenderService emailSender,
+	                                    InactiveUserCleanupRepository cleanupRepository, EmailSenderService emailSender,
 	                                    ShareFileService shareFileService, EmailRegistryService emailRegistry) {
 		super(usersRepository, filesRepository, userdataService, storageService);
 		this.users = new UserBatchReader(usersRepository);
 		this.usersRepository = usersRepository;
 		this.devicesRepository = devicesRepository;
 		this.userSubService = userSubService;
-		this.noticeRepository = noticeRepository;
+		this.cleanupRepository = cleanupRepository;
 		this.emailSender = emailSender;
 		this.shareFileService = shareFileService;
 		this.emailRegistry = emailRegistry;
@@ -135,11 +135,11 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 		LocalDate today = today();
 
-		Cycle cycle = noticeRepository.findOpenCycle().orElse(null);
+		Cycle cycle = cleanupRepository.findOpenCycle().orElse(null);
 		if (cycle == null) {
 			LocalDate deletionDate = today.plusDays(Step.MAIL_1.daysBefore);
 			cycle = test ? new Cycle(null, deletionDate, Step.COLLECT.name())
-					: noticeRepository.createCycle(deletionDate, Step.COLLECT.name());
+					: cleanupRepository.createCycle(deletionDate, Step.COLLECT.name());
 		}
 		Step step = Step.valueOf(cycle.nextStep());
 		LocalDate due = dueDate(cycle, step);
@@ -150,13 +150,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 		boolean saved = doStep(cycle, step, today, params, ctx, result);
 		if (saved && step == Step.COLLECT) {
-			doStep(noticeRepository.findOpenCycle().orElseThrow(), Step.MAIL_1, today, params, ctx, result);
+			doStep(cleanupRepository.findOpenCycle().orElseThrow(), Step.MAIL_1, today, params, ctx, result);
 		}
 		return result.toResult();
 	}
 
 	public NextStep nextStep() {
-		return noticeRepository.findOpenCycle()
+		return cleanupRepository.findOpenCycle()
 				.map(cycle -> new NextStep(cycle.nextStep(), dueDate(cycle, Step.valueOf(cycle.nextStep()))))
 				.orElseGet(() -> new NextStep(Step.COLLECT.name(), today()));
 	}
@@ -181,23 +181,23 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		boolean late = step.isMail() && today.isAfter(dueDate(cycle, step));
 		LocalDate deletionDate = late ? today.plusDays(step.daysBefore) : cycle.deletionDate();
 		if (late && !test) {
-			noticeRepository.setDeletionDate(cycle.id(), deletionDate);
+			cleanupRepository.setDeletionDate(cycle.id(), deletionDate);
 		}
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
 		if (step == Step.COLLECT) {
-			for (Notice notice : noticeRepository.findAll()) {
-				if (usersRepository.findById(notice.userid()) == null) {
-					drop(notice, test, result);
+			for (CleanupUser cleanupUser : cleanupRepository.findAll()) {
+				if (usersRepository.findById(cleanupUser.userid()) == null) {
+					drop(cleanupUser, test, result);
 				}
 			}
 			forEachWithProgress(params, sampleUsers(params, ctx), ctx, userId ->
 					catchUserError(userId, result, () -> collectUser(userId, cycle.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
-			forEachWithProgress(params, filterUser(params, noticeRepository.findListed(cycle.id())), ctx,
-					notice -> catchUserError(notice.userid(), result,
-							() -> checkListedUser(notice, step, deletionDate, blocked, test, result)));
+			forEachWithProgress(params, filterUser(params, cleanupRepository.findListed(cycle.id())), ctx,
+					cleanupUser -> catchUserError(cleanupUser.userid(), result,
+							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, result)));
 		}
 		if (test || ctx.isCancelled()) {
 			return false;
@@ -206,7 +206,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				&& result.notMailed.size() > 0) {
 			throw new IllegalStateException("No " + step + " email was accepted by the mail server");
 		}
-		noticeRepository.setNextStep(cycle.id(), step.next());
+		cleanupRepository.setNextStep(cycle.id(), step.next());
 		return true;
 	}
 
@@ -231,76 +231,77 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 
 	private void collectUser(int userId, Integer cycleId, boolean test, Result result) {
 		result.users.incrementAndGet();
-		Notice notice = noticeRepository.find(userId).orElse(null);
+		CleanupUser cleanupUser = cleanupRepository.find(userId).orElse(null);
 		InactiveUser inactive = findInactive(userId);
 		if (inactive == null) {
-			if (notice != null) {
-				drop(notice, test, result);
+			if (cleanupUser != null) {
+				drop(cleanupUser, test, result);
 			}
 			return;
 		}
-		if (notice != null && InactiveUserNoticeRepository.STATUS_DELETED.equals(notice.status())) {
-			result.skippedDeleted.add(notice.category(), userId);
+		if (cleanupUser != null && InactiveUserCleanupRepository.STATUS_DELETED.equals(cleanupUser.status())) {
+			result.skippedDeleted.add(cleanupUser.category(), userId);
 			return;
 		}
-		if (notice != null && isUndeliveredRecently(notice)) {
-			result.skippedUndelivered.add(notice.category(), userId);
+		if (cleanupUser != null && isUndeliveredRecently(cleanupUser)) {
+			result.skippedUndelivered.add(cleanupUser.category(), userId);
 			return;
 		}
 		if (inactive.files().isEmpty()) {
 			result.skippedNoFiles.incrementAndGet();
 			return;
 		}
-		String category = inactive.hadPro() ? InactiveUserNoticeRepository.CATEGORY_HAD_PRO
-				: InactiveUserNoticeRepository.CATEGORY_NEVER_PRO;
+		String category = inactive.hadPro() ? InactiveUserCleanupRepository.CATEGORY_HAD_PRO
+				: InactiveUserCleanupRepository.CATEGORY_NEVER_PRO;
 		result.listed.add(category, userId);
 		if (!test) {
-			noticeRepository.addToList(userId, inactive.user().email, category, cycleId);
+			cleanupRepository.addToList(userId, inactive.user().email, category, cycleId);
 		}
 	}
 
-	private void checkListedUser(Notice notice, Step step, LocalDate deletionDate, Set<String> blocked,
+	private void checkListedUser(CleanupUser cleanupUser, Step step, LocalDate deletionDate, Set<String> blocked,
 	                             boolean test, Result result) {
-		InactiveUser inactive = recheck(notice, test, result);
+		InactiveUser inactive = recheck(cleanupUser, test, result);
 		if (inactive == null) {
 			return;
 		}
 		if (step == Step.DELETE) {
-			deleteIfDelivered(notice, inactive, blocked, test, result);
-		} else if (notice.lastMail() >= step.mail) {
-			result.mailedBefore.add(notice.category(), notice.userid());
+			deleteIfDelivered(cleanupUser, inactive, blocked, test, result);
+		} else if (cleanupUser.lastMail() >= step.mail) {
+			result.mailedBefore.add(cleanupUser.category(), cleanupUser.userid());
 		} else if (test) {
-			result.toMail.add(notice.category(), notice.userid());
+			result.toMail.add(cleanupUser.category(), cleanupUser.userid());
 		} else {
-			sendMail(notice, inactive, step, deletionDate, result);
+			sendMail(cleanupUser, inactive, step, deletionDate, result);
 		}
 	}
 
-	private void sendMail(Notice notice, InactiveUser inactive, Step step, LocalDate deletionDate, Result result) {
-		if (!emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), notice.category(),
+	private void sendMail(CleanupUser cleanupUser, InactiveUser inactive, Step step, LocalDate deletionDate,
+	                      Result result) {
+		if (!emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), cleanupUser.category(),
 				deletionDate)) {
-			result.notMailed.add(notice.category(), notice.userid());
+			result.notMailed.add(cleanupUser.category(), cleanupUser.userid());
 			return;
 		}
-		noticeRepository.markMailSent(notice.userid(), step.mail);
-		result.mailed.add(notice.category(), notice.userid());
+		cleanupRepository.markMailSent(cleanupUser.userid(), step.mail);
+		result.mailed.add(cleanupUser.category(), cleanupUser.userid());
 	}
 
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
 		boolean test = isTest(params);
 		result.steps.add("DELETE_UNDELIVERED");
-		forEachWithProgress(params, filterUser(params, noticeRepository.findUndelivered()), ctx, notice ->
-				catchUserError(notice.userid(), result, () -> {
-					InactiveUser inactive = recheck(notice, test, result);
+		forEachWithProgress(params, filterUser(params, cleanupRepository.findUndelivered()), ctx, cleanupUser ->
+				catchUserError(cleanupUser.userid(), result, () -> {
+					InactiveUser inactive = recheck(cleanupUser, test, result);
 					if (inactive != null) {
-						deleteFiles(notice, inactive, test, result);
+						deleteFiles(cleanupUser, inactive, test, result);
 					}
 				}));
 	}
 
-	private static List<Notice> filterUser(Params params, List<Notice> notices) {
-		return params.userId() == null ? notices
-				: notices.stream().filter(notice -> notice.userid() == params.userId()).toList();
+	private static List<CleanupUser> filterUser(Params params, List<CleanupUser> cleanupUsers) {
+		return params.userId() == null ? cleanupUsers
+				: cleanupUsers.stream().filter(cleanupUser -> cleanupUser.userid() == params.userId()).toList();
 	}
 
 	private static void catchUserError(int userId, Result result, Runnable action) {
@@ -320,34 +321,34 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 						&& sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION)));
 	}
 
-	private InactiveUser recheck(Notice notice, boolean test, Result result) {
+	private InactiveUser recheck(CleanupUser cleanupUser, boolean test, Result result) {
 		result.checked.incrementAndGet();
-		InactiveUser inactive = findInactive(notice.userid());
+		InactiveUser inactive = findInactive(cleanupUser.userid());
 		if (inactive == null || inactive.files().isEmpty()) {
-			drop(notice, test, result);
+			drop(cleanupUser, test, result);
 			return null;
 		}
 		return inactive;
 	}
 
-	private void deleteIfDelivered(Notice notice, InactiveUser inactive, Set<String> blocked, boolean test,
+	private void deleteIfDelivered(CleanupUser cleanupUser, InactiveUser inactive, Set<String> blocked, boolean test,
 	                               Result result) {
-		int userId = notice.userid();
-		if (notice.mailsSent() < MAILS_PER_LIST
+		int userId = cleanupUser.userid();
+		if (cleanupUser.mailsSent() < MAILS_PER_LIST
 				|| blocked.contains(EmailSenderTemplate.trimLowerCaseEmail(inactive.user().email))) {
-			result.undelivered.add(notice.category(), userId);
+			result.undelivered.add(cleanupUser.category(), userId);
 			if (!test) {
-				noticeRepository.markUndelivered(userId);
+				cleanupRepository.markUndelivered(userId);
 			}
 			return;
 		}
-		deleteFiles(notice, inactive, test, result);
+		deleteFiles(cleanupUser, inactive, test, result);
 	}
 
-	private void deleteFiles(Notice notice, InactiveUser inactive, boolean test, Result result) {
-		int userId = notice.userid();
+	private void deleteFiles(CleanupUser cleanupUser, InactiveUser inactive, boolean test, Result result) {
+		int userId = cleanupUser.userid();
 		if (test) {
-			result.toDelete.add(notice.category(), userId);
+			result.toDelete.add(cleanupUser.category(), userId);
 			return;
 		}
 		shareFileService.deleteAllShareFiles(userId);
@@ -355,22 +356,22 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			filesRepository.findById(f.id).ifPresent(file ->
 					userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
 		}
-		noticeRepository.markDeleted(userId);
-		result.deleted.add(notice.category(), userId);
+		cleanupRepository.markDeleted(userId);
+		result.deleted.add(cleanupUser.category(), userId);
 	}
 
-	private void drop(Notice notice, boolean test, Result result) {
-		result.dropped.add(notice.category(), notice.userid());
+	private void drop(CleanupUser cleanupUser, boolean test, Result result) {
+		result.dropped.add(cleanupUser.category(), cleanupUser.userid());
 		if (!test) {
-			noticeRepository.delete(notice.userid());
+			cleanupRepository.delete(cleanupUser.userid());
 		}
 	}
 
-	private static boolean isUndeliveredRecently(Notice notice) {
-		return InactiveUserNoticeRepository.STATUS_UNDELIVERED.equals(notice.status())
-				&& notice.undeliveredTime() != null
+	private static boolean isUndeliveredRecently(CleanupUser cleanupUser) {
+		return InactiveUserCleanupRepository.STATUS_UNDELIVERED.equals(cleanupUser.status())
+				&& cleanupUser.undeliveredTime() != null
 				&& LocalDateTime.now(ZoneOffset.UTC)
-						.isBefore(notice.undeliveredTime().plusMonths(UNDELIVERED_RETRY_MONTHS));
+						.isBefore(cleanupUser.undeliveredTime().plusMonths(UNDELIVERED_RETRY_MONTHS));
 	}
 
 	private InactiveUser findInactive(int userId) {
@@ -429,7 +430,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		final List<String> neverPro = Collections.synchronizedList(new ArrayList<>());
 
 		void add(String category, int userId) {
-			(InactiveUserNoticeRepository.CATEGORY_HAD_PRO.equals(category) ? hadPro : neverPro)
+			(InactiveUserCleanupRepository.CATEGORY_HAD_PRO.equals(category) ? hadPro : neverPro)
 					.add(String.valueOf(userId));
 		}
 
