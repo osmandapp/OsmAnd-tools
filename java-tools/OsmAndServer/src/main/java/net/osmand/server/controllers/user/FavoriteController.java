@@ -234,10 +234,18 @@ public class FavoriteController {
         CloudUserDevicesRepository.CloudUserDevice dev = favoriteService.getUserId();
         GpxFile gpxFile = favoriteService.createGpxFile(fullOldName, dev, oldUpdatetime, session);
         if (gpxFile != null) {
-            GpxUtilities.PointsGroup pointsGroup = gpxFile.getPointsGroups().get(oldName);
+            Map<String, GpxUtilities.PointsGroup> pointsGroups = gpxFile.getPointsGroups();
+            GpxUtilities.PointsGroup pointsGroup = pointsGroups.get(oldName);
+            if (pointsGroup == null && pointsGroups.size() == 1) {
+                pointsGroup = pointsGroups.values().iterator().next();
+            }
+            if (pointsGroup == null) {
+                return ResponseEntity.badRequest().body(FavoriteService.ERROR_GROUP_NOT_FOUND_MSG);
+            }
+            String oldGroupName = pointsGroup.getName();
             pointsGroup.setName(newName);
             pointsGroup.getPoints().forEach(p -> p.setCategory(newName));
-            gpxFile.updatePointsGroup(oldName, pointsGroup);
+            gpxFile.updatePointsGroup(oldGroupName, pointsGroup);
             
             File tmpGpx = gpxService.createTmpFileByGpxFile(gpxFile, fullNewName);
             sessionResources.addGpxTempFilesToSession(session, tmpGpx);
