@@ -15,7 +15,10 @@ import jakarta.persistence.Temporal;
 import jakarta.persistence.TemporalType;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 
@@ -33,6 +36,12 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
     CloudUserDevice findByAccesstoken(String accesstoken);
 
     int deleteByUserid(int userid);
+
+    // only this column: saving the whole row could bring back a token that was changed meanwhile
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE user_account_devices SET restorekey = :restorekey WHERE id = :id", nativeQuery = true)
+    void updateRestoreKey(int id, String restorekey);
 
     @Entity
     @Table(name = "user_account_devices")
@@ -60,6 +69,11 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
 
         @Column(name = "model")
         public String model;
+
+        // Android Restore Credentials: base64 X.509 EC P-256 public key of the restore key this device created
+        // (RestoreKeyService); null if none. Removed together with the device.
+        @Column(name = "restorekey")
+        public String restorekey;
 
         // TYPO don't fix unless fixed on client side
         @Column(name = "udpatetime")

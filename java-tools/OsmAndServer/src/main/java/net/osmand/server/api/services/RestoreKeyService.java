@@ -1,0 +1,259 @@
+package net.osmand.server.api.services;
+
+import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.AlgorithmParameters;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.security.PublicKey;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.ECPoint;
+import java.security.spec.ECPublicKeySpec;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import org.apache.commons.logging.Log;
+import org.apache.commons.logging.LogFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.dataformat.cbor.CBORFactory;
+
+import net.osmand.server.api.repo.CloudUserDevicesRepository;
+import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
+import net.osmand.server.api.repo.CloudUsersRepository;
+import net.osmand.server.api.repo.CloudUsersRepository.CloudUser;
+import net.osmand.server.utils.exception.OsmAndPublicApiException;
+import net.osmand.util.Algorithms;
+
+/**
+ * Zero-tap sign-in on a new Android phone (Android Restore Credentials, a WebAuthn ES256 key kept by Google Play
+ * services). A signed-in device keeps the public key of its restore key in its device row (restorekey); after the
+ * user moves to a new phone, the app signs a challenge with the restored key and gets a new device row with its own
+ * access token. The key goes away together with the device row that created it.
+ * The old phone keeps its device and token.
+ *
+ * Stateless: the app makes the challenge itself, 8 bytes of its current time (ms, big-endian) and 16 random bytes,
+ * and the server accepts it within CHALLENGE_MAX_AGE_MS of its own clock. A captured sign-in response can be
+ * replayed only inside that window, like the device access token that goes with every request anyway.
+ */
+@Service
+public class RestoreKeyService {
+
+	protected static final Log LOG = LogFactory.getLog(RestoreKeyService.class);
+
+	public static final String RP_ID = "osmand.net";
+	private static final String ANDROID_ORIGIN_PREFIX = "android:apk-key-hash:";
+	private static final int COSE_ALG_ES256 = -7;
+	private static final int FLAG_ATTESTED_CREDENTIAL_DATA = 0x40;
+	private static final int CHALLENGE_TIME_BYTES = 8;
+	private static final int CHALLENGE_MIN_BYTES = CHALLENGE_TIME_BYTES + 16;
+	static final long CHALLENGE_MAX_AGE_MS = TimeUnit.MINUTES.toMillis(5);
+
+	private static final Base64.Encoder B64URL = Base64.getUrlEncoder().withoutPadding();
+	private static final Base64.Decoder B64URL_DECODER = Base64.getUrlDecoder();
+
+	@Autowired
+	CloudUserDevicesRepository devicesRepository;
+
+	@Autowired
+	CloudUsersRepository usersRepository;
+
+	// comma separated android:apk-key-hash:<sha256 of signing certificate> origins; empty accepts any Android app origin
+	@Value("${osmand.cloud.restore-key.origins:}")
+	String allowedOrigins;
+
+	private final ObjectMapper json = new ObjectMapper();
+	private final ObjectMapper cbor = new ObjectMapper(new CBORFactory());
+
+	// one restore key per app on a device: a new key replaces the old one
+	public void register(CloudUserDevice dev, String responseJson) {
+		PublicKey key = verifyRegistration(responseJson);
+		devicesRepository.updateRestoreKey(dev.id, Base64.getEncoder().encodeToString(key.getEncoded()));
+		LOG.info(String.format("restore-key: registered for device %d", dev.id));
+	}
+
+	// returns the user the key belongs to; the caller creates the new device
+	public CloudUser login(String responseJson) {
+		CloudUserDevice creator = verifyAssertion(responseJson);
+		CloudUser user = usersRepository.findById(creator.userid);
+		if (user == null) {
+			throw invalid("restore key is no longer valid");
+		}
+		LOG.info(String.format("restore-key: key of device %d used", creator.id));
+		return user;
+	}
+
+	PublicKey verifyRegistration(String responseJson) {
+		try {
+			JsonNode response = json.readTree(responseJson);
+			JsonNode body = response.path("response");
+			checkClientData(b64(body.path("clientDataJSON").asText()), "webauthn.create");
+
+			JsonNode attestation = cbor.readTree(b64(body.path("attestationObject").asText()));
+			byte[] authData = attestation.path("authData").binaryValue();
+			checkRpIdHash(authData);
+			if (authData == null || (authData[32] & FLAG_ATTESTED_CREDENTIAL_DATA) == 0) {
+				throw invalid("no attested credential data");
+			}
+			// rpIdHash(32) flags(1) signCount(4) aaguid(16) credentialIdLength(2) credentialId publicKey(COSE)
+			ByteBuffer buf = ByteBuffer.wrap(authData);
+			buf.position(32 + 1 + 4 + 16);
+			int idLength = buf.getShort() & 0xffff;
+			byte[] credentialId = new byte[idLength];
+			buf.get(credentialId);
+			if (!Arrays.equals(credentialId, b64(response.path("id").asText()))) {
+				throw invalid("credential id mismatch");
+			}
+			JsonNode coseKey;
+			try (JsonParser parser = cbor.getFactory().createParser(authData, buf.position(), buf.remaining())) {
+				coseKey = cbor.readTree(parser);
+			}
+			return es256PublicKey(coseKey);
+		} catch (IOException | GeneralSecurityException | RuntimeException e) {
+			if (e instanceof OsmAndPublicApiException pe) {
+				throw pe;
+			}
+			LOG.warn("restore-key: registration rejected: " + e.getMessage());
+			throw invalid("restore key registration is not valid");
+		}
+	}
+
+	// the device whose restore key signed the response
+	CloudUserDevice verifyAssertion(String responseJson) {
+		try {
+			JsonNode response = json.readTree(responseJson);
+			JsonNode body = response.path("response");
+			byte[] clientData = b64(body.path("clientDataJSON").asText());
+			checkClientData(clientData, "webauthn.get");
+			byte[] authData = b64(body.path("authenticatorData").asText());
+			checkRpIdHash(authData);
+
+			int userId = parseUserHandle(body.path("userHandle").asText(""));
+			byte[] signed = b64(body.path("signature").asText());
+			byte[] clientDataHash = sha256(clientData);
+			// a user has a few devices: try the key of each
+			for (CloudUserDevice device : devicesRepository.findByUserid(userId)) {
+				if (Algorithms.isEmpty(device.restorekey)) {
+					continue;
+				}
+				PublicKey publicKey = KeyFactory.getInstance("EC")
+						.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(device.restorekey)));
+				Signature signature = Signature.getInstance("SHA256withECDSA");
+				signature.initVerify(publicKey);
+				signature.update(authData);
+				signature.update(clientDataHash);
+				if (signature.verify(signed)) {
+					return device;
+				}
+			}
+			throw invalid("restore key is not registered or no longer valid");
+		} catch (IOException | GeneralSecurityException | RuntimeException e) {
+			if (e instanceof OsmAndPublicApiException pe) {
+				throw pe;
+			}
+			LOG.warn("restore-key: sign-in rejected: " + e.getMessage());
+			throw invalid("restore key sign-in is not valid");
+		}
+	}
+
+	private void checkClientData(byte[] clientDataJson, String type) throws IOException {
+		JsonNode clientData = json.readTree(clientDataJson);
+		if (!type.equals(clientData.path("type").asText())) {
+			throw invalid("wrong client data type");
+		}
+		byte[] challenge = b64(clientData.path("challenge").asText());
+		if (challenge.length < CHALLENGE_MIN_BYTES) {
+			throw invalid("challenge is too short");
+		}
+		long time = ByteBuffer.wrap(challenge, 0, CHALLENGE_TIME_BYTES).getLong();
+		if (Math.abs(System.currentTimeMillis() - time) > CHALLENGE_MAX_AGE_MS) {
+			LOG.warn("restore-key: challenge time is off by " + (System.currentTimeMillis() - time) + " ms");
+			throw invalid("challenge is expired, check the device time");
+		}
+		String origin = clientData.path("origin").asText();
+		if (!isAllowedOrigin(origin)) {
+			LOG.warn("restore-key: origin is not allowed: " + origin);
+			throw invalid("origin is not allowed");
+		}
+	}
+
+	private boolean isAllowedOrigin(String origin) {
+		if (!origin.startsWith(ANDROID_ORIGIN_PREFIX)) {
+			return false;
+		}
+		if (Algorithms.isEmpty(allowedOrigins)) {
+			return true;
+		}
+		Set<String> allowed = new HashSet<>();
+		for (String o : allowedOrigins.split(",")) {
+			allowed.add(o.trim());
+		}
+		return allowed.contains(origin);
+	}
+
+	private void checkRpIdHash(byte[] authData) throws GeneralSecurityException {
+		if (authData == null || authData.length < 37) {
+			throw invalid("authenticator data is too short");
+		}
+		byte[] expected = sha256(RP_ID.getBytes(StandardCharsets.UTF_8));
+		if (!MessageDigest.isEqual(expected, Arrays.copyOfRange(authData, 0, 32))) {
+			throw invalid("wrong relying party");
+		}
+	}
+
+	private static PublicKey es256PublicKey(JsonNode coseKey) throws IOException, GeneralSecurityException {
+		// COSE_Key: 1 kty = 2 (EC2), 3 alg = -7 (ES256), -1 crv = 1 (P-256), -2 x, -3 y
+		if (coseKey.path("1").asInt() != 2 || coseKey.path("3").asInt() != COSE_ALG_ES256
+				|| coseKey.path("-1").asInt() != 1) {
+			throw new GeneralSecurityException("only ES256 P-256 keys are supported");
+		}
+		BigInteger x = new BigInteger(1, coseKey.path("-2").binaryValue());
+		BigInteger y = new BigInteger(1, coseKey.path("-3").binaryValue());
+		AlgorithmParameters parameters = AlgorithmParameters.getInstance("EC");
+		parameters.init(new ECGenParameterSpec("secp256r1"));
+		ECParameterSpec spec = parameters.getParameterSpec(ECParameterSpec.class);
+		return KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(new ECPoint(x, y), spec));
+	}
+
+	// user.id the app puts into the creation options: base64url of the decimal Cloud user id (BACKUP_USER_ID)
+	static String userHandle(int userId) {
+		return B64URL.encodeToString(String.valueOf(userId).getBytes(StandardCharsets.UTF_8));
+	}
+
+	private static int parseUserHandle(String userHandle) {
+		if (userHandle.isEmpty()) {
+			throw invalid("no user handle");
+		}
+		try {
+			return Integer.parseInt(new String(b64(userHandle), StandardCharsets.UTF_8));
+		} catch (NumberFormatException e) {
+			throw invalid("wrong user handle");
+		}
+	}
+
+	private static byte[] b64(String value) {
+		return B64URL_DECODER.decode(value);
+	}
+
+	private static byte[] sha256(byte[] data) throws GeneralSecurityException {
+		return MessageDigest.getInstance("SHA-256").digest(data);
+	}
+
+	private static OsmAndPublicApiException invalid(String message) {
+		return new OsmAndPublicApiException(UserdataService.ERROR_CODE_PROVIDED_TOKEN_IS_NOT_VALID, message);
+	}
+}
