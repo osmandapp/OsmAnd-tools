@@ -52,6 +52,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	public static final String PARAM_USERS_FROM = "usersFrom";
 	public static final String PARAM_USERS_PERCENT = "usersPercent";
 	public static final String PARAM_DELETE_UNDELIVERED = "deleteUndelivered";
+	public static final String PARAM_THREADS = "threads";
 
 	public record NextStep(String step, LocalDate date) {
 		public boolean isDue() {

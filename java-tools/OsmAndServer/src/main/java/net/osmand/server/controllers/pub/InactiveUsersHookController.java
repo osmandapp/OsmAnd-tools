@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -53,8 +54,9 @@ public class InactiveUsersHookController {
 	private String token;
 
 	@PostMapping(path = "/internal/inactive-users/tick")
-	public void tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key, HttpServletResponse response)
-			throws IOException, InterruptedException {
+	public void tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key,
+			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
+			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
 		if (token.isBlank()) {
 			reply(response, HttpStatus.SERVICE_UNAVAILABLE, "FAILED " + TOKEN_ENV + " is not set");
@@ -72,7 +74,7 @@ public class InactiveUsersHookController {
 		}
 		RunItem run;
 		try {
-			run = operationService.startRun(hookJob().id(), new RunRequest(runParams()));
+			run = operationService.startRun(hookJob().id(), new RunRequest(runParams(threads)));
 		} catch (IllegalStateException e) {
 			String running = operationService.getRunningRun()
 					.map(r -> r.operationName() + " (run " + r.id() + ")").orElse("another operation");
@@ -121,13 +123,16 @@ public class InactiveUsersHookController {
 		return mapper.writeValueAsString(result);
 	}
 
-	private static Map<String, Object> runParams() {
+	private static Map<String, Object> runParams(Integer threads) {
 		Map<String, Object> params = new HashMap<>();
 		params.put(NotifyInactiveUsersOperation.PARAM_TEST_RUN, false);
 		params.put(NotifyInactiveUsersOperation.PARAM_DELETE_UNDELIVERED, false);
 		params.put(NotifyInactiveUsersOperation.PARAM_USER_ID, null);
 		params.put(NotifyInactiveUsersOperation.PARAM_USERS_FROM, null);
 		params.put(NotifyInactiveUsersOperation.PARAM_USERS_PERCENT, null);
+		if (threads != null) {
+			params.put(NotifyInactiveUsersOperation.PARAM_THREADS, threads);
+		}
 		return params;
 	}
 
