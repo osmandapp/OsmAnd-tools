@@ -69,6 +69,12 @@ public class NfcFileNameService {
 		return name;
 	}
 
+	/** Until its track is renamed, a non-NFC .info keeps the non-NFC track path. */
+	public boolean trackKeepsNonNfcName(int userid, String infoName, String type) {
+		String trackName = UserdataService.removeInfoExt(infoName);
+		return getStoredName(userid, trackName, type).equals(trackName);
+	}
+
 	/** A non-NFC name is resolved and stored under the lock, so a parallel rename cannot add a second form. */
 	public <T> T upload(int userid, String name, String type, InternalZipFile zipfile, UploadWriter<T> writer) throws IOException {
 		if (isNfc(name)) {
@@ -131,9 +137,7 @@ public class NfcFileNameService {
 
 	/** A new non-NFC .info follows the form of its track, unless an NFC .info already exists. */
 	private UploadName getNewInfoUploadName(int userid, String name, String nfcName, String type) {
-		String trackName = UserdataService.removeInfoExt(name);
-		boolean trackKeepsNonNfcName = getStoredName(userid, trackName, type).equals(trackName);
-		if (!trackKeepsNonNfcName) {
+		if (!trackKeepsNonNfcName(userid, name, type)) {
 			return new UploadName(nfcName, true);
 		}
 		boolean nfcInfoExists = filesRepository.existsByUseridAndNameAndType(userid, nfcName, type);

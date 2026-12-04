@@ -146,7 +146,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		boolean infoFile = file.name.endsWith(UserdataService.INFO_EXT);
 		if (!infoFile) {
 			saveNfcInfoContent(getVersions(file, newName + UserdataService.INFO_EXT), oldContent);
-		} else if (!trackKeepsNonNfcName(file)) {
+		} else if (!nfcFileNameService.trackKeepsNonNfcName(file.userid, file.name, file.type)) {
 			saveNfcInfoContent(versions, oldContent);
 		}
 		List<UserFile> nfcVersions = getVersions(file, newName);
@@ -159,12 +159,6 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		}
 		shareFileService.renameShareFile(file.name, newName, file.userid);
 		return !nfcVersions.isEmpty();
-	}
-
-	/** Until its track is renamed, a .info keeps the non-NFC track path, as on upload. */
-	private boolean trackKeepsNonNfcName(UserFile infoFile) {
-		String trackName = UserdataService.removeInfoExt(infoFile.name);
-		return nfcFileNameService.getStoredName(infoFile.userid, trackName, infoFile.type).equals(trackName);
 	}
 
 	/** The storage key is built from the name, so the old key is saved before the rename. */
