@@ -36,7 +36,6 @@ import net.osmand.server.api.operation.impl.NotifyInactiveUsersOperation.NextSte
 public class InactiveUsersHookController {
 
 	private static final String TOKEN_HEADER = "X-Hook-Token";
-	private static final String TOKEN_ENV = "INACTIVE_USERS_HOOK_TOKEN";
 	private static final String JOB_NAME = "hook";
 	private static final long PROGRESS_INTERVAL_MS = 20_000;
 	private static final Pattern ID_LIST = Pattern.compile("\\d+(,\\d+)*");
@@ -50,16 +49,16 @@ public class InactiveUsersHookController {
 	@Autowired
 	private ObjectMapper mapper;
 
-	@Value("${" + TOKEN_ENV + ":}")
+	@Value("${INACTIVE_USERS_HOOK_TOKEN:}")
 	private String token;
 
-	@PostMapping(path = "/internal/inactive-users/tick")
+	@PostMapping(path = "/internal/notify-inactive-users/run")
 	public void tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key,
 			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
 			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
 		if (token.isBlank()) {
-			reply(response, HttpStatus.SERVICE_UNAVAILABLE, "FAILED " + TOKEN_ENV + " is not set");
+			reply(response, HttpStatus.SERVICE_UNAVAILABLE, "FAILED token is not set on this server");
 			return;
 		}
 		if (key == null || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
@@ -127,9 +126,6 @@ public class InactiveUsersHookController {
 		Map<String, Object> params = new HashMap<>();
 		params.put(NotifyInactiveUsersOperation.PARAM_TEST_RUN, false);
 		params.put(NotifyInactiveUsersOperation.PARAM_DELETE_UNDELIVERED, false);
-		params.put(NotifyInactiveUsersOperation.PARAM_USER_ID, null);
-		params.put(NotifyInactiveUsersOperation.PARAM_USERS_FROM, null);
-		params.put(NotifyInactiveUsersOperation.PARAM_USERS_PERCENT, null);
 		if (threads != null) {
 			params.put(NotifyInactiveUsersOperation.PARAM_THREADS, threads);
 		}

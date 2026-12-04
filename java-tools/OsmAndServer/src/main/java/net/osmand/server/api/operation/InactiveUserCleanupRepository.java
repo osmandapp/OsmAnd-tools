@@ -41,11 +41,6 @@ public class InactiveUserCleanupRepository {
 		this.jdbc = jdbc;
 	}
 
-	public synchronized Optional<CleanupUser> find(int userId) {
-		return jdbc.query("SELECT * FROM inactive_cleanup_user WHERE userid = ?", CLEANUP_USER_MAPPER, userId)
-				.stream().findFirst();
-	}
-
 	public synchronized List<CleanupUser> findAll() {
 		return jdbc.query("SELECT * FROM inactive_cleanup_user", CLEANUP_USER_MAPPER);
 	}

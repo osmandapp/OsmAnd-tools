@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +20,6 @@ import org.springframework.stereotype.Component;
 
 import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.operation.AdminOperation;
-import net.osmand.server.api.operation.ExtraParamsOperation;
 import net.osmand.server.api.operation.InactiveUserCleanupRepository;
 import net.osmand.server.api.operation.InactiveUserCleanupRepository.CleanupUser;
 import net.osmand.server.api.operation.InactiveUserCleanupRepository.Cycle;
@@ -27,14 +27,12 @@ import net.osmand.server.api.operation.OperationContext;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
-import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFileNoData;
 import net.osmand.server.api.repo.CloudUsersRepository;
 import net.osmand.server.api.repo.CloudUsersRepository.CloudUser;
 import net.osmand.server.api.services.EmailRegistryService;
 import net.osmand.server.api.services.EmailSenderService;
 import net.osmand.server.api.services.ShareFileService;
-import net.osmand.server.api.services.StorageService;
 import net.osmand.server.api.services.UserSubscriptionService;
 import net.osmand.server.api.services.UserdataService;
 import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
@@ -42,15 +40,12 @@ import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
 /** One list of free-inactive users at a time; a run does the step that is due today. */
 @Component
 @AdminOperation(name = "notify-inactive-users")
-public class NotifyInactiveUsersOperation extends AbstractFileFixOperation implements ExtraParamsOperation {
+public class NotifyInactiveUsersOperation extends AbstractParallelOperation<NotifyInactiveUsersOperation.Params> {
 
-	public record Extra(Boolean deleteUndelivered) {
+	public record Params(Boolean testRun, Boolean deleteUndelivered, Integer threads) {
 	}
 
 	public static final String PARAM_TEST_RUN = "testRun";
-	public static final String PARAM_USER_ID = "userId";
-	public static final String PARAM_USERS_FROM = "usersFrom";
-	public static final String PARAM_USERS_PERCENT = "usersPercent";
 	public static final String PARAM_DELETE_UNDELIVERED = "deleteUndelivered";
 	public static final String PARAM_THREADS = "threads";
 
@@ -64,9 +59,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private static final long TWO_YEARS_MS = 2 * YEAR_MS;
 
 	private static final int UNDELIVERED_RETRY_MONTHS = 6;
-	private static final int MAILS_PER_LIST = Step.MAIL_3.mail;
+	private static final int MAILS_PER_CYCLE = Step.MAIL_3.mail;
 
-	private static final String SQL_STATE_CONNECTION = "08";
+	// SQLSTATE class of a lost DB connection, for example 08001 (cannot connect) or 08006 (connection failed).
+	private static final String SQL_STATE_CONNECTION_CLASS = "08";
 
 	private enum Step {
 		COLLECT(60, 0), MAIL_1(60, 1), MAIL_2(30, 2), MAIL_3(10, 3), DELETE(0, 0);
@@ -93,6 +89,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 
 	private final UserBatchReader users;
 	private final CloudUsersRepository usersRepository;
+	private final CloudUserFilesRepository filesRepository;
+	private final UserdataService userdataService;
 	private final CloudUserDevicesRepository devicesRepository;
 	private final UserSubscriptionService userSubService;
 	private final InactiveUserCleanupRepository cleanupRepository;
@@ -101,13 +99,14 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private final EmailRegistryService emailRegistry;
 
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
-	                                    UserdataService userdataService, StorageService storageService,
-	                                    CloudUserDevicesRepository devicesRepository, UserSubscriptionService userSubService,
+	                                    UserdataService userdataService, CloudUserDevicesRepository devicesRepository,
+	                                    UserSubscriptionService userSubService,
 	                                    InactiveUserCleanupRepository cleanupRepository, EmailSenderService emailSender,
 	                                    ShareFileService shareFileService, EmailRegistryService emailRegistry) {
-		super(usersRepository, filesRepository, userdataService, storageService);
 		this.users = new UserBatchReader(usersRepository);
 		this.usersRepository = usersRepository;
+		this.filesRepository = filesRepository;
+		this.userdataService = userdataService;
 		this.devicesRepository = devicesRepository;
 		this.userSubService = userSubService;
 		this.cleanupRepository = cleanupRepository;
@@ -117,22 +116,14 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	}
 
 	@Override
-	public Class<?> extraParamsType() {
-		return Extra.class;
-	}
-
-	@Override
 	public Object run(Params params, OperationContext ctx) {
 		boolean test = isTest(params);
-		boolean undeliveredRun = ctx.getExtraParams() instanceof Extra e && Boolean.TRUE.equals(e.deleteUndelivered());
+		boolean undeliveredRun = Boolean.TRUE.equals(params.deleteUndelivered());
 		Result result = new Result(test, undeliveredRun);
 		ctx.setResultSupplier(result::toResult);
 		if (undeliveredRun) {
 			deleteUndelivered(params, ctx, result);
 			return result.toResult();
-		}
-		if (!test && isPartial(params)) {
-			throw new IllegalArgumentException("A non-test run must cover all users");
 		}
 		LocalDate today = today();
 
@@ -151,7 +142,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 		boolean saved = doStep(cycle, step, today, params, ctx, result);
 		if (saved && step == Step.COLLECT) {
-			doStep(cleanupRepository.findOpenCycle().orElseThrow(), Step.MAIL_1, today, params, ctx, result);
+			doStep(cycle, Step.MAIL_1, today, params, ctx, result);
 		}
 		return result.toResult();
 	}
@@ -170,10 +161,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		return cycle.deletionDate().minusDays(step.daysBefore);
 	}
 
-	private static boolean isPartial(Params params) {
-		return params.userId() != null
-				|| (params.usersFrom() != null && params.usersFrom() > 0)
-				|| (params.usersPercent() != null && params.usersPercent() < 100);
+	private static boolean isTest(Params params) {
+		return params.testRun() == null || params.testRun();
 	}
 
 	private boolean doStep(Cycle cycle, Step step, LocalDate today, Params params, OperationContext ctx,
@@ -187,16 +176,19 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
 		if (step == Step.COLLECT) {
+			Map<Integer, CleanupUser> cleanupUsers = new HashMap<>();
 			for (CleanupUser cleanupUser : cleanupRepository.findAll()) {
 				if (usersRepository.findById(cleanupUser.userid()) == null) {
 					drop(cleanupUser, test, result);
+				} else {
+					cleanupUsers.put(cleanupUser.userid(), cleanupUser);
 				}
 			}
-			forEachWithProgress(params, sampleUsers(params, ctx), ctx, userId ->
-					catchUserError(userId, result, () -> collectUser(userId, cycle.id(), test, result)));
+			forEachWithProgress(params, allUserIds(ctx), ctx, userId -> catchUserError(userId, result,
+					() -> collectUser(userId, cleanupUsers.get(userId), cycle.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
-			forEachWithProgress(params, filterUser(params, cleanupRepository.findListed(cycle.id())), ctx,
+			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), ctx,
 					cleanupUser -> catchUserError(cleanupUser.userid(), result,
 							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, result)));
 		}
@@ -221,18 +213,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		});
 	}
 
-	private List<Integer> sampleUsers(Params params, OperationContext ctx) {
-		if (params.userId() != null) {
-			return List.of(params.userId());
-		}
+	private List<Integer> allUserIds(OperationContext ctx) {
 		int total = users.total();
-		int from = params.usersFrom() == null ? 0 : Math.max(0, params.usersFrom());
-		return users.sample(total, UserBatchReader.limit(total, params.usersPercent()), from, ctx);
+		return users.sample(total, total, 0, ctx);
 	}
 
-	private void collectUser(int userId, Integer cycleId, boolean test, Result result) {
+	private void collectUser(int userId, CleanupUser cleanupUser, Integer cycleId, boolean test, Result result) {
 		result.users.incrementAndGet();
-		CleanupUser cleanupUser = cleanupRepository.find(userId).orElse(null);
 		InactiveUser inactive = findInactive(userId);
 		if (inactive == null) {
 			if (cleanupUser != null) {
@@ -291,18 +278,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
 		boolean test = isTest(params);
 		result.steps.add("DELETE_UNDELIVERED");
-		forEachWithProgress(params, filterUser(params, cleanupRepository.findUndelivered()), ctx, cleanupUser ->
+		forEachWithProgress(params, cleanupRepository.findUndelivered(), ctx, cleanupUser ->
 				catchUserError(cleanupUser.userid(), result, () -> {
 					InactiveUser inactive = recheck(cleanupUser, test, result);
 					if (inactive != null) {
 						deleteFiles(cleanupUser, inactive, test, result);
 					}
 				}));
-	}
-
-	private static List<CleanupUser> filterUser(Params params, List<CleanupUser> cleanupUsers) {
-		return params.userId() == null ? cleanupUsers
-				: cleanupUsers.stream().filter(cleanupUser -> cleanupUser.userid() == params.userId()).toList();
 	}
 
 	private static void catchUserError(int userId, Result result, Runnable action) {
@@ -319,7 +301,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private static boolean isConnectionError(Throwable e) {
 		return ExceptionUtils.getThrowableList(e).stream().anyMatch(cause ->
 				cause instanceof SQLTransientConnectionException || (cause instanceof SQLException sql
-						&& sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION)));
+						&& sql.getSQLState() != null && sql.getSQLState().startsWith(SQL_STATE_CONNECTION_CLASS)));
 	}
 
 	private InactiveUser recheck(CleanupUser cleanupUser, boolean test, Result result) {
@@ -335,7 +317,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private void deleteIfDelivered(CleanupUser cleanupUser, InactiveUser inactive, Set<String> blocked, boolean test,
 	                               Result result) {
 		int userId = cleanupUser.userid();
-		if (cleanupUser.mailsSent() < MAILS_PER_LIST
+		if (cleanupUser.mailsSent() < MAILS_PER_CYCLE
 				|| blocked.contains(EmailSenderTemplate.trimLowerCaseEmail(inactive.user().email))) {
 			result.undelivered.add(cleanupUser.category(), userId);
 			if (!test) {
@@ -396,7 +378,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		return new InactiveUser(user, proExpiry > 0, EmailSenderService.getLatestUserLang(devices), res.allFiles);
 	}
 
-	private boolean freeOver2Years(CloudUser user, long now, long proExpiry) {
+	private static boolean freeOver2Years(CloudUser user, long now, long proExpiry) {
 		if (proExpiry > 0) {
 			return now - proExpiry > TWO_YEARS_MS;
 		}
@@ -419,11 +401,6 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			}
 		}
 		return last;
-	}
-
-	@Override
-	protected boolean fix(UserFile file, Params params) {
-		throw new UnsupportedOperationException("notify-inactive-users scans in run()");
 	}
 
 	private static final class UserLists {

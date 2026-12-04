@@ -351,6 +351,7 @@ public class EmailSenderTemplate {
 		return email.replace("\u200F", "").replace("\u2028", "").trim().toLowerCase(Locale.ROOT);
 	}
 
+	// SendGrid does not send email to unsubscribed addresses. This setting tells SendGrid to send it.
 	@JsonInclude(JsonInclude.Include.NON_NULL)
 	private static class BypassUnsubscribeSettings extends MailSettings {
 		@JsonProperty("bypass_unsubscribe_management")
