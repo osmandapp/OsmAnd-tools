@@ -4,10 +4,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.AbstractMap;
@@ -19,11 +17,8 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.jdbc.core.ArgumentPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
-import org.springframework.jdbc.support.GeneratedKeyHolder;
-import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Repository;
 
 import com.fasterxml.jackson.core.JsonParser;
@@ -100,9 +95,9 @@ public class OperationRepository {
 	}
 
 	public JobItem createJob(String className, String name, String description, String labels, String paramsJson) {
-		long id = insertReturningId(jdbc, "INSERT INTO job(class_name, name, description, labels, params_json, " +
-				"created_time, updated_time) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-				className, name, description, labels, paramsJson);
+		long id = jdbc.queryForObject("INSERT INTO job(class_name, name, description, labels, params_json, " +
+				"created_time, updated_time) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
+				Long.class, className, name, description, labels, paramsJson);
 		return getJob(id).orElseThrow();
 	}
 
@@ -131,8 +126,9 @@ public class OperationRepository {
 	}
 
 	public long insertRun(long jobId, String paramsJson) {
-		return insertReturningId(jdbc, "INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, " +
-				"updated_time) VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", jobId, paramsJson);
+		return jdbc.queryForObject("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, " +
+				"updated_time) VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
+				Long.class, jobId, paramsJson);
 	}
 
 	public void markRunning(long runId) {
@@ -181,16 +177,6 @@ public class OperationRepository {
 
 	public void deleteRun(long runId) {
 		jdbc.update("DELETE FROM run WHERE id = ?", runId);
-	}
-
-	static long insertReturningId(JdbcTemplate jdbc, String sql, Object... args) {
-		KeyHolder key = new GeneratedKeyHolder();
-		jdbc.update(con -> {
-			PreparedStatement ps = con.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
-			new ArgumentPreparedStatementSetter(args).setValues(ps);
-			return ps;
-		}, key);
-		return key.getKey().longValue();
 	}
 
 	private static final RowMapper<OperationItem> OPERATION_MAPPER = (rs, n) -> new OperationItem(

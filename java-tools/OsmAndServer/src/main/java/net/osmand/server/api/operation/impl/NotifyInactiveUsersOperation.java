@@ -22,7 +22,7 @@ import net.osmand.server.api.operation.AdminOperation;
 import net.osmand.server.api.operation.ExtraParamsOperation;
 import net.osmand.server.api.operation.InactiveUserNoticeRepository;
 import net.osmand.server.api.operation.InactiveUserNoticeRepository.Notice;
-import net.osmand.server.api.operation.InactiveUserNoticeRepository.UserList;
+import net.osmand.server.api.operation.InactiveUserNoticeRepository.Cycle;
 import net.osmand.server.api.operation.OperationContext;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
@@ -62,7 +62,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private static final long YEAR_MS = 365L * 86400000L;
 	private static final long TWO_YEARS_MS = 2 * YEAR_MS;
 
-	private static final int BOUNCED_RETRY_MONTHS = 6;
+	private static final int UNDELIVERED_RETRY_MONTHS = 6;
 	private static final int MAILS_PER_LIST = Step.MAIL_3.mail;
 
 	private static final String SQL_STATE_CONNECTION = "08";
@@ -83,7 +83,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 
 		String next() {
-			return this == DELETE ? InactiveUserNoticeRepository.LIST_DONE : values()[ordinal() + 1].name();
+			return this == DELETE ? InactiveUserNoticeRepository.CYCLE_DONE : values()[ordinal() + 1].name();
 		}
 	}
 
@@ -135,29 +135,29 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 		LocalDate today = today();
 
-		UserList list = noticeRepository.findOpenList().orElse(null);
-		if (list == null) {
+		Cycle cycle = noticeRepository.findOpenCycle().orElse(null);
+		if (cycle == null) {
 			LocalDate deletionDate = today.plusDays(Step.MAIL_1.daysBefore);
-			list = test ? new UserList(null, deletionDate, Step.COLLECT.name())
-					: noticeRepository.createList(deletionDate, Step.COLLECT.name());
+			cycle = test ? new Cycle(null, deletionDate, Step.COLLECT.name())
+					: noticeRepository.createCycle(deletionDate, Step.COLLECT.name());
 		}
-		Step step = Step.valueOf(list.nextStep());
-		LocalDate due = dueDate(list, step);
+		Step step = Step.valueOf(cycle.nextStep());
+		LocalDate due = dueDate(cycle, step);
 		if (today.isBefore(due)) {
-			result.deletionDate = list.deletionDate();
+			result.deletionDate = cycle.deletionDate();
 			result.nextStep = step + " on " + due;
 			return result.toResult();
 		}
-		boolean saved = doStep(list, step, today, params, ctx, result);
+		boolean saved = doStep(cycle, step, today, params, ctx, result);
 		if (saved && step == Step.COLLECT) {
-			doStep(noticeRepository.findOpenList().orElseThrow(), Step.MAIL_1, today, params, ctx, result);
+			doStep(noticeRepository.findOpenCycle().orElseThrow(), Step.MAIL_1, today, params, ctx, result);
 		}
 		return result.toResult();
 	}
 
 	public NextStep nextStep() {
-		return noticeRepository.findOpenList()
-				.map(list -> new NextStep(list.nextStep(), dueDate(list, Step.valueOf(list.nextStep()))))
+		return noticeRepository.findOpenCycle()
+				.map(cycle -> new NextStep(cycle.nextStep(), dueDate(cycle, Step.valueOf(cycle.nextStep()))))
 				.orElseGet(() -> new NextStep(Step.COLLECT.name(), today()));
 	}
 
@@ -165,8 +165,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		return LocalDate.now(ZoneOffset.UTC);
 	}
 
-	private static LocalDate dueDate(UserList list, Step step) {
-		return list.deletionDate().minusDays(step.daysBefore);
+	private static LocalDate dueDate(Cycle cycle, Step step) {
+		return cycle.deletionDate().minusDays(step.daysBefore);
 	}
 
 	private static boolean isPartial(Params params) {
@@ -175,13 +175,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				|| (params.usersPercent() != null && params.usersPercent() < 100);
 	}
 
-	private boolean doStep(UserList list, Step step, LocalDate today, Params params, OperationContext ctx,
+	private boolean doStep(Cycle cycle, Step step, LocalDate today, Params params, OperationContext ctx,
 	                       Result result) {
 		boolean test = isTest(params);
-		boolean late = step.isMail() && today.isAfter(dueDate(list, step));
-		LocalDate deletionDate = late ? today.plusDays(step.daysBefore) : list.deletionDate();
+		boolean late = step.isMail() && today.isAfter(dueDate(cycle, step));
+		LocalDate deletionDate = late ? today.plusDays(step.daysBefore) : cycle.deletionDate();
 		if (late && !test) {
-			noticeRepository.setDeletionDate(list.id(), deletionDate);
+			noticeRepository.setDeletionDate(cycle.id(), deletionDate);
 		}
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
@@ -192,10 +192,10 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				}
 			}
 			forEachWithProgress(params, sampleUsers(params, ctx), ctx, userId ->
-					catchUserError(userId, result, () -> collectUser(userId, list.id(), test, result)));
+					catchUserError(userId, result, () -> collectUser(userId, cycle.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
-			forEachWithProgress(params, filterUser(params, noticeRepository.findListed(list.id())), ctx,
+			forEachWithProgress(params, filterUser(params, noticeRepository.findListed(cycle.id())), ctx,
 					notice -> catchUserError(notice.userid(), result,
 							() -> checkListedUser(notice, step, deletionDate, blocked, test, result)));
 		}
@@ -206,7 +206,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				&& result.notMailed.size() > 0) {
 			throw new IllegalStateException("No " + step + " email was accepted by the mail server");
 		}
-		noticeRepository.setNextStep(list.id(), step.next());
+		noticeRepository.setNextStep(cycle.id(), step.next());
 		return true;
 	}
 
@@ -229,7 +229,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		return users.sample(total, UserBatchReader.limit(total, params.usersPercent()), from, ctx);
 	}
 
-	private void collectUser(int userId, Integer listId, boolean test, Result result) {
+	private void collectUser(int userId, Integer cycleId, boolean test, Result result) {
 		result.users.incrementAndGet();
 		Notice notice = noticeRepository.find(userId).orElse(null);
 		InactiveUser inactive = findInactive(userId);
@@ -243,8 +243,8 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			result.skippedDeleted.add(notice.category(), userId);
 			return;
 		}
-		if (notice != null && isBouncedRecently(notice)) {
-			result.skippedBounced.add(notice.category(), userId);
+		if (notice != null && isUndeliveredRecently(notice)) {
+			result.skippedUndelivered.add(notice.category(), userId);
 			return;
 		}
 		if (inactive.files().isEmpty()) {
@@ -255,7 +255,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				: InactiveUserNoticeRepository.CATEGORY_NEVER_PRO;
 		result.listed.add(category, userId);
 		if (!test) {
-			noticeRepository.addToList(userId, inactive.user().email, category, listId);
+			noticeRepository.addToList(userId, inactive.user().email, category, cycleId);
 		}
 	}
 
@@ -289,7 +289,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
 		boolean test = isTest(params);
 		result.steps.add("DELETE_UNDELIVERED");
-		forEachWithProgress(params, filterUser(params, noticeRepository.findBounced()), ctx, notice ->
+		forEachWithProgress(params, filterUser(params, noticeRepository.findUndelivered()), ctx, notice ->
 				catchUserError(notice.userid(), result, () -> {
 					InactiveUser inactive = recheck(notice, test, result);
 					if (inactive != null) {
@@ -335,9 +335,9 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		int userId = notice.userid();
 		if (notice.mailsSent() < MAILS_PER_LIST
 				|| blocked.contains(EmailSenderTemplate.trimLowerCaseEmail(inactive.user().email))) {
-			result.bounced.add(notice.category(), userId);
+			result.undelivered.add(notice.category(), userId);
 			if (!test) {
-				noticeRepository.markBounced(userId);
+				noticeRepository.markUndelivered(userId);
 			}
 			return;
 		}
@@ -366,9 +366,11 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		}
 	}
 
-	private static boolean isBouncedRecently(Notice notice) {
-		return InactiveUserNoticeRepository.STATUS_BOUNCED.equals(notice.status()) && notice.bouncedTime() != null
-				&& LocalDateTime.now(ZoneOffset.UTC).isBefore(notice.bouncedTime().plusMonths(BOUNCED_RETRY_MONTHS));
+	private static boolean isUndeliveredRecently(Notice notice) {
+		return InactiveUserNoticeRepository.STATUS_UNDELIVERED.equals(notice.status())
+				&& notice.undeliveredTime() != null
+				&& LocalDateTime.now(ZoneOffset.UTC)
+						.isBefore(notice.undeliveredTime().plusMonths(UNDELIVERED_RETRY_MONTHS));
 	}
 
 	private InactiveUser findInactive(int userId) {
@@ -376,17 +378,17 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		if (user == null) {
 			return null;
 		}
-		long proExpiry = userSubService.latestProExpiry(user);
 		long now = System.currentTimeMillis();
+		List<CloudUserDevice> devices = devicesRepository.findByUserid(userId);
+		if (now - lastDeviceSync(devices) <= TWO_YEARS_MS) {
+			return null;
+		}
+		long proExpiry = userSubService.latestProExpiry(user);
 		if (!freeOver2Years(user, now, proExpiry)) {
 			return null;
 		}
 		UserFilesResults res = userdataService.generateFiles(userId, null, true, false, null);
 		if (now - lastFileActivity(res) <= YEAR_MS) {
-			return null;
-		}
-		List<CloudUserDevice> devices = devicesRepository.findByUserid(userId);
-		if (now - lastDeviceSync(devices) <= TWO_YEARS_MS) {
 			return null;
 		}
 		return new InactiveUser(user, proExpiry > 0, EmailSenderService.getLatestUserLang(devices), res.allFiles);
@@ -453,13 +455,13 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 		final UserLists listed = new UserLists();
 		final UserLists dropped = new UserLists();
 		final UserLists skippedDeleted = new UserLists();
-		final UserLists skippedBounced = new UserLists();
+		final UserLists skippedUndelivered = new UserLists();
 		final UserLists toMail = new UserLists();
 		final UserLists mailed = new UserLists();
 		final UserLists notMailed = new UserLists();
 		final UserLists mailedBefore = new UserLists();
 		final UserLists toDelete = new UserLists();
-		final UserLists bounced = new UserLists();
+		final UserLists undelivered = new UserLists();
 		final UserLists deleted = new UserLists();
 		final List<Map<String, Object>> failed = Collections.synchronizedList(new ArrayList<>());
 		final AtomicInteger users = new AtomicInteger();
@@ -504,7 +506,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 			r.put("users", users.get());
 			listed.putTo(r, "listed");
 			skippedDeleted.putTo(r, "skippedDeleted");
-			skippedBounced.putTo(r, "skippedBounced");
+			skippedUndelivered.putTo(r, "skippedUndelivered");
 			r.put("skippedNoFilesCount", skippedNoFiles.get());
 			if (testRun) {
 				toMail.putTo(r, "toMail");
@@ -513,7 +515,7 @@ public class NotifyInactiveUsersOperation extends AbstractFileFixOperation imple
 				notMailed.putTo(r, "notMailed");
 			}
 			mailedBefore.putTo(r, "mailedBefore");
-			bounced.putTo(r, "bounced");
+			undelivered.putTo(r, "undelivered");
 		}
 	}
 }
