@@ -53,7 +53,7 @@ public class InactiveUsersHookController {
 	private String token;
 
 	@PostMapping(path = "/internal/notify-inactive-users/run")
-	public void tick(@RequestHeader(value = TOKEN_HEADER, required = false) String key,
+	public void run(@RequestHeader(value = TOKEN_HEADER, required = false) String key,
 			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
 			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
