@@ -195,7 +195,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		if (test || ctx.isCancelled()) {
 			return false;
 		}
-		if (step.isMail() && result.mailed.size() == 0 && result.mailedBefore.size() == 0
+		if (step.isMail() && result.mail.size() == 0 && result.mailedBefore.size() == 0
 				&& result.notMailed.size() > 0) {
 			throw new IllegalStateException("No " + step + " email was accepted by the mail server");
 		}
@@ -258,7 +258,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		} else if (cleanupUser.lastMail() >= step.mail) {
 			result.mailedBefore.add(cleanupUser.category(), cleanupUser.userid());
 		} else if (test) {
-			result.toMail.add(cleanupUser.category(), cleanupUser.userid());
+			result.mail.add(cleanupUser.category(), cleanupUser.userid());
 		} else {
 			sendMail(cleanupUser, inactive, step, deletionDate, result);
 		}
@@ -272,7 +272,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			return;
 		}
 		cleanupRepository.markMailSent(cleanupUser.userid(), step.mail);
-		result.mailed.add(cleanupUser.category(), cleanupUser.userid());
+		result.mail.add(cleanupUser.category(), cleanupUser.userid());
 	}
 
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
@@ -330,17 +330,15 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 
 	private void deleteFiles(CleanupUser cleanupUser, InactiveUser inactive, boolean test, Result result) {
 		int userId = cleanupUser.userid();
-		if (test) {
-			result.toDelete.add(cleanupUser.category(), userId);
-			return;
+		if (!test) {
+			shareFileService.deleteAllShareFiles(userId);
+			for (UserFileNoData f : inactive.files()) {
+				filesRepository.findById(f.id).ifPresent(file ->
+						userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
+			}
+			cleanupRepository.markDeleted(userId);
 		}
-		shareFileService.deleteAllShareFiles(userId);
-		for (UserFileNoData f : inactive.files()) {
-			filesRepository.findById(f.id).ifPresent(file ->
-					userdataService.deleteFileVersion(null, userId, file.name, file.type, file));
-		}
-		cleanupRepository.markDeleted(userId);
-		result.deleted.add(cleanupUser.category(), userId);
+		result.delete.add(cleanupUser.category(), userId);
 	}
 
 	private void drop(CleanupUser cleanupUser, boolean test, Result result) {
@@ -435,13 +433,11 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		final UserLists dropped = new UserLists();
 		final UserLists skippedDeleted = new UserLists();
 		final UserLists skippedUndelivered = new UserLists();
-		final UserLists toMail = new UserLists();
-		final UserLists mailed = new UserLists();
+		final UserLists mail = new UserLists();
 		final UserLists notMailed = new UserLists();
 		final UserLists mailedBefore = new UserLists();
-		final UserLists toDelete = new UserLists();
 		final UserLists undelivered = new UserLists();
-		final UserLists deleted = new UserLists();
+		final UserLists delete = new UserLists();
 		final List<Map<String, Object>> failed = Collections.synchronizedList(new ArrayList<>());
 		final AtomicInteger users = new AtomicInteger();
 		final AtomicInteger checked = new AtomicInteger();
@@ -469,11 +465,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			if (!undeliveredRun) {
 				putListSteps(r);
 			}
-			if (testRun) {
-				toDelete.putTo(r, "toDelete");
-			} else {
-				deleted.putTo(r, "deleted");
-			}
+			delete.putTo(r, testRun ? "toDelete" : "deleted");
 			r.put("failedCount", failed.size());
 			if (!failed.isEmpty()) {
 				r.put("failed", new ArrayList<>(failed));
@@ -487,10 +479,8 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			skippedDeleted.putTo(r, "skippedDeleted");
 			skippedUndelivered.putTo(r, "skippedUndelivered");
 			r.put("skippedNoFilesCount", skippedNoFiles.get());
-			if (testRun) {
-				toMail.putTo(r, "toMail");
-			} else {
-				mailed.putTo(r, "mailed");
+			mail.putTo(r, testRun ? "toMail" : "mailed");
+			if (!testRun) {
 				notMailed.putTo(r, "notMailed");
 			}
 			mailedBefore.putTo(r, "mailedBefore");
