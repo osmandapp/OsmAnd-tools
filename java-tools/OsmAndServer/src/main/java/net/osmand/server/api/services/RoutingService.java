@@ -60,7 +60,7 @@ public class RoutingService {
         List<WebGpxParser.Point> lineRes = getStraightLine(startLatLon.getLatitude(), startLatLon.getLongitude(),
                 endLatLon.getLatitude(), endLatLon.getLongitude());
         if (routeMode.equals(LINE_PROFILE_TYPE)) {
-            return new RouteResult(lineRes, Collections.emptyList());
+            return new RouteResult(lineRes, new ArrayList<>());
         } else {
             routeSegmentResults = osmAndMapsService.routing(disableOldRouting, routeMode, props, startLatLon, endLatLon,
                     Collections.emptyList(), Collections.emptyList(), progress);
@@ -68,7 +68,7 @@ public class RoutingService {
         }
 
         if (pointsRes.isEmpty()) {
-            return new RouteResult(lineRes, Collections.emptyList());
+            return new RouteResult(lineRes, new ArrayList<>());
         }
 
         TrkSegment seg = generateRouteSegments(routeSegmentResults, locations);
