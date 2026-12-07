@@ -410,8 +410,8 @@ public class EmailSenderTemplate {
 			return firstTryEngine == Engine.SMTP ? sendWithSendGrid() : sendWithSmtp();
 		}
 
-		// this.headers are not passed to SendGrid
 		private Response sendWithSendGrid() throws IOException {
+			headers.forEach((key, value) -> mail.addHeader(key, fill(value)));
 			Request request = new Request();
 			request.setMethod(Method.POST);
 			request.setEndpoint("mail/send");
