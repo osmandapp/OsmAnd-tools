@@ -521,7 +521,7 @@ public class MainUtilities {
 		System.out.println("\t\t split-obf <path_to_world_obf_diff> <path_to_result_folder> <subfolder_name> <file_suffix>: splits a world_obf into obf region files");
 		System.out.println("\t\t generate-obf-diff <path_old_obf> <path_new_obf> <name_or_path_diff_obf or stdout>: generates obf diff file between 2 obf files (address not supported), stdout prints to console");
 		System.out.println("\t\t test-routing <own list of parameters>: helps to run routing test for specific locations");
-		System.out.println("\t\t generate-ocbf <path to osmand/repos/ repository>: generates regions.ocbf file, this path should contain folders 'misc', 'tools', 'resources'");
+		System.out.println("\t\t generate-ocbf <path to osmand/repos/ repository> [--no-tz] [--regenerate-tz] [--validate-tz] [--tz-release=TAG] [--tz-cache=DIR]: generates regions.ocbf file, this path should contain folders 'misc', 'tools', 'resources'; time zones are computed once per timezone-boundary-builder release into --tz-cache (default <path>timezones)");
 		System.out.println("\t\t delete-unused-strings <path to repos/android/OsmAnd/res>: deletes unused translation in git repository (transforms all strings.xml)");
 		System.out.println("\t\t extract-roads-only <path to full map obf file> : extracts .road.obf (road-only map) file from full .obf");
 		System.out.println("\t\t generate-osmlive-tests <path_to_directory_with_resources_project> <optional_path_to_unpack_files>: test osmand live functionality");
