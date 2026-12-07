@@ -325,6 +325,10 @@ to Europe (EMODnet), not to Ireland.
   whose boundaries are the map's own water outline and 2/5/10 m lines, so a band edge and its isobath share
   every vertex. `--land LAND.gpkg` takes the water as the cell minus the OSM land, for a sea map (Europe).
   `--bbox` keeps the cells of one strip; a cell with no water shallower than 10 m is skipped.
+  `DRY_MIN_AREA` in `build_depth_region.sh` drops the drying polygons (`areatype=-1`) smaller than the value
+  (square degrees, France 1e-7): a patch of one or two cells of the grid is below the survey resolution, its
+  0 m line is a small quadrilateral with no other line around it, and on a high zoom it reads as a stray
+  green box on the beach. The patch joins the surrounding band; a bank large enough to be charted stays.
 - `depth_class_fill.py SOURCE OUT.gpkg --bbox W S E N --cell DEG`: depth areas of the three shallow classes
   (0-2, 2-5, 5-10 m) from a grid, polygonized per cell. It is the fallback for a tile with no contour line at
   all; Europe uses `depth_bands_from_contours.py` (`FILL_BANDS`), because the cell edges do not follow the

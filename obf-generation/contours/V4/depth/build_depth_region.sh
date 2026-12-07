@@ -117,6 +117,9 @@ NO_DETAILED=""; FULL_NAME=""; EXCLUDE=""; EXCLUDE_LAYER=""; ENC=""; ENC_AREAS=""
 AREA_EXCLUDE="${AREA_EXCLUDE:-}"; AREA_CUT="${AREA_CUT:-0}"; AREA_SIMPLIFY="${AREA_SIMPLIFY:-}"; FILL_CLASS="${FILL_CLASS:-}"
 FILL_BANDS="${FILL_BANDS:-}"; BAND_CELL="${BAND_CELL:-0.25}"; BAND_SNAP="${BAND_SNAP:-100}"; BAND_JOIN="${BAND_JOIN:-0}"
 BAND_SPLIT="${BAND_SPLIT:-0}"
+# drying polygons smaller than this many square degrees are dropped: a patch of one or two cells of
+# the grid has no isobath around it and reads as a stray box on the beach
+DRY_MIN_AREA="${DRY_MIN_AREA:-}"
 SHORE_FILL="${SHORE_FILL:-}"; SHORE_LIMIT="${SHORE_LIMIT:-3000}"; SHORE_DATA="${SHORE_DATA:-2000}"
 SHORE_OPEN_WIDTH="${SHORE_OPEN_WIDTH:-100}"; SHORE_OPEN_DISTANCE="${SHORE_OPEN_DISTANCE:-150}"; SHORE_EDGE="${SHORE_EDGE:-200}"
 SHORE_TILE="${SHORE_TILE:-2048}"; SHORE_MARGIN="${SHORE_MARGIN:-512}"; SHORE_JOBS="${SHORE_JOBS:-1}"
@@ -452,8 +455,10 @@ if [ -n "$DATA" ]; then
 			# small: 0.25 (the default) lets a face of the shallow banks merge with the deep water at
 			# the cell edge, the median goes past the class and the band is lost. BAND_DRY adds the
 			# 0 m line of the drying banks to the bands (not to the map contours), BAND_SPLIT splits
-			# a face that a contour cut leaves joined to the deep water
-			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10
+			# a face that a contour cut leaves joined to the deep water. A drying patch of one or
+			# two cells at the beach is below the survey resolution and reads as a stray green box
+			# (DRY_MIN_AREA): 1e-7 square degrees is 35 x 35 m here
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10; DRY_MIN_AREA=1e-7
 			# the data reaches the shore at 3-5 m in places (Calais): the land is 0 m in the contour
 			# raster, so the 2 m and 5 m lines between the last water cell and the first land cell
 			# fall inside the land polygon. They are cut by the land polygons, as Europe does
@@ -740,7 +745,7 @@ if [ -n "$TILES" ]; then
 	TILE_OUT="$TMP/tiles"; mkdir -p "$TILE_OUT"
 	export SELF="$0" GRID LAND LEVELS TIERS CELL UPSAMPLE SMOOTH SMOOTH_FROM RESAMPLING MIN_RING_CELLS SIMPLIFY OVERVIEW EXCLUDE \
 		EXCLUDE_LAYER FILL MAP_CREATOR TILE_OUT INTERP LAND_EXTRA AREA_EXCLUDE AREA_CUT AREA_SIMPLIFY FILL_CLASS \
-		FILL_BANDS BAND_CELL BAND_SNAP BAND_JOIN BAND_SPLIT BAND_DRY BAND_HOLES AREA_DRY SHORE_FILL SHORE_LIMIT SHORE_DATA \
+		FILL_BANDS BAND_CELL BAND_SNAP BAND_JOIN BAND_SPLIT BAND_DRY BAND_HOLES DRY_MIN_AREA AREA_DRY SHORE_FILL SHORE_LIMIT SHORE_DATA \
 		SHORE_OPEN_WIDTH SHORE_OPEN_DISTANCE SHORE_EDGE SHORE_TILE SHORE_MARGIN SHORE_JOBS CLIP_CONTOURS
 	echo "$TILES" | xargs -P "$JOBS" -L 1 bash -c '
 		name=$1; shift
@@ -1123,6 +1128,25 @@ if [ -n "$FILL" ]; then
 			--cell "$BAND_CELL" --snap "$BAND_SNAP" --join "$BAND_JOIN" "${band_levels[@]}" "${band_split[@]}" \
 			--bbox "$W" "$S" "$E" "$N" 2>&1 | grep -v numpy
 		rm -f "$TMP/dry.gpkg" "$TMP/bands.fgb" "$TMP/areas_grid_fill.tif"
+		# a drying patch of one or two cells of the grid is below the resolution of the survey: its
+		# 0 m line is a small quadrilateral with no other line around it, so it reads as a stray
+		# green box on the beach rather than as a charted dry. The patch joins the surrounding band
+		if [ -n "${DRY_MIN_AREA:-}" ] && [ -f "$TMP/areas.gpkg" ]; then
+			step "drop drying patches smaller than $DRY_MIN_AREA square degrees"
+			python3 - "$TMP/areas.gpkg" "$DRY_MIN_AREA" <<-'PY'
+				import sys
+				from osgeo import ogr
+				path, limit = sys.argv[1], float(sys.argv[2])
+				ds = ogr.Open(path, 1)
+				layer = ds.GetLayerByName('areas')
+				drop = [f.GetFID() for f in layer
+				        if int(f.GetField('mindepth')) == -1 and f.GetGeometryRef().Area() < limit]
+				for fid in drop:
+				    layer.DeleteFeature(fid)
+				ds = None
+				print('  %d drying patches dropped' % len(drop))
+			PY
+		fi
 		# the faces start at 0 m, so the drying banks above 0 m are still taken from the raster
 		[ -z "${AREA_DRY:-}" ] || raster_areas 0:-1
 	elif [ -n "$FILL_BANDS" ]; then
