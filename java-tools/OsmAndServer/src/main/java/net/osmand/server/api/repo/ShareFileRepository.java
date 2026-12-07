@@ -67,6 +67,9 @@ public interface ShareFileRepository extends JpaRepository<ShareFileRepository.S
 		@Column(unique = true)
 		public UUID uuid;
 
+		@Column(unique = true, nullable = false)
+		public UUID shareKey;
+
 		@Column(nullable = false)
 		public String filepath;
 
