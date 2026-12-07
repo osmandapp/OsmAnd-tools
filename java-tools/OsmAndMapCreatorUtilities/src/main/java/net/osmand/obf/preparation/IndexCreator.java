@@ -12,7 +12,10 @@ import net.osmand.osm.edit.Entity;
 import net.osmand.osm.edit.Entity.EntityId;
 import net.osmand.osm.edit.Entity.EntityType;
 import net.osmand.osm.edit.Node;
+import net.osmand.osm.edit.OSMSettings.OSMTagKey;
+import net.osmand.osm.edit.OsmMapUtils;
 import net.osmand.osm.edit.Relation;
+import net.osmand.osm.edit.Relation.RelationMember;
 import net.osmand.osm.edit.Way;
 import net.osmand.osm.io.IOsmStorageFilter;
 import net.osmand.osm.io.OsmBaseStorage;
@@ -29,7 +32,11 @@ import javax.imageio.ImageReader;
 import java.io.*;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 /**
@@ -754,11 +761,55 @@ public class IndexCreator {
 		});
 	}
 
+	/**
+	 * The relation pass completes incomplete multipolygons and route relations from Overpass, a request per
+	 * relation: hundreds of requests and minutes for an OsmAnd Live file. Their missing member ways are asked here
+	 * in batches, and OverpassFetcher.fetchCompleteGeometryRelation() takes them from its cache.
+	 */
+	private void prefetchIncompleteRelations(OsmDbAccessor accessor, IProgress progress)
+			throws SQLException, InterruptedException {
+		OverpassFetcher fetcher = OverpassFetcher.getInstance();
+		if (!fetcher.isOverpassConfigured() || !settings.indexMap) {
+			return;
+		}
+		Set<Long> absentWays = new LinkedHashSet<>();
+		Set<Long> incompleteWays = new LinkedHashSet<>();
+		progress.startTask("Collect incomplete relations", accessor.getAllRelations());
+		accessor.iterateOverEntities(progress, EntityType.RELATION, (e, ctx) -> {
+			if (e instanceof Relation r && completedFromOverpass(r)) {
+				ctx.loadEntityRelation(r);
+				Set<Long> incomplete = new HashSet<>(fetcher.getIncompleteWayIdsForRelation(r));
+				for (RelationMember m : r.getMembers()) {
+					long id = m.getEntityId().getId();
+					if (m.getEntityId().getType() == EntityType.WAY && incomplete.contains(id)) {
+						// loadEntityRelation() gives a way absent from the database no nodes
+						boolean absent = !(m.getEntity() instanceof Way w) || w.getNodeIds().isEmpty();
+						(absent ? absentWays : incompleteWays).add(id);
+					}
+				}
+			}
+		});
+		fetcher.prefetchWays(absentWays, incompleteWays, getLastModifiedDate());
+	}
+
+	// relations that IndexVectorMapCreator and IndexRouteRelationCreator complete from Overpass, roughly: a relation
+	// missed here is fetched by itself as before
+	private boolean completedFromOverpass(Relation r) {
+		Map<String, String> tags = r.getTags();
+		if (!settings.keepOnlyRouteRelationObjects && settings.indexMultipolygon && OsmMapUtils.isMultipolygon(tags)
+				&& tags.get(OSMTagKey.ADMIN_LEVEL.getValue()) == null) {
+			return true;
+		}
+		return settings.indexPOI && settings.indexRouteRelations && "route".equals(tags.get(OSMTagKey.TYPE.getValue()))
+				&& IndexRouteRelationCreator.isSupportedRouteType(tags.get(OSMTagKey.ROUTE.getValue()));
+	}
+
 	private void indexRelations(OsmDbAccessor accessor, IProgress progress, IndexCreationContext icc)
 			throws SQLException, InterruptedException {
 		if (settings.indexAddress || settings.indexMap || settings.indexRouting || settings.indexPOI
 				|| settings.indexTransport) {
 			setGeneralProgress(progress, "[30 / 100]"); //$NON-NLS-1$
+			prefetchIncompleteRelations(accessor, progress);
 			progress.startTask(settings.getString("IndexCreator.PREINDEX_BOUNDARIES_RELATIONS"), //$NON-NLS-1$
 					accessor.getAllRelations());
 			accessor.iterateOverEntities(progress, EntityType.RELATION, new OsmDbVisitor() {
@@ -793,6 +844,7 @@ public class IndexCreator {
 					}
 				}
 			});
+			OverpassFetcher.getInstance().clearPrefetched();
 			if (settings.indexMap) {
 				indexMapCreator.createMapIndexTableIndexes(mapConnection);
 			}
