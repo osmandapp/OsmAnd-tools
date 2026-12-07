@@ -43,6 +43,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
@@ -642,7 +643,7 @@ public class ApiController {
     	return "pub/email/survey";
     }
 
-    @GetMapping(path = {"/email/unsubscribe"}, produces = "text/html;charset=UTF-8")
+    @RequestMapping(path = {"/email/unsubscribe"}, method = { RequestMethod.GET, RequestMethod.POST })
     public String emailUnsubscribe(@RequestParam(required=false) String id,
     		@RequestParam(required=false) String email, @RequestParam(required=false) String group) {
     	if(Algorithms.isEmpty(email)) {
