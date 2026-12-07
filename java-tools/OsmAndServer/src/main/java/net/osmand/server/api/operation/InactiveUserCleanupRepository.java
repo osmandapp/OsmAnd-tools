@@ -28,7 +28,7 @@ public class InactiveUserCleanupRepository {
 
 	public static final String CYCLE_DONE = "DONE";
 
-	public record CleanupUser(int userid, String category, String status, int mailsSent, int lastMail,
+	public record CleanupUser(int userid, String email, String category, String status, int mailsSent, int lastMail,
 	                          LocalDateTime undeliveredTime) {
 	}
 
@@ -101,7 +101,7 @@ public class InactiveUserCleanupRepository {
 	}
 
 	private static final RowMapper<CleanupUser> CLEANUP_USER_MAPPER = (rs, n) -> new CleanupUser(
-			rs.getInt("userid"), rs.getString("category"), rs.getString("status"),
+			rs.getInt("userid"), rs.getString("email"), rs.getString("category"), rs.getString("status"),
 			rs.getInt("mails_sent"), rs.getInt("last_mail"), ts(rs, "undelivered_time"));
 
 	private static final RowMapper<Cycle> CYCLE_MAPPER = (rs, n) -> new Cycle(

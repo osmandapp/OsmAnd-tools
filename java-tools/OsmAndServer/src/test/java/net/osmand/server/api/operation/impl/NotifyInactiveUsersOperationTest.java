@@ -71,6 +71,7 @@ public class NotifyInactiveUsersOperationTest {
 	private EmailSenderService emailSender;
 	private ShareFileService shareFileService;
 	private EmailRegistryService emailRegistry;
+	private CloudUser user;
 	private UserFile file;
 	private NotifyInactiveUsersOperation operation;
 
@@ -83,7 +84,7 @@ public class NotifyInactiveUsersOperationTest {
 		config.operationSchemaInitializer(jdbc).run(null);
 		cleanupRepository = new InactiveUserCleanupRepository(jdbc);
 
-		CloudUser user = new CloudUser();
+		user = new CloudUser();
 		user.id = USER_ID;
 		user.email = EMAIL;
 		user.regTime = yearsAgo(3);
@@ -205,6 +206,30 @@ public class NotifyInactiveUsersOperationTest {
 		run(REAL_RUN);
 
 		assertEquals(InactiveUserCleanupRepository.STATUS_UNDELIVERED, cleanupUser().status());
+		assertNoFilesDeleted();
+	}
+
+	@Test
+	public void changedEmailStopsFurtherNotices() {
+		cycle(today.plusDays(30), "MAIL_2", 1);
+		user.email = "new@example.com";
+
+		Map<String, Object> result = run(REAL_RUN);
+
+		assertEquals(1, result.get("droppedCount"));
+		assertTrue(cleanupRepository.findAll().isEmpty());
+		verify(emailSender, never()).sendCloudInactiveEmail(anyString(), any(), anyString(), any(LocalDate.class));
+	}
+
+	@Test
+	public void changedEmailPreventsDeletion() {
+		cycle(today, "DELETE", 3);
+		when(emailRegistry.getBlockedEmails()).thenReturn(Set.of(EMAIL));
+		user.email = "new@example.com";
+
+		run(REAL_RUN);
+
+		assertTrue(cleanupRepository.findAll().isEmpty());
 		assertNoFilesDeleted();
 	}
 

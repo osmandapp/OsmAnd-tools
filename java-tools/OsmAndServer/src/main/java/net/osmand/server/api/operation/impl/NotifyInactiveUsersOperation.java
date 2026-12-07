@@ -11,6 +11,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
@@ -307,7 +308,9 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	private InactiveUser recheck(CleanupUser cleanupUser, boolean test, Result result) {
 		result.checked.incrementAndGet();
 		InactiveUser inactive = findInactive(cleanupUser.userid());
-		if (inactive == null || inactive.files().isEmpty()) {
+		if (inactive == null || inactive.files().isEmpty()
+				|| !Objects.equals(EmailSenderTemplate.trimLowerCaseEmail(cleanupUser.email()),
+						EmailSenderTemplate.trimLowerCaseEmail(inactive.user().email))) {
 			drop(cleanupUser, test, result);
 			return null;
 		}
