@@ -44,7 +44,7 @@ public class OverpassFetcher {
 	private static final Log log = LogFactory.getLog(OverpassFetcher.class);
 	private static OverpassFetcher instance;
 	private static final int PREFETCH_BATCH = 2000;
-	private static final int PREFETCH_THREADS = 4;
+	private static final int PREFETCH_THREADS = 2;
 	private final String overpassUrl;
 	// way elements of Overpass answers by OSM id, see prefetchWays()
 	private final Map<Long, JSONObject> prefetchedWays = new HashMap<>();
