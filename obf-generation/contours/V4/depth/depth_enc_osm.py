@@ -2,7 +2,7 @@
 """Charted depth contours and soundings from S-57 ENC cells (NOAA ENC_ROOT), the most detailed cell winning.
 
     depth_enc_osm.py CELL_OR_DIR... --bbox W S E N --contours OUT.osm.gz --minor OUT.osm.gz --soundings OUT.gpkg
-                     --areas OUT.gpkg --coverage OUT.gpkg [--bands 4,5,6]
+                     --areas OUT.gpkg --coverage OUT.gpkg [--bands 4,5,6] [--clip COVERAGE.gpkg]
 
 Cells are the *.000 files (updates *.001... next to them are applied by GDAL) in the given folders, or given as files;
 only the navigational purposes (usage band, third character of the name) of --bands are read. Where a more detailed
@@ -74,12 +74,26 @@ def main():
     parser.add_argument('--soundings', required=True)
     parser.add_argument('--areas', required=True)
     parser.add_argument('--coverage', required=True)
+    parser.add_argument('--clip', help='only the part of the cells inside this coverage (OGR source, first layer)')
     parser.add_argument('--bands', default='4,5,6')
     parser.add_argument('--first-id', type=int, default=500000000)
     args = parser.parse_args()
     w, s, e, n = args.bbox
     box = ogr.CreateGeometryFromWkt('POLYGON((%f %f,%f %f,%f %f,%f %f,%f %f))' % (w, s, e, s, e, n, w, n, w, s))
     bands = set(args.bands.split(','))
+    clip = None
+    if args.clip:
+        clip_ds = ogr.Open(args.clip)
+        if clip_ds is None:
+            parser.error('cannot open %s' % args.clip)
+        clip_lyr = clip_ds.GetLayer(0)
+        clip = ogr.Geometry(ogr.wkbMultiPolygon)
+        for feat in clip_lyr:
+            g = feat.GetGeometryRef()
+            if g is not None and not g.IsEmpty():
+                clip = clip.Union(g)
+        if clip.IsEmpty():
+            parser.error('%s has no polygons' % args.clip)
 
     # coverage of every cell touching the box, per band
     used = []
@@ -97,6 +111,8 @@ def main():
             if feat.GetField('CATCOV') == 1 and g is not None:
                 cov = cov.Union(g)
         cov = polygons(cov.Intersection(box))
+        if clip is not None:
+            cov = polygons(cov.Intersection(clip))
         if not cov.IsEmpty():
             used.append((band, f, cov))
     print('ENC cells in the box: %d (%s)' % (len(used), ', '.join(

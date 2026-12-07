@@ -158,8 +158,13 @@ def tile_path(tile_dir, col, row):
 
 
 def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_limit,
-                  open_width, open_distance, edge, tile_size, margin, tiles, force, all_touched=False):
+                  open_width, open_distance, edge, tile_size, margin, tiles, force, all_touched=False,
+                  land_raster=None):
     written = filled = 0
+    land_ds = rasterio.open(land_raster) if land_raster is not None else None
+    if land_ds is not None and (land_ds.width, land_ds.height) != (width, height):
+        sys.exit('%s: the land raster is %dx%d, the source is %dx%d'
+                 % (land_raster, land_ds.width, land_ds.height, width, height))
     with rasterio.open(src) as ds:
         nodata = ds.nodata
         for col, row in tiles:
@@ -174,8 +179,17 @@ def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_
             depth = ds.read(1, window=window, boundless=True, fill_value=np.nan).astype(np.float32)
             if nodata is not None and not math.isnan(nodata):
                 depth[depth == nodata] = np.nan
-            bounds = rasterio.windows.bounds(window, ds.transform)
-            wet = rasterize_water(bounds, depth.shape[1], depth.shape[0], water, layer, lake, all_touched)
+            if land_ds is not None:
+                land = land_ds.read(1, window=window, boundless=True, fill_value=1) == 1
+                wet = ~land
+                if all_touched:
+                    # a shore cell whose centre is on land is water too, as with an all-touched
+                    # rasterisation of the water polygon: the bands and lines are cut by the land
+                    wet = ndimage.binary_dilation(wet, structure=np.ones((3, 3), dtype=bool))
+            else:
+                bounds = rasterio.windows.bounds(window, ds.transform)
+                wet = rasterize_water(bounds, depth.shape[1], depth.shape[0], water, layer, lake,
+                                      all_touched)
             transform = ds.window_transform(window)
             out, fill_mask = fill_window(depth, wet, transform, limit, data_limit,
                                          open_width, open_distance, edge)
@@ -199,7 +213,7 @@ def process_tiles(src, tile_dir, water, layer, lake, width, height, limit, data_
 
 def signature(src, water, lake, limit, data_limit, open_width, open_distance, edge, tile, margin, name,
               all_touched=False):
-    parts = [name, lake, str(limit), str(data_limit), str(open_width), str(open_distance),
+    parts = [name, lake or '', str(limit), str(data_limit), str(open_width), str(open_distance),
              str(edge), str(tile), str(margin), str(bool(all_touched))]
     for path in (src, water):
         try:
@@ -213,10 +227,16 @@ def signature(src, water, lake, limit, data_limit, open_width, open_distance, ed
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('src', help='depth raster of the lake, negative depths')
-    parser.add_argument('water', help='water polygons of the lakes (GeoPackage)')
+    parser.add_argument('water', help='water polygons of the lakes (GeoPackage), or - when '
+                                      '--land-raster is given')
     parser.add_argument('out_dir', help='directory for fill_tiles/ and the output VRTs')
-    parser.add_argument('--lake', required=True, help='value of the lake field in the water layer')
+    parser.add_argument('--lake', help='value of the lake field in the water layer')
     parser.add_argument('--layer', default='water', help='water layer, default water')
+    parser.add_argument('--land-raster', help='a Byte raster on the source grid, 1 = a cell touched by '
+                                              'land: the water outline is then taken from it instead of '
+                                              'rasterising the vector polygons for every tile (a sea '
+                                              'map has one 2.9 million vertex water polygon per 10 '
+                                              'degree tile, 7 minutes per rasterisation)')
     parser.add_argument('--name', default='filled', help='name of the output VRTs, default filled')
     parser.add_argument('--limit', type=float, default=2000.0,
                         help='fill where distance_to_land + distance_to_data <= LIMIT metres')
@@ -239,6 +259,8 @@ def main():
                         help='rasterise a cell when the water polygon touches it: a shore cell whose centre is on land gets a depth too; the bands and contours are cut by the water outline later')
     parser.add_argument('--force', action='store_true', help='reprocess existing tiles')
     args = parser.parse_args()
+    if args.land_raster is None and (args.water == '-' or not args.lake):
+        parser.error('give a water GeoPackage with --lake, or --land-raster')
 
     with rasterio.open(args.src) as ds:
         width, height = ds.width, ds.height
@@ -258,7 +280,8 @@ def main():
     chunks = [tiles[i::args.jobs] for i in range(args.jobs)]
 
     sig_path = os.path.join(args.out_dir, '%s_fill_signature.txt' % args.name)
-    current = signature(args.src, args.water, args.lake, args.limit, args.data_limit,
+    current = signature(args.src, args.water if args.land_raster is None else args.land_raster,
+                        args.lake, args.limit, args.data_limit,
                         args.open_width, args.open_distance, args.edge, args.tile, args.margin,
                         args.name, args.all_touched)
     previous = ''
@@ -281,7 +304,8 @@ def main():
         futures = [
             pool.submit(process_tiles, args.src, tile_dir, args.water, args.layer, args.lake,
                         width, height, args.limit, args.data_limit, args.open_width,
-                        args.open_distance, args.edge, args.tile, args.margin, chunk, force, args.all_touched)
+                        args.open_distance, args.edge, args.tile, args.margin, chunk, force,
+                        args.all_touched, args.land_raster)
             for chunk in chunks if chunk
         ]
         for future in as_completed(futures):

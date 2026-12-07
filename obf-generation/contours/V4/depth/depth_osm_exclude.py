@@ -41,6 +41,13 @@ class Coverage:
                         if ogr.GT_Flatten(p.GetGeometryType()) == ogr.wkbPolygon:
                             multi.AddGeometry(p)
         self.area = multi.UnionCascaded() if multi.GetGeometryCount() else None
+        if self.area is not None and not self.area.IsValid():
+            # a coverage built from a vector layer can have a self-intersection or a hole touching
+            # its shell (the Kartverket coverage at Svalbard); MakeValid keeps every part usable
+            try:
+                self.area = self.area.MakeValid()
+            except Exception:
+                self.area = self.area.Buffer(0)
         self.cache = {}
 
     def near(self, w, s, e, n):

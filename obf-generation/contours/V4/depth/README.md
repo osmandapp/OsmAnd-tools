@@ -89,10 +89,11 @@ the Kartverket coverage (`datakvalitet`, `-x`/`-X`) out, so the fjords do not ge
 
 The Gulf map also reads the NOAA ENC cells (`src/noaa_enc/ENC_ROOT`, S-57, usage bands 4, 5 and 6) when the folder
 exists: `depth_enc_osm.py` turns `DEPCNT`, `SOUNDG`, `DEPARE`/`DRGARE` and the `M_COVR` coverage into charted
-contours, soundings and areas, the most detailed band winning. The ENC coverage goes to `EXCLUDE`, so the GEBCO/CUDEM
-contours, soundings and areas are not drawn inside it: the charts replace the grid there. The charted depths are in
-meters (S-57), so the OBF holds `depth`/`name` in meters as well; the non-integer levels (1.8, 3.6, 5.4, 9.1, 18.2,
-45.7 m ...) are the 6, 12, 18, 30, 60, 150 ft lines of the US charts.
+contours, soundings and areas, the most detailed band winning. `--clip COVERAGE.gpkg` keeps only the part inside a
+coverage (the Gulf map leaves out the Atlantic east of Florida with it). The ENC coverage goes to `EXCLUDE`, so the
+GEBCO/CUDEM contours, soundings and areas are not drawn inside it: the charts replace the grid there. The charted
+depths are in meters (S-57), so the OBF holds `depth`/`name` in meters as well; the non-integer levels (1.8, 3.6,
+5.4, 9.1, 18.2, 45.7 m ...) are the 6, 12, 18, 30, 60, 150 ft lines of the US charts.
 
 - Contours: levels `-l` (2, 5, 10, 20, 30, 50, 100, 200, 500 m and every 1000 m by default; GEBCO from 10 m).
   Every grid-built map uses one unsmoothed grid and unsimplified geometry for all levels by default, so contours cannot
@@ -308,6 +309,11 @@ to Europe (EMODnet), not to Ireland.
   also holds land heights (GEBCO). `--max-extent DEG` skips a vector feature bigger than that: the LINZ depth area
   layer has one polygon around the globe, and it is broken. `--radius DEG` lets the lines and the points of a vector
   layer reach that far into the coverage, so that a wider map leaves them out as well.
+  `--shrink 0` keeps the exact edge: use it for a coverage that cuts another map (World against Europe and the
+  regional maps), otherwise the wider map keeps a one-cell ring over the neighbour. `--largest` keeps only the
+  largest polygon, `--east-of LON` only the polygons whose centroid is east of LON: the Gulf box also holds the
+  Atlantic east of Florida, which is not the Gulf. `--add-box W S E N` adds a box to the coverage (the shallow
+  Atlantic shelf with ENC charts that the deep-water components do not cover).
   The source keeps the frame of every chart: the longitudes west of the antimeridian come as 180+, so the geometries
   are moved into -180..180 before the bbox is applied. Without it a third of the New Zealand chart data (the whole
   western Pacific: Samoa, Tonga, Fiji, the Cook islands) falls out of the coverage.
@@ -315,6 +321,14 @@ to Europe (EMODnet), not to Ireland.
   continuous area are closed, remote islands keep their own hull). `--complement` gives the rest of the bbox
   instead (needs `--bbox`); build it with `--shrink 0`, so that it meets the coverage exactly.
   `--exclude FILE.gpkg` cuts the areas of a vector file out of the coverage (the inland water).
+- `depth_bands_from_contours.py CONTOURS WATER OUT.gpkg --lake KEY --raster DEPTH.vrt [--cell DEG]`: bands
+  whose boundaries are the map's own water outline and 2/5/10 m lines, so a band edge and its isobath share
+  every vertex. `--land LAND.gpkg` takes the water as the cell minus the OSM land, for a sea map (Europe).
+  `--bbox` keeps the cells of one strip; a cell with no water shallower than 10 m is skipped.
+- `depth_class_fill.py SOURCE OUT.gpkg --bbox W S E N --cell DEG`: depth areas of the three shallow classes
+  (0-2, 2-5, 5-10 m) from a grid, polygonized per cell. It is the fallback for a tile with no contour line at
+  all; Europe uses `depth_bands_from_contours.py` (`FILL_BANDS`), because the cell edges do not follow the
+  smoothed isobaths.
 - `depth_inland_water.py GRID OUT.gpkg`: the inland water of a bathymetric grid, the water that is not connected
   with the ocean. GEBCO keeps the bottom of the lakes and the depressions of the dry land below the sea level, and a
   depth map built from it draws them as if they were the sea: the Caspian Sea, Lake Baikal, the parts of the Great
@@ -333,9 +347,11 @@ to Europe (EMODnet), not to Ireland.
   but lies mostly outside the land, and subtracting it would flood them (`--min-inside`, default 0.5). The New
   Zealand map is built with it (`src/nz/land_without_lakes.gpkg`).
 - `maps_overview.py VIEW_JSON OUT.png`: the area of the data of the maps on an OSM background, or
-  `--auto DIR` for one PNG per map; `--maps NAME,...` selects maps and `--frame W S E N` sets the view.
+  `--auto DIR` for one PNG per map (14 maps, including the Great Lakes and Switzerland); `--maps NAME,...`
+  selects maps and `--frame W S E N` sets the view.
 - `depth_osm_exclude.py IN.osm.gz OUT.osm.gz --exclude COVERAGE.gpkg...`: soundings inside dropped, contours cut at
-  the coverage edge.
+  the coverage edge. An invalid vector coverage (the Kartverket coverage at Svalbard) is made valid with `MakeValid`
+  before the intersection.
 - `depth_exclude_check.py BEFORE_DIR AFTER_DIR --exclude ...`: nothing left inside, nothing lost outside.
 
 `Europe_contours` leaves out Ireland, France, the Great Britain surveys, the Netherlands grids and Kartverket;
@@ -344,6 +360,28 @@ coverage only within the `Europe_contours` bbox (`emodnet_europe`, -31.3 25.4 36
 its own), the same regions, the Pacific map of New Zealand and the whole Gulf box (the Gulf map is GEBCO with the
 CUDEM on top, so it covers its box). The rest of the EMODnet coverage (Cape Verde, the Atlantic
 west of 31 W) is not covered by any other map, so it stays in the world on GEBCO instead of becoming a hole.
+
+`Europe_contours` follows the coastal recipe of the detailed maps: the land is rasterised once per tile,
+`shore_fill.py --land-raster` (`SHORE_FILL=1`) fills the strip between the last EMODnet cell and that shore,
+the isobaths are cut by the OSM land polygons (`clip_contours_land.py`), and the bands are built from the cut
+lines and cut by the same polygons. Without it the 2 m line ran on the beach and the bands ended at the raster
+edge in a 0.001 degree staircase. `SMOOTH=2` smooths this 1/16′ grid before the contours (the detailed maps
+have 0.0002 degree cells and need no smoothing); the bands use the smoothed contour raster, so their edges stay
+on the lines.
+
+The water outline of a sea map is the complement of the land, and at cell 0.00001 it is a single 2.9 million
+vertex multipolygon: rasterising it for every fill window took 7 minutes, and intersecting the isobaths with it
+20 minutes per 10 degree tile. The fill therefore rasterises the land once (61 s per tile) and takes the water
+from it, and the contours are cut by the land polygons (`clip_contours_land.py`). A vertex test is not enough: a
+contour segment is tens of metres long, and a pier only a few metres wide is crossed between two vertices that are
+both in the water. One prepared `intersects` finds the segments that meet the land, and only those are sampled
+every 2 m: the runs of samples inside the land are dropped, the boundary is found by bisection, and the lines in
+open water are kept untouched.
+
+Piers and breakwaters are solid, but a line pier or a breakwater is not part of the land polygons. The default and
+marine styles draw these lines after the depth contours (`man_made=pier|breakwater`, order 16 against 15 of the
+contours), so an isobath that reaches a pontoon disappears under it in both the v1 and the v2 renderer. The depth
+fill polygons are below the land and the pier polygons as before.
 
 The New Zealand map is the whole LINZ hydrographic data: New Zealand with its lakes, the Chatham and the Kermadec
 islands, the Ross Sea, Samoa, Tonga, Fiji and the Cook islands. Its box crosses the antimeridian, so the merge of

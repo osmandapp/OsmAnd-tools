@@ -42,11 +42,11 @@ gdal.PushErrorHandler("CPLQuietErrorHandler")
 
 
 def rasterize_land(bounds, width, height, land_path, layer):
-    """Rasterize land for the window, allTouched like the fill prototype."""
+    """Rasterize land for the window, exact cells: a cell only touched by the coast is water."""
     left, bottom, right, top = bounds
     mem = f"/vsimem/coastal_land_{os.getpid()}.tif"
     ds = gdal.Rasterize(mem, land_path, format="GTiff", layers=[layer], burnValues=[1],
-                        initValues=0, outputType=gdal.GDT_Byte, allTouched=True,
+                        initValues=0, outputType=gdal.GDT_Byte, allTouched=False,
                         outputBounds=(left, bottom, right, top), width=width, height=height)
     arr = ds.ReadAsArray().astype(bool)
     ds = None
@@ -58,7 +58,7 @@ def create_land_mask(path, land_path, layer, bounds, width, height):
     """Rasterize the whole source grid once; reading it per tile is much faster."""
     print(f"creating land mask {path} ...", flush=True)
     gdal.Rasterize(path, land_path, format="GTiff", layers=[layer], burnValues=[1], initValues=0,
-                   outputType=gdal.GDT_Byte, allTouched=True,
+                   outputType=gdal.GDT_Byte, allTouched=False,
                    outputBounds=(bounds.left, bounds.bottom, bounds.right, bounds.top),
                    width=width, height=height,
                    creationOptions=["COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER"])
@@ -155,7 +155,8 @@ def fill_window(depth, land, transform, limit, exclude=None, foreign=None):
     # no land or no data means no fill corridor at all; no gap means nothing to solve
     if not data.any() or not uk_land.any() or not gap.any():
         out = values.astype(np.float32)
-        out[land & ~uk_land] = np.nan
+        # the 0 m land is only the boundary of the solve: the map has no data on land
+        out[land] = np.nan
         if exclude is not None:
             out[exclude] = np.nan
         return out, 0, np.zeros(depth.shape, dtype=bool)
@@ -170,7 +171,7 @@ def fill_window(depth, land, transform, limit, exclude=None, foreign=None):
     filled = laplace_fill(uk_land, values, fill)
     out = filled.astype(np.float32)
     out[~land & ~data & ~fill] = np.nan
-    out[land & ~uk_land] = np.nan
+    out[land] = np.nan
     if exclude is not None:
         out[exclude] = np.nan
     return out, int(fill.sum()), fill

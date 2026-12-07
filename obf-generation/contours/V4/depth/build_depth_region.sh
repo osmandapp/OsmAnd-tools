@@ -79,6 +79,8 @@
 #                                     Netherlands_contours, 0.0005 degree cells (bilinear), 1 degree tiles, no fill
 #   Europe_contours                   EMODnet DTM 2024, contours every 5 m to 50 m, 10 m to 200 m, 50 m to 1000 m,
 #                                     then as the default, overview 0.02 degrees for zooms 5-8, 10 degree tiles;
+#                                     depth areas from the same grid (FILL), pre-cut by the detailed maps
+#                                     (AREA_EXCLUDE/AREA_CUT: the multipolygon relations cannot be cut after OSM);
 #                                     Europe_* leave out the Kartverket coverage (Norway_contours) when it is downloaded;
 #                                     written as Europe_contours without the coverage of Ireland, France, the Great
 #                                     Britain surveys, the Netherlands and Norway (with FULL_COVERAGE=1 also
@@ -112,7 +114,17 @@ V4=$(cd "$HERE/.." && pwd)
 NAME=""; BBOX="${BBOX:-}"; GRID=""; LAND=""; OUT=""; CELL=""; UPSAMPLE=1; JOBS=4; SMOOTH=""; SMOOTH_FROM=""; MAP_CREATOR=""
 DATA=""; TILE=0; TILE_WITH="${TILE_WITH:-}"; KEEP=0; LEVELS=""; TIERS=""; RESAMPLING=""; MIN_RING_CELLS=""; SIMPLIFY=""; OVERVIEW=""
 NO_DETAILED=""; FULL_NAME=""; EXCLUDE=""; EXCLUDE_LAYER=""; ENC=""; ENC_AREAS=""; FILL=""
+AREA_EXCLUDE="${AREA_EXCLUDE:-}"; AREA_CUT="${AREA_CUT:-0}"; AREA_SIMPLIFY="${AREA_SIMPLIFY:-}"; FILL_CLASS="${FILL_CLASS:-}"
+FILL_BANDS="${FILL_BANDS:-}"; BAND_CELL="${BAND_CELL:-0.25}"; BAND_SNAP="${BAND_SNAP:-100}"; BAND_JOIN="${BAND_JOIN:-0}"
+BAND_SPLIT="${BAND_SPLIT:-0}"
+SHORE_FILL="${SHORE_FILL:-}"; SHORE_LIMIT="${SHORE_LIMIT:-3000}"; SHORE_DATA="${SHORE_DATA:-2000}"
+SHORE_OPEN_WIDTH="${SHORE_OPEN_WIDTH:-100}"; SHORE_OPEN_DISTANCE="${SHORE_OPEN_DISTANCE:-150}"; SHORE_EDGE="${SHORE_EDGE:-200}"
+SHORE_TILE="${SHORE_TILE:-2048}"; SHORE_MARGIN="${SHORE_MARGIN:-512}"; SHORE_JOBS="${SHORE_JOBS:-1}"
 LAND_EXTRA="${LAND_EXTRA:-}"
+# cut the contour lines by the land polygons: the land is 0 m in the contour raster, so a line between the last
+# water cell and the first land cell can fall inside the land polygon. The shore fill of Europe needs it (one
+# cell is 115 m there) and does it on its own; a detailed map has to ask for it
+CLIP_CONTOURS="${CLIP_CONTOURS:-}"
 # a contour segment longer than this many kilometres is split with intermediate points: a long segment made the
 # renderer walk one segment over many tiles, which was slow (OsmAnd-core); see ogr2osm.py --max-segment
 MAX_SEGMENT="${MAX_SEGMENT:-50}"
@@ -175,7 +187,10 @@ if [ -n "$DATA" ]; then
 		h = hashlib.md5(sys.argv[1].encode())
 		for p in sys.argv[2:]:
 		    st = os.stat(p)
-		    h.update(open(p, 'rb').read() if os.path.isfile(p) and st.st_size < 1 << 20 else b'%d %d' % (st.st_size, st.st_mtime))
+		    # a VRT keeps its content when its tiles are rebuilt: the time must always take part
+		    h.update(b'%d %d' % (st.st_size, st.st_mtime))
+		    if os.path.isfile(p) and st.st_size < 1 << 20:
+		        h.update(open(p, 'rb').read())
 		print(h.hexdigest())
 		PY
 		)
@@ -192,11 +207,25 @@ if [ -n "$DATA" ]; then
 			echo "== coverage $name"
 			rm -f "$COVERAGE" "$COVERAGE.sig"
 			# shellcheck disable=SC2086
-			python3 "$HERE/depth_coverage.py" $opts "$@" "$COVERAGE.tmp.gpkg" 2>&1 | grep -v numpy \
-				|| { rm -rf "$COVERAGE.lock"; exit 1; }
+			python3 "$HERE/depth_coverage.py" $opts "$@" "$COVERAGE.tmp.gpkg" 2>&1 | grep -v numpy
+			[ "${PIPESTATUS[0]}" -eq 0 ] || { rm -rf "$COVERAGE.lock"; exit 1; }
 			mv "$COVERAGE.tmp.gpkg" "$COVERAGE"; echo "$sig" > "$COVERAGE.sig"
 		fi
 		rm -rf "$COVERAGE.lock"
+	}
+	gulf_coverages() {
+		# The Gulf box also holds the Atlantic east of Florida: the components whose centroid is
+		# east of -81.5 are not the Gulf. The Gulf map cuts only those out and keeps every bay,
+		# shallow bank and ENC cell of the Gulf; the world map leaves out the whole box minus the
+		# Atlantic components, so the Atlantic is covered by the world and no water is doubled.
+		coverage gulf_atlantic "--bbox $GULF_BBOX --cell 0.01 --below 0 --shrink 0 --east-of -81.5 --add-box -81.15 26.7 -80.55 27.25" \
+			"$GEBCO" "$DATA/src/cudem/cudem.vrt"
+		GULF_ATLANTIC="$COVERAGE"
+		coverage gulf "--bbox $GULF_BBOX --cell 0.01 --below 0 --exclude $GULF_ATLANTIC" \
+			"$GEBCO" "$DATA/src/cudem/cudem.vrt"
+		GULF_COVERAGE="$COVERAGE"
+		coverage gulf_cut "--bbox $GULF_BBOX --cell 0.01 --shrink 0 --complement" "$GULF_ATLANTIC"
+		GULF_CUT="$COVERAGE"
 	}
 	detailed_europe() {
 		local c="" ie="$DATA/src/ireland" fr="$DATA/src/france" uk="$DATA/src/uk" nl="$DATA/src/netherlands"
@@ -204,30 +233,30 @@ if [ -n "$DATA" ]; then
 		# source may reach further than the map publishes (the INFOMAR grids go far west of Ireland, where
 		# the map has no data), and the gap is filled by the wider map (EMODnet, GEBCO)
 		if [ -f "$ie/fill/ireland_emodnet_base.vrt" ] && [ -f "$ie/fill/ireland_filled.vrt" ]; then
-			coverage ireland "" "$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt"
+			coverage ireland "--shrink 0" "$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt"
 		else
-			coverage ireland "" "$ie/ireland.vrt"
+			coverage ireland "--shrink 0" "$ie/ireland.vrt"
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$fr/fill/france_filled.vrt" ]; then
-			coverage france "" "$fr/fill/france_filled.vrt"
+			coverage france "--shrink 0" "$fr/fill/france_filled.vrt"
 		else
-			coverage france "" "$fr/france.vrt"
+			coverage france "--shrink 0" "$fr/france.vrt"
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$uk/emodnet_base.vrt" ] && [ -f "$uk/uk_filled.vrt" ]; then
-			coverage uk "" "$uk/emodnet_base.vrt" "$uk/uk_filled.vrt"
+			coverage uk "--shrink 0" "$uk/emodnet_base.vrt" "$uk/uk_filled.vrt"
 		else
-			coverage uk "" "$uk/uk.vrt"
+			coverage uk "--shrink 0" "$uk/uk.vrt"
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$nl/fill/netherlands_emodnet_base.vrt" ] && [ -f "$nl/fill/netherlands_filled.vrt" ]; then
-			coverage netherlands "" "$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt"
+			coverage netherlands "--shrink 0" "$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt"
 		else
-			coverage netherlands "" "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif"
+			coverage netherlands "--shrink 0" "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif"
 		fi
 		c+=",$COVERAGE"
-		coverage norway "--layer datakvalitet" "${KARTVERKET:-$DATA/src/norway/Dybdedata.gdb}"; c+=",$COVERAGE"
+		coverage norway "--shrink 0 --layer datakvalitet" "${KARTVERKET:-$DATA/src/norway/Dybdedata.gdb}"; c+=",$COVERAGE"
 		DETAILED_EUROPE=${c#,}
 	}
 	# the areas that the world map leaves to the other maps: the EMODnet coverage of Europe_contours, the
@@ -237,7 +266,7 @@ if [ -n "$DATA" ]; then
 		# Europe_contours is published only within its bbox (-31.3 25.4 36 71.2), so the world leaves
 		# out exactly that part of EMODnet; the rest of its coverage (Cape Verde, the Atlantic west
 		# of 31 W) has no other map and must stay in the world on GEBCO
-		coverage emodnet_europe "--cell 0.02 --bbox -31.3 25.4 36.0 71.2 --below 0" "$EMODNET"; emodnet_europe=$COVERAGE
+		coverage emodnet_europe "--cell 0.02 --bbox -31.3 25.4 36.0 71.2 --below 0 --shrink 0" "$EMODNET"; emodnet_europe=$COVERAGE
 		# the Pacific map of LINZ: its box crosses the antimeridian, so the coverage is built in a continuous
 		# longitude space. The areas are the vector data itself, so the cell only sets the tolerance of the
 		# simplification. The contours and the soundings are data too: they reach 0.005° into the coverage, so that
@@ -251,7 +280,7 @@ if [ -n "$DATA" ]; then
 		coverage new-zealand "--cell 0.001 --shrink 0 --radius 0.005 --hull 0.02 --bbox 145 -78.5 -143.8 -7 --max-extent 20 $nz_layers" \
 			"$DATA/src/nz/linz_hydro.gpkg"; nz=$COVERAGE
 		# the Gulf map covers its whole box (GEBCO with the CUDEM on top), so the world leaves the box out
-		coverage gulf "--bbox $GULF_BBOX --cell 0.01 --below 0" "$GEBCO" "$DATA/src/cudem/cudem.vrt"; gulf=$COVERAGE
+		gulf_coverages; gulf=$GULF_CUT
 		WORLD_EXCLUDE="$emodnet_europe,$DETAILED_EUROPE,$nz,$gulf"
 	}
 	case "$NAME" in
@@ -418,6 +447,17 @@ if [ -n "$DATA" ]; then
 				coverage uk "" "$DATA/src/uk/uk.vrt"; : "${EXCLUDE:=$COVERAGE}"
 			fi
 			: "${RESAMPLING:=auto}"; : "${CELL:=0.0002}"; : "${LEVELS:=2,5,10,15,20,25,30,35,40,45,50,100,200}"; : "${SMOOTH_FROM:=5}"
+			# the bands are the faces between the map's own water outline and 2/5/10 m lines, not the
+			# raster cells (their 0.0002 degree steps are visible at a high zoom). The cell must be
+			# small: 0.25 (the default) lets a face of the shallow banks merge with the deep water at
+			# the cell edge, the median goes past the class and the band is lost. BAND_DRY adds the
+			# 0 m line of the drying banks to the bands (not to the map contours), BAND_SPLIT splits
+			# a face that a contour cut leaves joined to the deep water
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10
+			# the data reaches the shore at 3-5 m in places (Calais): the land is 0 m in the contour
+			# raster, so the 2 m and 5 m lines between the last water cell and the first land cell
+			# fall inside the land polygon. They are cut by the land polygons, as Europe does
+			CLIP_CONTOURS=1
 			: "${TIERS:=0.01:11-12 0.005:13 0.0025:14-}"; [ "$TILE" != 0 ] || TILE=1 ;;
 		Great_Britain_contours)
 			# UKHO surveys downloaded by hand (download_all.sh uk): only the 1 degree tiles touching one of them.
@@ -463,6 +503,20 @@ if [ -n "$DATA" ]; then
 			# the map with the detailed regions cut out is the one to use, so it keeps the region name; the whole
 			# EMODnet is built beside it under _full_coverage_ only with FULL_COVERAGE=1
 			if [ -z "$NO_DETAILED" ]; then detailed_europe; NO_DETAILED="Europe_contours:$DETAILED_EUROPE"; fi
+			# depth areas from the same EMODnet grid. They are cut by the detailed maps before OSM,
+			# because the multipolygon relations of the areas cannot be cut by depth_osm_exclude.py.
+			# The bands are built from the map's own 2/5/10 m lines, not from raster cells, so a band
+			# edge and its isobath share every vertex; the cell path is too coarse for this grid.
+			: "${FILL:=$EMODNET}"
+			: "${FILL_BANDS:=1}"
+			: "${AREA_SIMPLIFY:=0}"
+			# the raw EMODnet stops short of the shore in places: fill the gap up to the water
+			# outline, as the detailed maps do, and cut the lines/bands by that outline.
+			# 2x2 smoothing removes the 0.001 degree staircase of this grid at z15-16; the
+			# detailed maps have 0.0002 degree cells and need no smoothing.
+			: "${SHORE_FILL:=1}"
+			: "${SMOOTH:=2}"
+			AREA_EXCLUDE="$DETAILED_EUROPE"; AREA_CUT=1
 			: "${FULL_NAME:=Europe_full_coverage_contours}"
 			[ "$TILE" != 0 ] || TILE=10 ;;
 		Europe_points)
@@ -509,6 +563,12 @@ if [ -n "$DATA" ]; then
 			: "${BBOX:=$GULF_BBOX}"; : "${GRID:=$GEBCO,$DATA/src/cudem/cudem.vrt}"; : "${CELL:=0.0005}"
 			: "${LEVELS:=$EUROPE_LEVELS}"; : "${SMOOTH_FROM:=5}"; : "${RESAMPLING:=bilinear}"; : "${MIN_RING_CELLS:=40}"
 			: "${TIERS:=0.05:9-10 0.02:11-12 0.01:13 0.005:14-}"; : "${OVERVIEW:=$OVERVIEW_Z5_8}"
+			# The box also holds the Atlantic east of Florida: gulf_coverages separates those
+			# components. Only they are cut from this map; the rest of the Gulf, including the
+			# shallow banks and the ENC cells, stays.
+			gulf_coverages
+			GULF_CLIP="$GULF_CUT"
+			EXCLUDE="$GULF_ATLANTIC"
 			if [ -d "$DATA/src/noaa_enc/ENC_ROOT" ]; then : "${ENC:=$DATA/src/noaa_enc/ENC_ROOT}"; fi
 			[ "$TILE" != 0 ] || TILE=3 ;;
 		World_Southern_hemisphere_points)
@@ -620,9 +680,16 @@ if [ -n "$ENC" ]; then
 	step "ENC cells of $ENC"
 	# with -c the ENC .osm.gz are only map sections: kept in TMP, removed with it
 	ENC_OUT="$OUT"; [ -z "$MAP_CREATOR" ] || ENC_OUT="$TMP"
+	ENC_CLIP=(); [ -z "${GULF_CLIP:-}" ] || ENC_CLIP=(--clip "$GULF_CLIP")
 	python3 "$HERE/depth_enc_osm.py" "$ENC" --bbox "$W" "$S" "$E" "$N" --bands "${ENC_BANDS:-4,5,6}" --contours "$ENC_OUT/${NAME}_enc.osm.gz" \
-		--minor "$ENC_OUT/${NAME}_enc_minor.osm.gz" --areas "$TMP/enc_areas.gpkg" --soundings "$TMP/enc_soundings.gpkg" --coverage "$TMP/enc_coverage.gpkg" 2>&1 | grep -v numpy
-	EXCLUDE="$TMP/enc_coverage.gpkg"; EXCLUDE_LAYER=coverage
+		--minor "$ENC_OUT/${NAME}_enc_minor.osm.gz" --areas "$TMP/enc_areas.gpkg" --soundings "$TMP/enc_soundings.gpkg" --coverage "$TMP/enc_coverage.gpkg" \
+		"${ENC_CLIP[@]}" 2>&1 | grep -v numpy
+	if [ -n "${GULF_ATLANTIC:-}" ]; then
+		EXCLUDE="$TMP/enc_coverage.gpkg,$GULF_ATLANTIC"
+	else
+		EXCLUDE="$TMP/enc_coverage.gpkg"
+	fi
+	EXCLUDE_LAYER=coverage
 	ENC_OSM+=("$ENC_OUT/${NAME}_enc.osm.gz:" "$ENC_OUT/${NAME}_enc_minor.osm.gz:15-")
 	python3 "$HERE/depth_areas_osm.py" "$TMP/enc_areas.gpkg" "$ENC_OUT/${NAME}_enc_areas.osm.gz" --layer areas \
 		--field mindepth --field-max maxdepth --land "$LAND" --bbox "$W" "$S" "$E" "$N" --max-segment "$MAX_SEGMENT" 2>&1 | grep -v numpy
@@ -644,7 +711,7 @@ if [ -z "$CELL" ]; then
 fi
 FINE=$(python3 -c "print(float('$CELL') / float('$UPSAMPLE'))")
 CONTOUR_SIMPLIFY=${SIMPLIFY:-$(python3 -c "print(float('$FINE') / 2)")}
-AREA_SIMPLIFY=${SIMPLIFY:-$(python3 -c "print(float('$CELL') / 2)")}
+AREA_SIMPLIFY=${AREA_SIMPLIFY:-${SIMPLIFY:-$(python3 -c "print(float('$CELL') / 2)")}}
 
 TILES=$(python3 -c "
 import math
@@ -672,7 +739,9 @@ if [ -n "$TILES" ]; then
 	step "$NAME: $(echo "$TILES" | wc -l | tr -d ' ') tiles of $TILE degrees, $JOBS at a time"
 	TILE_OUT="$TMP/tiles"; mkdir -p "$TILE_OUT"
 	export SELF="$0" GRID LAND LEVELS TIERS CELL UPSAMPLE SMOOTH SMOOTH_FROM RESAMPLING MIN_RING_CELLS SIMPLIFY OVERVIEW EXCLUDE \
-		EXCLUDE_LAYER FILL MAP_CREATOR TILE_OUT INTERP LAND_EXTRA
+		EXCLUDE_LAYER FILL MAP_CREATOR TILE_OUT INTERP LAND_EXTRA AREA_EXCLUDE AREA_CUT AREA_SIMPLIFY FILL_CLASS \
+		FILL_BANDS BAND_CELL BAND_SNAP BAND_JOIN BAND_SPLIT BAND_DRY BAND_HOLES AREA_DRY SHORE_FILL SHORE_LIMIT SHORE_DATA \
+		SHORE_OPEN_WIDTH SHORE_OPEN_DISTANCE SHORE_EDGE SHORE_TILE SHORE_MARGIN SHORE_JOBS CLIP_CONTOURS
 	echo "$TILES" | xargs -P "$JOBS" -L 1 bash -c '
 		name=$1; shift
 		args=(-n "$name" -b "$*" -i "$GRID" -m "$LAND" -o "$TILE_OUT" -l "${LEVELS:-none}" -p "$TIERS" -r "$CELL" \
@@ -736,9 +805,17 @@ if [ -n "$TILES" ]; then
 				obf "$ENC_AREAS" > "${pre}enc_areas.section" & PIDS+=($!)
 			fi
 			areas=("$dir"/*_areas.osm.gz)
-			if [ -f "${areas[0]}" ]; then
+			if [ -n "${AREAS_OBF:-}" ] && [ -f "$AREAS_OBF" ]; then
+				# a ready areas section, e.g. built with an explicit 15-22 level: the default section of a
+				# multi-tile build is generalized at z14 and the 0/2/5 bands vanish at z20
+				step "depth areas obf: $(basename "$AREAS_OBF")"
+				OBFS+=("$AREAS_OBF")
+			elif [ -f "${areas[0]}" ]; then
 				step "depth areas obf of ${#areas[@]} tiles"
-				map_sections "${pre}areas.obf" "" "${areas[@]}"
+				# A 15-22 level keeps the full detail at z15+; with the default single level the writer
+				# generalizes the bands at z14 and the 0/2/5 bands vanish at z20 while -1 survives. The
+				# 13-14 level is the coarse fill for the overview zooms.
+				map_sections "${pre}areas.obf" "--map-zooms=13-14;15-22" "${areas[@]}"
 			fi
 			for e in ${ENC_OSM[@]+"${ENC_OSM[@]}"}; do
 				o="${pre}$(basename "${e%%:*}" .osm.gz).obf"; z=${e#*:}
@@ -759,11 +836,16 @@ if [ -n "$TILES" ]; then
 			nd_dir="$TMP/no_detailed"; mkdir -p "$nd_dir"
 			cut_tile() {
 				local tile=$1 cover=$nd_cover args=() c
-				case $tile in *_overview.osm.gz) cover=$nd_overview ;; esac
+				case $tile in
+					*_overview.osm.gz) cover=$nd_overview ;;
+					*_areas.osm.gz) [ "${AREA_CUT:-0}" = 1 ] && { cp "$tile" "$nd_dir/"; return; } ;;
+				esac
 				if [ -z "$cover" ]; then cp "$tile" "$nd_dir/"; return; fi
 				IFS=, read -ra covers <<< "$cover"
 				for c in "${covers[@]}"; do args+=(--exclude "$c"); done
 				python3 "$HERE/depth_osm_exclude.py" "$tile" "$nd_dir/$(basename "$tile")" "${args[@]}" 2>&1 | grep -v numpy
+				status=${PIPESTATUS[0]}
+				[ "$status" -eq 0 ] || return "$status"
 			}
 			export -f cut_tile; export HERE nd_dir nd_cover nd_overview
 			ls "$TILE_OUT"/*.osm.gz | xargs -P "$JOBS" -n 1 bash -c 'cut_tile "$0" || exit 255' \
@@ -847,6 +929,24 @@ if [ -n "$LAND_EXTRA" ]; then
 		LAND_LAYER_ARGS="$LAND_LAYER_ARGS -l $extra_layer"
 	done
 fi
+# coastal fill: the raw grid stops short of the shore in places (a strip of NoData with a stepped
+# edge), and the contours/bands break on that edge. The detailed maps fill the corridor between the
+# data and the shore. The shore is rasterised once for the whole tile: the full water outline is a
+# single 2.9 million vertex multipolygon, and rasterising it per fill tile took 7 minutes.
+SHORE_FILL_VRT=""
+if [ "${SHORE_FILL:-0}" != 0 ]; then
+	step "land mask for the shore fill"
+	rm -f "$TMP/fill_land.tif"
+	gdal_rasterize -q -burn 1 -at $LAND_LAYER_ARGS -te "$GW" "$GS" "$GE" "$GN" -tr "$CELL" "$CELL" \
+		-ot Byte -init 0 "$TMP/land.gpkg" "$TMP/fill_land.tif"
+	step "the gap between the grid data and the shore"
+	mkdir -p "$TMP/fill/europe"
+	python3 "$HERE/shore_fill.py" "$TMP/grid.tif" - "$TMP/fill/europe" --land-raster "$TMP/fill_land.tif" \
+		--name europe_filled --limit "$SHORE_LIMIT" --data-limit "$SHORE_DATA" \
+		--open-width "$SHORE_OPEN_WIDTH" --open-distance "$SHORE_OPEN_DISTANCE" --edge "$SHORE_EDGE" \
+		--tile "$SHORE_TILE" --margin "$SHORE_MARGIN" --all-touched -j "$SHORE_JOBS" 2>&1 | tail -2
+	[ -f "$TMP/fill/europe/europe_filled.vrt" ] && SHORE_FILL_VRT="$TMP/fill/europe/europe_filled.vrt"
+fi
 # exclude RASTER : nodata where the EXCLUDE polygons are
 exclude() {
 	[ -n "$EXCLUDE" ] || return 0
@@ -861,12 +961,18 @@ exclude() {
 OBFS=()
 
 if [ -n "$LEVELS" ]; then
-	cp "$TMP/grid.tif" "$TMP/contour_grid.tif"
-	exclude "$TMP/contour_grid.tif"
-	if [ "$UPSAMPLE" != 1 ]; then
-		gdalwarp -q -overwrite -tr "$FINE" "$FINE" -r cubicspline -multi -wo NUM_THREADS="$JOBS" \
-			-co COMPRESS=DEFLATE -co TILED=YES "$TMP/grid.tif" "$TMP/contour_grid.tif"
+	if [ -n "$SHORE_FILL_VRT" ] && [ -f "$SHORE_FILL_VRT" ]; then
+		step "the contour raster from the shore-filled grid"
+		gdalwarp -q -overwrite -te "$GW" "$GS" "$GE" "$GN" -tr "$FINE" "$FINE" -r near -ot Float32 -dstnodata nan \
+			-co COMPRESS=DEFLATE -co TILED=YES "$SHORE_FILL_VRT" "$TMP/contour_grid.tif"
+	else
+		cp "$TMP/grid.tif" "$TMP/contour_grid.tif"
+		if [ "$UPSAMPLE" != 1 ]; then
+			gdalwarp -q -overwrite -tr "$FINE" "$FINE" -r cubicspline -multi -wo NUM_THREADS="$JOBS" \
+				-co COMPRESS=DEFLATE -co TILED=YES "$TMP/grid.tif" "$TMP/contour_grid.tif"
+		fi
 	fi
+	exclude "$TMP/contour_grid.tif"
 	if [ "$SMOOTH" != 1 ]; then
 		step "common smoothed grid for every level: average over $SMOOTH cells"
 		COARSE=$(python3 -c "print(float('$FINE') * float('$SMOOTH'))")
@@ -889,8 +995,17 @@ if [ -n "$LEVELS" ]; then
 	[ ! -f "$TMP/smooth.tif" ] || CONTOUR_RASTER="$TMP/smooth.tif"
 	# shellcheck disable=SC2086
 	gdal_contour -q -a elev -fl $(levels) "$CONTOUR_RASTER" "$TMP/contours.gpkg"
+	contours_in="$TMP/contours.gpkg"
+	if [ -f "$TMP/fill_land.tif" ] || [ -n "$CLIP_CONTOURS" ]; then
+		# the raster cannot keep the shallow lines off the beach (one cell is 115 m here): the
+		# lines are cut by the same land polygons the bands are built from
+		step "cut the contours by the land"
+		python3 "$HERE/clip_contours_land.py" "$TMP/contours.gpkg" "$TMP/land.gpkg" "$TMP/contours_wet.gpkg" \
+			--layer contour || exit 1
+		contours_in="$TMP/contours_wet.gpkg"
+	fi
 	step "filter and simplify"
-	python3 "$HERE/depth_contours_filter.py" "$TMP/contours.gpkg" "$TMP/depth.fgb" --cell "$FINE" --min-ring-cells "$MIN_RING_CELLS" \
+	python3 "$HERE/depth_contours_filter.py" "$contours_in" "$TMP/depth.fgb" --cell "$FINE" --min-ring-cells "$MIN_RING_CELLS" \
 		--simplify "$CONTOUR_SIMPLIFY" --bbox "$W" "$S" "$E" "$N"
 	if [ "$(ogrinfo -so -al "$TMP/depth.fgb" | awk -F': ' '/Feature Count/{print $2}')" = 0 ]; then
 		step "no contours in $NAME"
@@ -938,46 +1053,108 @@ fi
 if [ -n "$FILL" ]; then
 	step "depth areas where $(basename "$fill_grid") has data"
 	fill_src=$fill_grid; [ -f "$TMP/fill_datum.tif" ] && fill_src="$TMP/fill_datum.tif"
+	# land is 0 m in the contour raster so that the lines run along the coast; for the class above
+	# 0 m (dries) the land is no data: the rasterized land cells outside the exact coastline would
+	# otherwise become a fake 0 m strip after the land is cut
+	if [ -n "${CONTOUR_RASTER:-}" ] && [ -f "$CONTOUR_RASTER" ]; then
+		cp "$CONTOUR_RASTER" "$TMP/areas_grid.tif"
+		# shellcheck disable=SC2086
+		gdal_rasterize -q -burn nan $LAND_LAYER_ARGS "$TMP/land.gpkg" "$TMP/areas_grid.tif"
+		# A narrow gap between the survey and the land (a sandbank, a cell whose centre is land) is
+		# filled before the 0 m line and the bands: the line then closes, the drying face does not
+		# merge with the 0-2 m water, and the cell is not cut out as a rectangle of open sea.
+		if [ "${BAND_HOLES:-0}" != 0 ]; then
+			gdal_fillnodata.py -q -md "$BAND_HOLES" "$TMP/areas_grid.tif" "$TMP/areas_grid_fill.tif" || true
+		fi
+	fi
 	# shallower than 0 m dries (class -1), than 2 m is 0-2 (0), than 5 m is 2-5 (2), than 10 m is 5-10 (5)
-	for level_class in 0:-1 2:0 5:2 10:5; do
-		level=${level_class%%:*}; class=${level_class#*:}
-		raster="${CONTOUR_RASTER:-$TMP/contour_grid.tif}"
-		if [ ! -f "$raster" ]; then
-			[ -f "$TMP/fill_cut.tif" ] || warp "$fill_src" average "$TMP/fill_cut.tif"
-			raster="$TMP/fill_cut.tif"
+	raster_areas() {
+		local level_class level class raster size gt
+		for level_class in "$@"; do
+			level=${level_class%%:*}; class=${level_class#*:}
+			raster="${CONTOUR_RASTER:-$TMP/contour_grid.tif}"
+			[ "$level" != 0 ] || [ ! -f "$TMP/areas_grid.tif" ] || raster="$TMP/areas_grid.tif"
+			if [ ! -f "$raster" ]; then
+				[ -f "$TMP/fill_cut.tif" ] || warp "$fill_src" average "$TMP/fill_cut.tif"
+				raster="$TMP/fill_cut.tif"
+			fi
+			# the fill grid on the cells of the raster, added x 0: nan outside the fill grid, the raster's value inside
+			size=$(gdalinfo -json "$raster" | python3 -c 'import json,sys; print(*json.load(sys.stdin)["size"])')
+			gt=$(gdalinfo -json "$raster" | python3 -c 'import json,sys; print(",".join(map(repr, json.load(sys.stdin)["geoTransform"])))')
+			if [ ! -f "$TMP/coverage_${size// /_}.tif" ]; then
+				# shellcheck disable=SC2086
+				gdalwarp -q -overwrite -t_srs EPSG:4326 -te "$GW" "$GS" "$GE" "$GN" -ts $size -r near -ot Float32 -dstnodata nan \
+					"$fill_src" "$TMP/coverage_${size// /_}.tif"
+			fi
+			cat > "$TMP/fill_level.vrt" <<-VRT
+			<VRTDataset rasterXSize="${size% *}" rasterYSize="${size#* }"><SRS>EPSG:4326</SRS><GeoTransform>$gt</GeoTransform>
+			<VRTRasterBand dataType="Float32" band="1" subClass="VRTDerivedRasterBand"><NoDataValue>nan</NoDataValue>
+			<PixelFunctionType>sum</PixelFunctionType><PixelFunctionArguments propagateNoData="true"/>
+			<SimpleSource><SourceFilename relativeToVRT="0">$raster</SourceFilename><SourceBand>1</SourceBand></SimpleSource>
+			<ComplexSource><SourceFilename relativeToVRT="0">$TMP/coverage_${size// /_}.tif</SourceFilename><SourceBand>1</SourceBand><ScaleRatio>0</ScaleRatio></ComplexSource>
+			</VRTRasterBand></VRTDataset>
+			VRT
+			# the band above the level (the upper level is out of reach); an older GDAL also writes the band below it
+			rm -f "$TMP/band.gpkg"
+			gdal_contour -q -p -amin emin -amax emax -fl "-$level" 100000 "$TMP/fill_level.vrt" "$TMP/band.gpkg"
+			ogr2ogr -q -simplify "$AREA_SIMPLIFY" -f GPKG -append -nln areas "$TMP/areas.gpkg" "$TMP/band.gpkg" \
+				-sql "SELECT geom, CAST($class AS REAL) AS mindepth FROM contour WHERE emin > -$level - 0.001 AND emax > -$level + 0.001"
+		done
+	}
+	if [ -n "$FILL_BANDS" ] && [ -f "$OUT/$NAME.fgb" ]; then
+		# the bands are the faces between the map's own water outline and 2/5/10 m lines: a band edge
+		# and its isobath share every vertex, unlike a band traced along the raster cells
+		band_split=(); [ "${BAND_SPLIT:-0}" != 0 ] && band_split=(--split)
+		band_contours="$OUT/$NAME.fgb"; band_levels=()
+		if [ -n "${BAND_DRY:-}" ] && [ -f "$TMP/areas_grid.tif" ]; then
+			# drying banks above 0 m: the 0 m line goes to the bands only, the published contours
+			# keep their levels (a 0 m contour type does not exist in the style)
+			dry_raster="$TMP/areas_grid.tif"
+			[ ! -f "$TMP/areas_grid_fill.tif" ] || dry_raster="$TMP/areas_grid_fill.tif"
+			gdal_contour -q -a depth -fl 0 "$dry_raster" "$TMP/dry.gpkg"
+			cp "$OUT/$NAME.fgb" "$TMP/bands.fgb"
+			ogr2ogr -q -f FlatGeobuf -append -nln depth_contours "$TMP/bands.fgb" "$TMP/dry.gpkg"
+			band_contours="$TMP/bands.fgb"; band_levels=(--levels 0 2 5 10)
 		fi
-		# the fill grid on the cells of the raster, added x 0: nan outside the fill grid, the raster's value inside
-		size=$(gdalinfo -json "$raster" | python3 -c 'import json,sys; print(*json.load(sys.stdin)["size"])')
-		gt=$(gdalinfo -json "$raster" | python3 -c 'import json,sys; print(",".join(map(repr, json.load(sys.stdin)["geoTransform"])))')
-		if [ ! -f "$TMP/coverage_${size// /_}.tif" ]; then
-			# shellcheck disable=SC2086
-			gdalwarp -q -overwrite -t_srs EPSG:4326 -te "$GW" "$GS" "$GE" "$GN" -ts $size -r near -ot Float32 -dstnodata nan \
-				"$fill_src" "$TMP/coverage_${size// /_}.tif"
-		fi
-		cat > "$TMP/fill_level.vrt" <<-VRT
-		<VRTDataset rasterXSize="${size% *}" rasterYSize="${size#* }"><SRS>EPSG:4326</SRS><GeoTransform>$gt</GeoTransform>
-		<VRTRasterBand dataType="Float32" band="1" subClass="VRTDerivedRasterBand"><NoDataValue>nan</NoDataValue>
-		<PixelFunctionType>sum</PixelFunctionType><PixelFunctionArguments propagateNoData="true"/>
-		<SimpleSource><SourceFilename relativeToVRT="0">$raster</SourceFilename><SourceBand>1</SourceBand></SimpleSource>
-		<ComplexSource><SourceFilename relativeToVRT="0">$TMP/coverage_${size// /_}.tif</SourceFilename><SourceBand>1</SourceBand><ScaleRatio>0</ScaleRatio></ComplexSource>
-		</VRTRasterBand></VRTDataset>
-		VRT
-		# the band above the level (the upper level is out of reach); an older GDAL also writes the band below it
-		rm -f "$TMP/band.gpkg"
-		gdal_contour -q -p -amin emin -amax emax -fl "-$level" 100000 "$TMP/fill_level.vrt" "$TMP/band.gpkg"
-		ogr2ogr -q -f GPKG -append -nln areas "$TMP/areas.gpkg" "$TMP/band.gpkg" \
-			-sql "SELECT geom, CAST($class AS REAL) AS mindepth FROM contour WHERE emin > -$level - 0.001 AND emax > -$level + 0.001"
-	done
-	rm -f "$TMP"/coverage_*.tif "$TMP/fill_level.vrt" "$TMP/fill_cut.tif" "$TMP/band.gpkg"
+		band_raster="${CONTOUR_RASTER:-$TMP/contour_grid.tif}"
+		[ ! -f "$TMP/areas_grid_fill.tif" ] || band_raster="$TMP/areas_grid_fill.tif"
+		python3 "$HERE/depth_bands_from_contours.py" "$band_contours" - "$TMP/areas.gpkg" \
+			--land "$TMP/land.gpkg" --raster "$band_raster" \
+			--cell "$BAND_CELL" --snap "$BAND_SNAP" --join "$BAND_JOIN" "${band_levels[@]}" "${band_split[@]}" \
+			--bbox "$W" "$S" "$E" "$N" 2>&1 | grep -v numpy
+		rm -f "$TMP/dry.gpkg" "$TMP/bands.fgb" "$TMP/areas_grid_fill.tif"
+		# the faces start at 0 m, so the drying banks above 0 m are still taken from the raster
+		[ -z "${AREA_DRY:-}" ] || raster_areas 0:-1
+	elif [ -n "$FILL_BANDS" ]; then
+		# no contour line at all: only water shallower than 2 m can be here, the cell grid is enough
+		python3 "$HERE/depth_class_fill.py" "$fill_src" "$TMP/areas.gpkg" --bbox "$GW" "$GS" "$GE" "$GN" \
+			--cell "${FILL_CLASS:-0.0010416666667}" 2>&1 | grep -v numpy
+	elif [ -n "$FILL_CLASS" ]; then
+		python3 "$HERE/depth_class_fill.py" "$fill_src" "$TMP/areas.gpkg" --bbox "$GW" "$GS" "$GE" "$GN" \
+			--cell "$FILL_CLASS" 2>&1 | grep -v numpy
+	else
+		raster_areas 0:-1 2:0 5:2 10:5
+	fi
+	rm -f "$TMP"/coverage_*.tif "$TMP/fill_level.vrt" "$TMP/fill_cut.tif" "$TMP/band.gpkg" "$TMP/areas_grid.tif"
 	if [ -f "$TMP/areas.gpkg" ]; then
 		area_exclude=()
-		if [ -n "$EXCLUDE" ]; then
-			IFS=, read -ra ex_files <<< "$EXCLUDE"
+		area_src="${AREA_EXCLUDE:-$EXCLUDE}"
+		if [ -n "$area_src" ]; then
+			IFS=, read -ra ex_files <<< "$area_src"
 			for ex in "${ex_files[@]}"; do area_exclude+=(--exclude "$ex"); done
 		fi
+		area_nested=(--nested); [ -n "$FILL_CLASS$FILL_BANDS" ] && area_nested=()
+		area_water=(); [ -f "$TMP/water.gpkg" ] && area_water=(--water "$TMP/water.gpkg")
+		# Every tile OSM of one map section is read together, so their ids must not overlap: the
+		# relation of one tile must not replace the relation of another. The tile name ends with the
+		# two tile indices; a step of 10 million ids per tile keeps nodes, ways and relations apart.
+		area_first=700000000
+		if [[ "$NAME" =~ _([0-9]{2})_([0-9]{2})$ ]]; then
+			area_first=$(( 700000000 + (10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]}) * 10000000 ))
+		fi
 		python3 "$HERE/depth_areas_osm.py" "$TMP/areas.gpkg" "$OUT/${NAME}_areas.osm.gz" --layer areas --field mindepth \
-			--nested --land "$TMP/land.gpkg" "${area_exclude[@]}" --bbox "$W" "$S" "$E" "$N" \
-			--simplify "$AREA_SIMPLIFY" --max-segment "$MAX_SEGMENT" 2>&1 | grep -v numpy
+			"${area_nested[@]}" --land "$TMP/land.gpkg" "${area_exclude[@]}" "${area_water[@]}" --bbox "$W" "$S" "$E" "$N" \
+			--first-id "$area_first" --simplify "$AREA_SIMPLIFY" --max-segment "$MAX_SEGMENT" 2>&1 | grep -v numpy
 		if [ -n "$MAP_CREATOR" ] && [ "$(zcat < "$OUT/${NAME}_areas.osm.gz" | grep -c -m1 '<way')" != 0 ]; then
 			o=$(obf "$OUT/${NAME}_areas.osm.gz"); OBFS+=("$o")
 		fi

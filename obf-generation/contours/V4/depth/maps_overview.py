@@ -43,10 +43,10 @@ STYLES = os.path.expanduser("~/git/OsmAnd-resources/rendering_styles")
 LAND = os.path.join(DEFAULT_WORK, "mask/land_polygons.gpkg")
 LAND_CACHE = os.path.join(DEFAULT_WORK, "preview/coverage/land")
 
-# the coverage of every map (the files the build makes in src/coverage), the bbox of its region and the
-# coverage of the neighbours it gives way to.  `wide` maps are drawn only when they are asked for
-# explicitly: on a view of a detailed map they would fill the whole picture.  size, sections and source
-# are the 2026-11 build and are shown only in the --auto titles.
+# the coverage of every map (the files the build makes in src/coverage, or the water polygons of the
+# lake maps), the bbox of its region and the coverage of the neighbours it gives way to.  `wide` maps
+# are drawn only when they are asked for explicitly: on a view of a detailed map they would fill the
+# whole picture.  size, sections and source are the current build and are shown only in the --auto titles.
 REGIONS = {
     "Great_Britain_contours": dict(
         color="#e6194b", bbox=(-8.7, 49.8, 2.0, 60.9),
@@ -72,18 +72,28 @@ REGIONS = {
         color="#f58231", bbox=(-0.49, 56.09, 38.0, 81.0),
         coverage=["src/coverage/norway.gpkg"], exclude=[], land=False,
         label=(12.0, 68.0), hatch="...", extra=True,
-        size="685 MB", sections=6, source="Kartverket charts"),
+        size="687 MB", sections=6, source="Kartverket charts"),
     "New-zealand_contours": dict(
         color="#42d4f4", bbox=(145.0, -78.5, -143.8, -7.0),
         coverage=["src/coverage/new-zealand.gpkg"],
         exclude=[], land=True,
         label=(172.0, -42.0), hatch="///", extra=True,
-        size="78 MB", sections=18, source="LINZ charts + GEBCO_2026"),
+        size="92 MB", sections=19, source="LINZ charts + GEBCO_2026"),
     "Gulf_of_Mexico_north-west_contours": dict(
         color="#f032e6", bbox=(-98.0, 24.0, -80.5, 31.5),
         coverage=["src/coverage/gulf.gpkg"], exclude=[], land=False,
         label=(-90.0, 27.0), hatch="xx", extra=True,
-        size="60 MB", sections=14, source="CUDEM + GEBCO_2026 + NOAA ENC"),
+        size="57 MB", sections=14, source="CUDEM + GEBCO_2026 + NOAA ENC"),
+    "Great_Lakes_contours": dict(
+        color="#000075", bbox=(-92.10, 41.38, -76.04, 49.02),
+        coverage=["src/great_lakes/water.gpkg"], exclude=[], land=False,
+        label=(-84.5, 45.5), hatch="+++", extra=True,
+        size="173 MB", sections=8, source="NOAA NCEI grids"),
+    "Switzerland_lakes_contours": dict(
+        color="#9a6324", bbox=(6.14, 45.72, 9.81, 47.82),
+        coverage=["src/swiss_lakes/water.gpkg"], exclude=[], land=False,
+        label=(8.0, 46.8), hatch="\\\\\\", extra=True,
+        size="7 MB", sections=8, source="swisstopo swissBATHY3D"),
     "Europe_contours": dict(
         color="#1f77b4", bbox=(-31.3, 25.4, 36.0, 71.2),
         coverage=["src/coverage/emodnet_europe.gpkg"], land=False,
@@ -91,7 +101,7 @@ REGIONS = {
         label=(2.0, 50.0), hatch="\\\\\\", wide=True, show_excluded=True, overlap=False,
         sea_mask="src/coverage/emodnet_europe.gpkg",
         exclude_label="covered by the regional maps",
-        size="726 MB", sections=2, source="EMODnet DTM 2024"),
+        size="560 MB", sections=3, source="EMODnet DTM 2024"),
     "Europe_points": dict(
         color="#17becf", bbox=(-31.3, 25.4, 36.0, 71.2),
         coverage=["src/coverage/emodnet_europe.gpkg"], land=False,
@@ -99,12 +109,12 @@ REGIONS = {
         label=(2.0, 55.0), hatch="...", wide=True, show_excluded=True, overlap=False,
         sea_mask="src/coverage/emodnet_europe.gpkg",
         exclude_label="covered by the regional maps",
-        size="124 MB", sections=5, source="EMODnet DTM 2024"),
+        size="123 MB", sections=5, source="EMODnet DTM 2024"),
     "World_contours": dict(
         color="#7f7f7f", bbox=(-180.0, -79.0, 180.0, 85.0),
         coverage=["src/coverage/world_ocean.gpkg"], land=False,
         exclude=["emodnet_europe.gpkg", "ireland.gpkg", "france.gpkg", "uk.gpkg",
-                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf.gpkg"],
+                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf_cut.gpkg"],
         label=(-30.0, 0.0), hatch="///", wide=True, show_excluded=True, overlap=False,
         sea_mask="src/coverage/world_ocean.gpkg",
         exclude_label="covered by Europe_contours and the regional maps",
@@ -113,14 +123,14 @@ REGIONS = {
         color="#bcbd22", bbox=(-180.0, 0.0, 180.0, 85.0),
         coverage=["src/coverage/world_ocean.gpkg"], land=False,
         exclude=["emodnet_europe.gpkg", "ireland.gpkg", "france.gpkg", "uk.gpkg",
-                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf.gpkg"],
+                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf_cut.gpkg"],
         label=(-30.0, 40.0), hatch="...", wide=True, overlap=False,
-        size="336 MB", sections=3, source="GEBCO_2026 15 arc-second"),
+        size="334 MB", sections=3, source="GEBCO_2026 15 arc-second"),
     "World_Southern_hemisphere_points": dict(
         color="#8c564b", bbox=(-180.0, -79.0, 180.0, 0.0),
         coverage=["src/coverage/world_ocean.gpkg"], land=False,
         exclude=["emodnet_europe.gpkg", "ireland.gpkg", "france.gpkg", "uk.gpkg",
-                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf.gpkg"],
+                 "netherlands.gpkg", "norway.gpkg", "new-zealand.gpkg", "gulf_cut.gpkg"],
         label=(-30.0, -40.0), hatch="...", wide=True, overlap=False,
         size="313 MB", sections=3, source="GEBCO_2026 15 arc-second"),
 }

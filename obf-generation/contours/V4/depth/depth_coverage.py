@@ -2,7 +2,8 @@
 """Coverage polygons of a detailed depth source: where it has data, so that a wider map can leave that out.
 
     depth_coverage.py SOURCE [SOURCE ...] OUTPUT.gpkg [--bbox W S E N] [--cell 0.001] [--shrink CELLS] [--below VALUE]
-                           [--layer LAYER ...] [--radius DEG] [--max-extent DEG]
+                           [--layer LAYER ...] [--radius DEG] [--max-extent DEG] [--largest] [--east-of LON]
+                           [--add-box W S E N]
 
 SOURCEs are rasters (GeoTIFF, VRT) or, with --layer, vector sources whose LAYERs are taken (Kartverket datakvalitet,
 LINZ area_1 ... area_5). A raster is reduced to CELL degree squares that hold any data and polygonized; all polygons
@@ -13,6 +14,9 @@ instead of leaving a gap, then simplified by half a cell. OUTPUT has one layer "
 The source keeps the frame of every chart: the longitudes west of the antimeridian come as 180+, so the geometries are
 moved into -180..180 before the bbox is applied. With --radius the lines and the points of a vector layer reach that
 far into the coverage, so that a wider map leaves them out as well.
+
+--largest keeps only the largest polygon and --east-of LON only the polygons whose centroid is east of LON: the box of
+the Gulf map also holds the Atlantic east of Florida, which is disconnected from the Gulf and is not part of that map.
 """
 import argparse
 import math
@@ -35,6 +39,32 @@ def bbox_geom(bbox):
     if w <= e:
         return box(w, s, e, n)
     return box(w, s, 180, n).Union(box(-180, s, e, n))
+
+
+def largest_polygon(area):
+    """The largest polygon of a coverage. The Gulf of Mexico box also holds the Atlantic east of
+    Florida; that water is disconnected from the Gulf and is not part of its map."""
+    if area.GetGeometryCount() == 0:
+        return area
+    best = None
+    for i in range(area.GetGeometryCount()):
+        part = area.GetGeometryRef(i)
+        if part is not None and (best is None or part.GetArea() > best.GetArea()):
+            best = part
+    return best.Clone() if best is not None else area
+
+
+def east_of(area, lon):
+    """The polygon parts whose centroid is east of LON: the Atlantic parts of the Gulf box lie east
+    of Florida, while the shallow Gulf bays and lakes stay west of the cut."""
+    if area.GetGeometryCount() == 0:
+        return area if area.Centroid().GetX() > lon else ogr.Geometry(ogr.wkbMultiPolygon)
+    out = ogr.Geometry(ogr.wkbMultiPolygon)
+    for i in range(area.GetGeometryCount()):
+        part = area.GetGeometryRef(i)
+        if part is not None and part.Centroid().GetX() > lon:
+            out.AddGeometry(part)
+    return out
 
 
 def hull_components(area, cell, bbox):
@@ -241,6 +271,16 @@ def main():
     parser.add_argument('--exclude', action='append', metavar='FILE',
                         help='a vector file whose areas are cut out of the coverage (the inland water: '
                              'the lakes and the depressions below the sea level), repeatable')
+    parser.add_argument('--largest', action='store_true',
+                        help='keep only the largest polygon of the coverage (the Gulf map: the Atlantic '
+                             'east of Florida is disconnected from the Gulf and is not part of it)')
+    parser.add_argument('--east-of', type=float, metavar='LON',
+                        help='keep only the polygons whose centroid is east of this longitude '
+                             '(the Atlantic components of the Gulf box)')
+    parser.add_argument('--add-box', nargs=4, type=float, action='append',
+                        metavar=('W', 'S', 'E', 'N'),
+                        help='also include this box: the shallow Atlantic shelf with ENC charts '
+                             'that the deep-water components of the Gulf box do not cover')
     args = parser.parse_args()
     if len(args.paths) < 2:
         parser.error('a source and the output are needed')
@@ -284,9 +324,21 @@ def main():
     for f in args.exclude or []:
         for g in vector_geoms(f, 0, args.bbox, args.max_extent):
             area = area.Difference(g)
+    if args.east_of is not None:
+        area = east_of(area, args.east_of)
+    for b in args.add_box or []:
+        area = area.Union(box(*b))
+    if args.add_box and args.bbox:
+        area = area.Intersection(bbox_geom(args.bbox))
+    if args.largest:
+        area = largest_polygon(area)
     if args.shrink:
         area = area.Buffer(-args.shrink * args.cell)
     area = area.SimplifyPreserveTopology(args.cell / 2)
+    if not area.IsValid():
+        # a vector coverage can keep a self-intersection after simplify; a zero buffer is a
+        # polygon again, while MakeValid may return a collection with lines
+        area = area.Buffer(0)
 
     srs = osr.SpatialReference()
     srs.ImportFromEPSG(4326)

@@ -22,8 +22,12 @@ contains the shallower ones. Classes are cut one by one from the shallowest, eac
 import argparse, sys
 import gzip
 import math
+import os
+import shutil
+import tempfile
 
 from osgeo import gdal, ogr
+from shapely.geometry import Polygon as SPolygon
 
 from depth_osm_exclude import Coverage
 
@@ -33,6 +37,10 @@ gdal.PushErrorHandler('CPLQuietErrorHandler')
 
 
 CLASSES = (('-1', -1e9, 0.0), ('0', 0.0, 2.0), ('2', 2.0, 5.0), ('5', 5.0, 10.0), (None, 10.0, 1e9))
+
+# Mapped land smaller than this (square degrees, about 12 000 m2) is a sandbank or a rock of the
+# tidal flat: the band fills it, the land/sand style draws on top.
+MIN_LAND = 1e-6
 
 
 def areatype(depth, deepest=None):
@@ -84,6 +92,101 @@ def multipolygon(parts):
     return mp
 
 
+OBF_GRID = 1 << 31
+
+
+def obf_point(x, y):
+    """The point as the OBF map index stores it: 31-bit tile numbers, about 1 cm."""
+    mx = (x + 180.0) / 360.0
+    my = (1.0 - math.log(math.tan(math.radians(y)) + 1.0 / math.cos(math.radians(y))) / math.pi) / 2.0
+    qx = int(round(mx * OBF_GRID))
+    qy = int(round(my * OBF_GRID))
+    return (qx * 360.0 / OBF_GRID - 180.0,
+            math.degrees(math.atan(math.sinh(math.pi - 2.0 * math.pi * qy / OBF_GRID))))
+
+
+def obf_ring(ring):
+    """The ring at the OBF precision: consecutive duplicates and the closing point are removed."""
+    pts = []
+    for i in range(ring.GetPointCount()):
+        p = obf_point(ring.GetX(i), ring.GetY(i))
+        if not pts or p != pts[-1]:
+            pts.append(p)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    return pts
+
+
+def thin_ring(pts):
+    """A ring thinner than the map data precision.
+
+    The renderer collapses a sliver of a few centimetres to a line; when that sliver is a hole of a
+    multipolygon, the whole relation becomes invalid and the band disappears. Such a hole is not
+    written at all, and a band polygon that is itself a sliver is dropped: neither is visible even
+    at the deepest zoom.
+    """
+    p = SPolygon(pts)
+    if not p.is_valid:
+        p = p.buffer(0)
+        if p.is_empty:
+            return True
+    rect = p.minimum_rotated_rectangle
+    if rect.is_empty or rect.geom_type != 'Polygon':
+        return True
+    c = list(rect.exterior.coords)
+    width = min(math.hypot(c[1][0] - c[0][0], c[1][1] - c[0][1]),
+                math.hypot(c[3][0] - c[0][0], c[3][1] - c[0][1]))
+    return width < 1.2e-5
+
+
+def obf_polygon(p):
+    """The polygon as the OBF map index stores it.
+
+    The index keeps coordinates as 31-bit tile numbers (about 1 cm): a small hole collapses to a
+    line, and a ring that nearly touches itself can cross. The renderer drops such a multipolygon,
+    and the whole band disappears. The rings are quantized here, degenerate ones dropped, and the
+    result is repaired at that precision, so the written object is the one the renderer keeps.
+    """
+    outer = obf_ring(p.GetGeometryRef(0))
+    if len(outer) < 3 or thin_ring(outer):
+        return None
+    ring = ogr.Geometry(ogr.wkbLinearRing)
+    for x, y in outer:
+        ring.AddPoint_2D(x, y)
+    ring.AddPoint_2D(*outer[0])
+    poly = ogr.Geometry(ogr.wkbPolygon)
+    poly.AddGeometry(ring)
+    for k in range(1, p.GetGeometryCount()):
+        inner = obf_ring(p.GetGeometryRef(k))
+        if len(inner) < 3 or thin_ring(inner):
+            continue
+        hole = ogr.Geometry(ogr.wkbLinearRing)
+        for x, y in inner:
+            hole.AddPoint_2D(x, y)
+        hole.AddPoint_2D(*inner[0])
+        poly.AddGeometry(hole)
+    return poly
+
+
+def obf_parts(p):
+    """The polygon split into the parts that are valid at the OBF precision."""
+    parts = [obf_polygon(p)]
+    for _ in range(4):
+        parts = [x for x in parts if x is not None]
+        bad = [x for x in parts if not x.IsValid()]
+        if not bad:
+            break
+        parts = [x for x in parts if x.IsValid()]
+        for x in bad:
+            try:
+                fixed = x.MakeValid()
+            except Exception:
+                fixed = x.Buffer(0)
+            parts += [y for y in (obf_polygon(q) for q in polygons(fixed)) if y is not None]
+    # a sliver left at a repaired crossing is smaller than a pixel of the deepest zoom
+    return [x for x in parts if x is not None and x.IsValid() and x.GetArea() > 1e-12]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('source')
@@ -117,12 +220,22 @@ def main():
     w, s, e, n = args.bbox if args.bbox else layer.GetExtent()[0:1] + layer.GetExtent()[2:3] + \
         layer.GetExtent()[1:2] + layer.GetExtent()[3:4]
     c = args.cell
+    # The OBF writer resolves a relation only when its id is greater than the ids of all ways of the
+    # file and the file is grouped: nodes, ways, relations. Nodes and ways share the counter; the
+    # relations get first_id // 1000, above every way id, and the build passes a first id unique per
+    # tile, so the relations of different tiles of one map section do not collide either.
     nid = args.first_id
+    rid = args.first_id // 1000
     written = 0
-    with gzip.open(args.output, 'wt', compresslevel=5) as out:
-        out.write("<?xml version='1.0' encoding='UTF-8'?>\n<osm version='0.6' upload='false' generator='depth_areas_osm'>\n")
+    # MapCreator loses some multipolygons when nodes, ways and relations are interleaved: a relation
+    # that follows the ways of another feature is not resolved and the band disappears from the map.
+    # The three kinds are written to temporary files and the OSM is assembled nodes, ways, relations.
+    with tempfile.TemporaryDirectory(prefix='depth_areas.') as tmp:
+        f_nodes = open(os.path.join(tmp, 'nodes.osm'), 'w', encoding='utf-8')
+        f_ways = open(os.path.join(tmp, 'ways.osm'), 'w', encoding='utf-8')
+        f_rels = open(os.path.join(tmp, 'relations.osm'), 'w', encoding='utf-8')
 
-        def ring(r, tags=''):
+        def ring(r, tags='', split=True):
             """Write one closed way, or connected open ways for a multipolygon when the OSM node limit requires it."""
             nonlocal nid
             pts = [(r.GetX(i), r.GetY(i)) for i in range(r.GetPointCount())]
@@ -141,19 +254,23 @@ def main():
                         points.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
                 for x, y in points:
                     nid += 1
-                    out.write('<node id="-%d" visible="true" lat="%.7f" lon="%.7f"/>\n' % (nid, y, x))
+                    # 9 decimals: the point is already quantized to the 31-bit OBF grid, and 7 would
+                    # round it by up to half a grid step (about 5 mm) and could cross a repaired ring
+                    f_nodes.write('<node id="-%d" visible="true" lat="%.9f" lon="%.9f"/>\n' % (nid, y, x))
                     refs.append(nid)
             # The closing node is repeated in a single way. Split rings share the end vertex of adjacent ways;
             # only the relation is tagged then, as for any other multipolygon with several outer ways.
+            # Inner rings are not split: the OBF writer joins the ways of an outer ring, but takes every inner
+            # way as a separate hole, so a split hole becomes two open rings and the whole multipolygon is lost.
             sequence = refs + refs[:1]
             ways = []
             start = 0
             while start < len(sequence) - 1:
-                end = min(start + 1999, len(sequence) - 1)
+                end = min(start + 1999, len(sequence) - 1) if split else len(sequence) - 1
                 part = sequence[start:end + 1]
                 nid += 1
-                way_tags = tags if len(sequence) <= 2000 else ''
-                out.write('<way id="-%d" visible="true">%s%s</way>\n' % (
+                way_tags = tags if len(sequence) <= 2000 or not split else ''
+                f_ways.write('<way id="-%d" visible="true">%s%s</way>\n' % (
                     nid, ''.join('<nd ref="-%d"/>' % x for x in part), way_tags))
                 ways.append(nid)
                 start = end
@@ -161,25 +278,26 @@ def main():
 
         def emit(area, at):
             """Write one final band polygon: each part as a way, a multipolygon when it has holes."""
-            nonlocal nid, written
+            nonlocal rid, written
             for p in polygons(area):
-                outer = p.GetGeometryRef(0)
-                if outer.GetPointCount() < 4:
-                    continue
-                tags = '<tag k="contourarea" v="depth"/><tag k="areatype" v="%s"/>' % at
-                inners = [p.GetGeometryRef(k) for k in range(1, p.GetGeometryCount())
-                          if p.GetGeometryRef(k).GetPointCount() >= 4]
-                ow = ring(outer, tags if not inners else '')
-                iw = []
-                for r in inners:
-                    iw += ring(r)
-                if inners or len(ow) > 1:
-                    nid += 1
-                    members = ''.join('<member type="way" ref="-%d" role="outer"/>' % x for x in ow)
-                    members += ''.join('<member type="way" ref="-%d" role="inner"/>' % x for x in iw)
-                    out.write('<relation id="-%d" visible="true">%s'
-                              '<tag k="type" v="multipolygon"/>%s</relation>\n' % (nid, members, tags))
-                written += 1
+                for q in obf_parts(p):
+                    outer = q.GetGeometryRef(0)
+                    if outer.GetPointCount() < 4:
+                        continue
+                    tags = '<tag k="contourarea" v="depth"/><tag k="areatype" v="%s"/>' % at
+                    inners = [q.GetGeometryRef(k) for k in range(1, q.GetGeometryCount())
+                              if q.GetGeometryRef(k).GetPointCount() >= 4]
+                    ow = ring(outer, tags if not inners else '')
+                    iw = []
+                    for r in inners:
+                        iw += ring(r, split=False)
+                    if inners or len(ow) > 1:
+                        rid += 1
+                        members = ''.join('<member type="way" ref="-%d" role="outer"/>' % x for x in ow)
+                        members += ''.join('<member type="way" ref="-%d" role="inner"/>' % x for x in iw)
+                        f_rels.write('<relation id="-%d" visible="true">%s'
+                                     '<tag k="type" v="multipolygon"/>%s</relation>\n' % (rid, members, tags))
+                    written += 1
 
         for i in range(math.floor(w / c), math.ceil(e / c)):
             for j in range(math.floor(s / c), math.ceil(n / c)):
@@ -205,8 +323,11 @@ def main():
                 if not classes:
                     continue
                 land.SetSpatialFilterRect(x0, y0, x1, y1)
-                # clipped to the cell first: a complete land polygon is a continent, its union alone takes seconds
-                dry = multipolygon(p for f in land for p in polygons(f.GetGeometryRef().Intersection(cell)))
+                # clipped to the cell first: a complete land polygon is a continent, its union alone takes seconds.
+                # A mapped sandbank or rock smaller than MIN_LAND is part of the tidal flat: the band fills it,
+                # otherwise every such polygon leaves a rectangle of open sea around it in the drying area
+                dry = multipolygon(p for f in land for p in polygons(f.GetGeometryRef().Intersection(cell))
+                                   if p.GetArea() >= MIN_LAND)
                 dry = dry.UnionCascaded() if dry.GetGeometryCount() else None
                 wet = None
                 if water is not None:
@@ -272,7 +393,15 @@ def main():
                         if area is None or area.IsEmpty():
                             continue
                     emit(area, at)
-        out.write('</osm>\n')
+        for f in (f_nodes, f_ways, f_rels):
+            f.close()
+        with gzip.open(args.output, 'wt', compresslevel=5) as out:
+            out.write("<?xml version='1.0' encoding='UTF-8'?>\n"
+                      "<osm version='0.6' upload='false' generator='depth_areas_osm'>\n")
+            for name in ('nodes.osm', 'ways.osm', 'relations.osm'):
+                with open(os.path.join(tmp, name), encoding='utf-8') as f:
+                    shutil.copyfileobj(f, out)
+            out.write('</osm>\n')
     print('depth areas written: %d' % written)
 
 
