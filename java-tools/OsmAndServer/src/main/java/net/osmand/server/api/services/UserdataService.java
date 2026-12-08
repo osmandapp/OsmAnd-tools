@@ -703,6 +703,16 @@ public class UserdataService {
         pu.token = null;
         pu.tokenTime = null;
         emailTokenRequests.invalidate(pu.email.trim().toLowerCase(Locale.ROOT));
+        CloudUserDevicesRepository.CloudUserDevice device = createDevice(pu, deviceId, accessToken, lang, brand, model);
+        LOG.info("device-register: success (" + EmailSenderService.shortenEmail(email) + ")");
+        return ResponseEntity.ok(gson.toJson(device));
+    }
+
+    // A new device row with its own access token, for a user who has proved who they are
+    // (email code, web password or a restore key)
+    public CloudUserDevicesRepository.CloudUserDevice createDevice(CloudUser pu, String deviceId, String accessToken,
+                                                                   String lang, String brand, String model) {
+        String email = pu.email;
         CloudUserDevicesRepository.CloudUserDevice device = new CloudUserDevicesRepository.CloudUserDevice();
 	    if (Algorithms.isEmpty(deviceId) || Algorithms.isEmpty(model)) {
 		    LOG.error("device-register: avoid delete-anonymous-same-device (" + EmailSenderService.shortenEmail(email) + ")");
@@ -728,8 +738,7 @@ public class UserdataService {
 	    userSubService.verifyAndRefreshProOrderId(pu);
 
         devicesRepository.saveAndFlush(device);
-        LOG.info("device-register: success (" + EmailSenderService.shortenEmail(email) + ")");
-        return ResponseEntity.ok(gson.toJson(device));
+        return device;
     }
 
     private boolean validateWithWebPassword(int userId, String password) {
