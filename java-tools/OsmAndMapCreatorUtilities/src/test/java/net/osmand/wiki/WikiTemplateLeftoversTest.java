@@ -28,6 +28,12 @@ public class WikiTemplateLeftoversTest {
 	}
 
 	@Test
+	public void citationUrlAfterSpace() throws IOException, SQLException {
+		String html = html("fr", "Texte<ref>{{Lien web |url= https://x.fr/A |titre=T}}</ref> suite.");
+		assertTrue(html, html.contains("href=\"https://x.fr/A\""));
+	}
+
+	@Test
 	public void formatnumOfNestedTemplateLeavesNoBraces() throws IOException, SQLException {
 		String html = html("sv", "År 2020 hade Orival {{formatnum:{{Stat/Frankrike/Kommuner/WD|Befolkning}}}} invånare. "
 				+ "Det finns {{formatnum:1700}} studenter.");

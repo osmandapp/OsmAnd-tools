@@ -718,7 +718,7 @@ public class WikiDatabasePreparation {
 			part = part.trim();
 			if (part.toLowerCase().startsWith("url=")) {
 				// the last parameter keeps the closing braces of the template: url=https://...}}
-				url = part.substring(part.indexOf("=") + 1).split("[\\s{}\\]]", 2)[0];
+				url = part.substring(part.indexOf("=") + 1).trim().split("[\\s{}\\]]", 2)[0];
 			}
 		}
 		if (!url.isEmpty()) {
