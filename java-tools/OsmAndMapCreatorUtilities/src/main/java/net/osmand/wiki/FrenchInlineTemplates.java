@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 public class FrenchInlineTemplates {
 
 	private static final Pattern ROMAN = Pattern.compile("[IVXLC]+");
+	private static final String SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 	private static final String[] MONTHS = {"janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
 			"septembre", "octobre", "novembre", "décembre"};
 	private static final Pattern ROMAN_ORDINAL = Pattern.compile("[IVXLC]+(e|er)( siècle| millénaire)?");
@@ -57,16 +58,13 @@ public class FrenchInlineTemplates {
 
 	private String render(String name, String lc, List<String> p, String texte) {
 		switch (lc) {
-			case ",":
-				return ",";
-			case "…":
-			case "...":
-				return "…";
 			case "p.":
-			case "etc.":
-			case "1er":
-			case "1re":
 				return name;
+			case "etc.":
+				// written glued to the word: "des sols{{etc.}})"
+				return ", etc.";
+			case "terme défini":
+				return arg(p, 1);
 			case "s":
 			case "s-":
 				return p.size() > 1 ? century(p.get(1)) + " siècle" : null;
@@ -78,7 +76,8 @@ public class FrenchInlineTemplates {
 				// {{sp-|XIII|-|XIV|s}}, {{sp-|XIII|et|XIV|s}}
 				if (p.size() > 3) {
 					String sep = p.get(2).equals("-") || p.get(2).equals("à") ? "-" : " " + p.get(2) + " ";
-					return century(p.get(1)) + sep + century(p.get(3)) + " siècles";
+					boolean plural = !p.get(2).equals("ou");
+					return century(p.get(1)) + sep + century(p.get(3)) + (plural ? " siècles" : " siècle");
 				}
 				return null;
 			case "date":
@@ -88,11 +87,16 @@ public class FrenchInlineTemplates {
 				return arg(p, 2);
 			case "nobr":
 			case "nowrap":
-			case "noble-":
-			case "noble":
 			case "lang-fr":
 				return arg(p, 1);
+			case "noble-":
+			case "noble":
+				// {{noble|Henri II (roi d'Angleterre)|Plantagenêt}}
+				return p.size() > 1 ? (p.get(1).replaceAll(" \\([^)]*\\)$", "")
+						+ (p.size() > 2 && !p.get(2).isEmpty() ? " " + p.get(2) : "")).trim() : null;
+			case "unité":
 			case "nombre":
+				return unit(p);
 			case "tmp":
 				return p.size() > 2 ? p.get(1) + " " + p.get(2) : arg(p, 1);
 			case "heure":
@@ -104,7 +108,8 @@ public class FrenchInlineTemplates {
 			case "opération":
 				return p.size() > 1 ? "opération " + p.get(1) : null;
 			default:
-				if (ORDINAL.matcher(name).matches() || ROMAN_ORDINAL.matcher(name).matches()) {
+				if (ORDINAL.matcher(name).matches()
+						|| (ROMAN_ORDINAL.matcher(name).matches() && !name.startsWith("Le") && !name.startsWith("Ce"))) {
 					// {{2e|armée}}, {{VIIIe}}, {{XIe siècle}}
 					return p.size() > 1 && !p.get(1).isEmpty() ? name + " " + p.get(1) : name;
 				}
@@ -121,28 +126,57 @@ public class FrenchInlineTemplates {
 	}
 
 	private String date(List<String> p) {
-		if (p.size() < 2 || p.get(1).isEmpty()) {
+		if (p.size() < 2) {
 			return null;
 		}
 		String date;
-		if (p.get(1).contains(" ") || p.size() < 4) {
+		if (p.get(1).contains(" ") || p.size() < 3) {
 			// {{date|14 novembre 2010}}, {{date|14 novembre 2010|en musique}}
 			date = p.get(1);
 		} else {
-			// {{date|1|janvier|2016}}, {{date|30|10|1859}}
-			StringBuilder s = new StringBuilder(p.get(1));
-			String month = p.get(2);
-			if (month.matches("\\d{1,2}") && Integer.parseInt(month) >= 1 && Integer.parseInt(month) <= 12) {
-				month = MONTHS[Integer.parseInt(month) - 1];
-			}
-			for (String part : new String[] {month, p.get(3)}) {
+			// {{date|1|janvier|2016}}, {{date|30|10|1859}}, {{date|1|janvier}}, {{date||mai|1594}}
+			StringBuilder s = new StringBuilder();
+			for (int i = 1; i < Math.min(4, p.size()); i++) {
+				String part = p.get(i);
+				if (i == 2 && part.matches("\\d{1,2}") && Integer.parseInt(part) >= 1 && Integer.parseInt(part) <= 12) {
+					part = MONTHS[Integer.parseInt(part) - 1];
+				}
 				if (!part.isEmpty()) {
-					s.append(' ').append(part);
+					s.append(s.length() > 0 ? " " : "").append(part);
 				}
 			}
 			date = s.toString();
 		}
+		if (date.isEmpty()) {
+			return null;
+		}
 		return date.startsWith("1 ") ? "1er" + date.substring(1) : date;
+	}
+
+	// {{unité|80|km}}, {{unité|1234|km|2}} -> 1234 km², {{unité|{{Population de France/dernière_pop}}|habitants}} -> ""
+	private String unit(List<String> p) {
+		if (p.size() < 2) {
+			return null;
+		}
+		String value = renderNested(p.get(1)).trim();
+		if (value.isEmpty()) {
+			return "";
+		}
+		StringBuilder s = new StringBuilder(value);
+		for (int i = 2; i < p.size(); i++) {
+			String part = p.get(i);
+			if (part.isEmpty()) {
+				continue;
+			}
+			if (i > 2 && part.matches("-?\\d")) {
+				for (char c : part.toCharArray()) {
+					s.append(c == '-' ? '⁻' : SUPERSCRIPT_DIGITS.charAt(c - '0'));
+				}
+			} else {
+				s.append(' ').append(part);
+			}
+		}
+		return s.toString();
 	}
 
 	private String arg(List<String> p, int i) {

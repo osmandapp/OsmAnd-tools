@@ -25,7 +25,7 @@ public class FrenchInlineTemplatesTest {
 	@Test
 	public void shortWordsAndWrappers() throws IOException, SQLException {
 		assertEquals("La 2e armée à 4 h 15, 21 communes, 15.5 °C, etc.",
-				shortDescription("fr", "La {{2e|armée}} à {{heure|4|15}}, {{nobr|21 communes}}, {{tmp|15.5| °C}}, {{etc.}}"));
+				shortDescription("fr", "La {{2e|armée}} à {{heure|4|15}}, {{nobr|21 communes}}, {{tmp|15.5| °C}}{{etc.}}"));
 		assertEquals("Le ruisseau le Batteret se jette dans la Sienne.",
 				shortDescription("fr", "Le ruisseau {{Sandre|I7125000|texte=le Batteret}} se jette dans la {{sandre|I7--0200|texte=Sienne}}."));
 	}
@@ -36,6 +36,21 @@ public class FrenchInlineTemplatesTest {
 				shortDescription("fr", "La gare au début du {{nobr|{{XXe}} siècle}}."));
 		assertEquals("« la 10e Panzer SS de regagner le contrôle »",
 				shortDescription("fr", "{{citation|la {{10e}} {{langue|de|Panzer SS}} de regagner le contrôle}}"));
+	}
+
+	@Test
+	public void reviewCases() throws IOException, SQLException {
+		assertEquals("Le musée Christian-Dior est un musée situé à Granville.",
+				shortDescription("fr", "Le {{terme défini|musée Christian-Dior}} est un musée situé à Granville."));
+		assertEquals("Le milieu (topographie, occupation des sols, etc.) et",
+				shortDescription("fr", "Le milieu (topographie, occupation des sols{{etc.}}) et"));
+		assertEquals("Selon le ministère.", shortDescription("fr", "Selon le ministère{{,}}{{efn|note}}."));
+		assertEquals("À l'issue du 1er tour, la 1re armée.", shortDescription("fr", "À l'issue du {{1er|tour}}, la {{1re|armée}}."));
+		assertEquals("Le 1er janvier, en mai 1594, au XVIe ou XVIIe siècle.",
+				shortDescription("fr", "Le {{date|1|janvier}}, en {{date||mai|1594}}, au {{sp-|XVI|ou|XVII}}."));
+		assertEquals("Par Henri II Plantagenêt.", shortDescription("fr", "Par {{noble|Henri II (roi d'Angleterre)|Plantagenêt}}."));
+		assertEquals("Superficie 1234 km², pluie 1.5 mm/a, peuplée de .",
+				shortDescription("fr", "Superficie {{unité|1234|km|2}}, pluie {{unité|1.5|mm/a}}, peuplée de {{Unité|{{Population de France/dernière_pop}}|habitants}}."));
 	}
 
 	@Test
