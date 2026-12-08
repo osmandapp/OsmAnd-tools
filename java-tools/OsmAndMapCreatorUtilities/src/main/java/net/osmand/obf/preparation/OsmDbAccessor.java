@@ -223,6 +223,11 @@ public class OsmDbAccessor implements OsmDbAccessorContext {
 		return dbCreator == null ? e.getId() : dbCreator.convertId(e);
 	}
 
+	@Override
+	public long convertMissingWayId(long id, List<Node> nodes) {
+		return dbCreator == null ? id : dbCreator.convertMissingWayId(id, nodes);
+	}
+
 	public void readTags(Entity e, byte[] tags){
 		if (tags != null) {
 			try {

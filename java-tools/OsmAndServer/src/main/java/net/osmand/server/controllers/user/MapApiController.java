@@ -734,7 +734,7 @@ public class MapApiController {
 			return ResponseEntity.badRequest().body("Unknown product " + id + " " + type);
 		}
 		CloudUsersRepository.CloudUser pu = usersRepository.findById(dev.userid);
-		if (userSubService.hasActivePurchase(pu, product.sku())) {
+		if (userSubService.hasIdenticalActivePurchase(pu, product.sku())) {
 			return ResponseEntity.status(HttpStatus.CONFLICT).body("Already purchased " + id + " " + type);
 		}
 		String sessionId = FastSpringHelper.createSession(pu.email, product.path(), country, language);

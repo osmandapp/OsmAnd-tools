@@ -102,7 +102,7 @@ import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.tileManager.TileMemoryCache;
 import net.osmand.server.tileManager.TileServerConfig;
 import net.osmand.server.tileManager.VectorMetatile;
-import net.osmand.server.utils.TimezoneMapper;
+import net.osmand.server.utilities.TimezoneMapper;
 import net.osmand.server.utils.WebGpxParser;
 import net.osmand.shared.gpx.GpxFile;
 import net.osmand.shared.gpx.GpxUtilities;
@@ -1231,8 +1231,8 @@ public class OsmAndMapsService {
 	private static long getLocalTimeMillisByLatLon(double lat, double lon) {
 		String tz = TimezoneMapper.latLngToTimezoneString(lat, lon);
 		ZonedDateTime zonedDateTime = ZonedDateTime.now(ZoneId.of(tz));
-//		System.out.printf("TimezoneMapper (%.5f, %.5f) = %s\n", lat, lon, zonedDateTime);
-		return zonedDateTime.toInstant().toEpochMilli();
+		// Shift the timestamp so the router sees the route start's local time.
+		return zonedDateTime.withZoneSameLocal(ZoneId.systemDefault()).toInstant().toEpochMilli();
 	}
 
 	private RoutingContext lockCacheRoutingContext(RoutePlannerFrontEnd router, RouteParameters rp, DebugInfo di) throws IOException, InterruptedException {
@@ -1646,8 +1646,10 @@ public class OsmAndMapsService {
 //		}
 //		LOGGER.info("Spatial search region maps " + mapsLog(files, lat, lon));
 
-		// 3. + maps within the 400 km bbox (regular selection), then base map
-		files.addAll(getMaps(bbox));
+		// 3. + maps within the 400 km bbox (regular selection), the nearest first as in the app, then base map
+		List<File> maps = getMaps(bbox);
+		maps.sort(Comparator.comparingDouble(f -> regionDistance(f, lat, lon)));
+		files.addAll(maps);
 		files.add(getBaseMap().file);
 		LOGGER.info("Spatial search total maps " + mapsLog(files, lat, lon));
 

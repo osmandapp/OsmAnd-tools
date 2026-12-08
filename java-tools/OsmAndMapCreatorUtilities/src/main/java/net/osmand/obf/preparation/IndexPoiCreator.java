@@ -57,7 +57,6 @@ import net.osmand.search.rules.SearchModLocaleRules.PoiService;
 import net.osmand.search.rules.SearchModRules;
 import net.osmand.util.Algorithms;
 import net.osmand.util.MapUtils;
-import net.osmand.util.SearchAlgorithms;
 import net.osmand.util.TopTagValuesAnalyzer;
 import net.sf.junidecode.Junidecode;
 
@@ -431,36 +430,18 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 		String wd = a.getAdditionalInfo(tag + "_wikidata");
 		if (wd != null && wd.length() > 0) {
 			rulType.setWikidataId(wd);
-			addAltNames(mainValue, rulType, mainValue);
-			// add all names as alternative "tag" name (alternative brand names)
+			// name:xx of the POIs named by the value are candidates for alternative "tag" names (brand names)
 			if (mainValue.equalsIgnoreCase(tempNames.get("name"))) {
-				int mainValueParts = SearchAlgorithms.split(mainValue).size();
+				Map<String, String> poiNames = new HashMap<>();
 				for (String k : tempNames.keySet()) {
 					if (k.startsWith("name:")) {
-						String v = tempNames.get(k);
-						if (SearchAlgorithms.split(v).size() == mainValueParts) {
-							addAltNamesMix(mainValue, rulType, v);
-						}
+						poiNames.put(k.substring("name:".length()), tempNames.get(k));
 					}
 				}
+				rulType.getTopIndexAltNames().addPoi(poiNames);
 			}
-			
 		}
 		return null;
-	}
-
-	private void addAltNamesMix(String mainValue, PoiAdditionalType rulType, String val) {
-		addAltNames(mainValue, rulType, val);
-		if (val.indexOf('.') != -1) {
-			addAltNames(mainValue, rulType, val.replace(".", " "));
-			addAltNames(mainValue, rulType, val.replace(".", ""));
-		}
-	}
-	
-	private void addAltNames(String mainValue, PoiAdditionalType rulType, String val) {
-		if (!val.equalsIgnoreCase(mainValue)) {
-			rulType.getAltNames().add(val);
-		}
 	}
 
 
@@ -1416,14 +1397,7 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 		private String value;
 		private boolean text;
 		private String wikidataId;
-		private Set<String> altNames = new TreeSet<String>(new Comparator<String>() {
-
-			@Override
-			public int compare(String o1, String o2) {
-				// no collator ! (mix with .)
-				return o1.toLowerCase().compareTo(o2.toLowerCase());
-			}
-		});
+		private TopIndexAltNames topIndexAltNames;
 		private int usage;
 		private int targetId;
 		private int id;
@@ -1443,8 +1417,15 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 			return text;
 		}
 		
+		TopIndexAltNames getTopIndexAltNames() {
+			if (topIndexAltNames == null) {
+				topIndexAltNames = new TopIndexAltNames(value);
+			}
+			return topIndexAltNames;
+		}
+
 		public Set<String> getAltNames() {
-			return altNames;
+			return topIndexAltNames == null ? Collections.emptySet() : topIndexAltNames.getAltNames();
 		}
 
 		public void increment() {
