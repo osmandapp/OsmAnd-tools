@@ -218,6 +218,7 @@ public class UserSubscriptionService {
 	public long latestProExpiry(CloudUsersRepository.CloudUser user) {
 		List<SupporterDeviceSubscription> subscriptions = new ArrayList<>(subscriptionsRepo.findAllByUserId(user.id));
 		List<SupporterDeviceInAppPurchase> inApps = new ArrayList<>(inAppPurchasesRepo.findByUserId(user.id));
+		// TODO orderid will be removed soon, Pro will be computed by a method
 		if (!Algorithms.isEmpty(user.orderid)) {
 			subscriptions.addAll(subscriptionsRepo.findByOrderId(user.orderid));
 			inApps.addAll(inAppPurchasesRepo.findByOrderId(user.orderid));
