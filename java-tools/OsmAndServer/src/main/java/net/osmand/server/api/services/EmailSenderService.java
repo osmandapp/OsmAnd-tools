@@ -107,7 +107,6 @@ public class EmailSenderService {
 			ok = new EmailSenderTemplate()
 					.load("cloud/inactive/" + category, lang)
 					.setDate("DELETION_DATE", deletionDate, FormatStyle.LONG)
-					.bypassSendgridUnsubscribes()
 					.to(email)
 					.send()
 					.isSuccess();
