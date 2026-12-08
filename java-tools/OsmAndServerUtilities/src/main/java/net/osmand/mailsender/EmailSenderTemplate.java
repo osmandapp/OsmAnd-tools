@@ -1,5 +1,7 @@
 package net.osmand.mailsender;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.sendgrid.*;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -59,6 +61,7 @@ Public methods:
 	subject() - set Subject: (optional)
 
 	to() - add email(s) To:
+	bypassSendgridUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -89,6 +92,7 @@ public class EmailSenderTemplate {
 	private final HashMap<String, String> vars = new HashMap<>(); // set by set()
 	private String fromEmail, fromName, subject, body; // read from the template
 	private final HashMap<String, String> headers = new HashMap<>(); // optional email headers (read from the template)
+	private boolean bypassSendgridUnsubscribes;
 
 	private final String defaultEngine = System.getenv("DEFAULT_ENGINE");
 	private final String excludedDomains = System.getenv("EXCLUDE_DOMAINS");
@@ -136,19 +140,7 @@ public class EmailSenderTemplate {
 		}
 
 		for (String to : toList) {
-			String html = fillBody(to);
-
-			// build SendGrid-compatible objects
-
-			Email toObject = new Email(to);
-
-			Email fromObject = new Email(fill(fromEmail));
-			fromObject.setName(fill(fromName));
-
-			Content contentObject = new Content("text/html", html);
-
-			Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
-			mailObject.from = fromObject;
+			Mail mailObject = sendGridMail(to);
 
 			try {
 				Response response = sender.send(mailObject);
@@ -161,6 +153,26 @@ public class EmailSenderTemplate {
 			}
 		}
 		return this;
+	}
+
+	Mail sendGridMail(String to) {
+		String html = fillBody(to);
+
+		// build SendGrid-compatible objects
+
+		Email toObject = new Email(to);
+
+		Email fromObject = new Email(fill(fromEmail));
+		fromObject.setName(fill(fromName));
+
+		Content contentObject = new Content("text/html", html);
+
+		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
+		mailObject.from = fromObject;
+		if (bypassSendgridUnsubscribes) {
+			mailObject.setMailSettings(new BypassUnsubscribeSettings());
+		}
+		return mailObject;
 	}
 
 	// lang comes from request parameters (e.g. the public /mapapi/auth/register) and becomes part of a translations
@@ -251,6 +263,11 @@ public class EmailSenderTemplate {
 				.withDecimalStyle(DecimalStyle.of(locale))));
 	}
 
+	public EmailSenderTemplate bypassSendgridUnsubscribes() {
+		bypassSendgridUnsubscribes = true;
+		return this;
+	}
+
 	public boolean hasEmptyToList() {
 		return toList.isEmpty();
 	}
@@ -337,6 +354,17 @@ public class EmailSenderTemplate {
 			return null;
 		}
 		return email.replace("\u200F", "").replace("\u2028", "").trim().toLowerCase(Locale.ROOT);
+	}
+
+	// SendGrid does not send email to unsubscribed addresses. This setting tells SendGrid to send it.
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private static class BypassUnsubscribeSettings extends MailSettings {
+		@JsonProperty("bypass_unsubscribe_management")
+		private final Setting bypassUnsubscribeManagement = new Setting();
+
+		BypassUnsubscribeSettings() {
+			bypassUnsubscribeManagement.setEnable(true);
+		}
 	}
 
 	// compatible with SendGrid
