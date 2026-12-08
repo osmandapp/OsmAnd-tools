@@ -383,7 +383,7 @@ public class WikiDatabasePreparation {
 				}
 			}
 		}
-		return bld.toString();
+		return removeEmptyParentheses(bld.toString());
 	}
 
 	public static void prepareMetaData(Map<String, String> metaData) {
@@ -755,20 +755,78 @@ public class WikiDatabasePreparation {
 			bld.append(parts[0]).append(" ").append(parts[1]);
 	}
 
-	private static void parseAndAppendTranslation(String ref, StringBuilder bld) {
-		String[] parts = ref.split("\\|");
-		String lang = "";
-		if (parts.length > 1) {
-			for (String part : parts) {
-				if (part.startsWith("lang-")) {
-					lang = part.split("-")[1] + " = ";
-				}
+	private static final Pattern LANG_CODE = Pattern.compile("[a-z]{2,3}(-[a-z]+)?");
+	private static final Pattern PAREN_LEADING_SEPARATOR = Pattern.compile("([(（])[ \\u00a0]*[,;，；、][ \\u00a0]*");
+	private static final Pattern PAREN_TRAILING_SEPARATOR = Pattern.compile("[ \\u00a0]*(?<!&#?[a-zA-Z0-9]{1,10})[,;，；、][ \\u00a0]*([)）])");
+	private static final Pattern EMPTY_PARENTHESES = Pattern.compile("[ \\u00a0]+[(（][ \\u00a0]*[)）]|(?<=[^\\x00-\\u2fff])（）");
+
+	// {{lang-uk|text}}, {{langx|uk|text}}, {{lang|uk|text}}, {{langue|uk|text}}, {{IPA|uk|ipa}}, {{IPA-uk|ipa}}, {{API|ipa}}
+	private static void parseAndAppendTranslation(String val, StringBuilder bld) {
+		List<String> params = new ArrayList<>();
+		for (String p : splitTemplateParams(val)) {
+			if (params.isEmpty() || !p.contains("=")) {
+				params.add(p.trim());
 			}
-			if (!lang.isEmpty()) {
-				bld.append(lang).append(parts[1]);
-			} else
-				bld.append("[").append(parts[1]).append("]");
 		}
+		String name = params.get(0).toLowerCase();
+		boolean ipa = name.startsWith("ipa") || name.startsWith("api");
+		if (name.contains("audio") || name.startsWith("ipac")) {
+			return;
+		}
+		int textIndex = name.contains("-") ? 1 : 2;
+		if (ipa && textIndex == 2 && (params.size() < 3 || !LANG_CODE.matcher(params.get(1)).matches())) {
+			textIndex = 1;
+		}
+		if (textIndex >= params.size()) {
+			return;
+		}
+		String text = params.get(textIndex).replaceAll("\\{\\{[^{}]*}}", "").trim();
+		if (text.isEmpty()) {
+			return;
+		}
+		if (ipa && !text.startsWith("[") && !text.startsWith("/")) {
+			text = "[" + text + "]";
+		}
+		bld.append(text);
+	}
+
+	private static List<String> splitTemplateParams(String val) {
+		List<String> res = new ArrayList<>();
+		int depth = 0;
+		int start = 0;
+		for (int i = 0; i < val.length(); i++) {
+			char c = val.charAt(i);
+			if ((c == '{' || c == '[') && i + 1 < val.length() && val.charAt(i + 1) == c) {
+				depth++;
+				i++;
+			} else if ((c == '}' || c == ']') && i + 1 < val.length() && val.charAt(i + 1) == c && depth > 0) {
+				depth--;
+				i++;
+			} else if (c == '|' && depth == 0) {
+				res.add(val.substring(start, i));
+				start = i + 1;
+			}
+		}
+		res.add(val.substring(start));
+		return res;
+	}
+
+	// "(, X)", "(X; )", " ()" left after dropped templates
+	private static String removeEmptyParentheses(String text) {
+		String prev;
+		do {
+			prev = text;
+			text = PAREN_LEADING_SEPARATOR.matcher(text).replaceAll("$1");
+			text = PAREN_TRAILING_SEPARATOR.matcher(text).replaceAll("$1");
+			text = EMPTY_PARENTHESES.matcher(text).replaceAll("");
+		} while (!text.equals(prev));
+		return text;
+	}
+
+	private static boolean isLanguageTemplate(String str) {
+		String name = str.split("\\|", 2)[0].trim();
+		return name.startsWith("ipa") || name.startsWith("lang-") || name.startsWith("api-")
+				|| name.equals("api") || name.equals("lang") || name.equals("langx") || name.equals("langue");
 	}
 
 	private static int calculateHeaderLevel(StringBuilder s, int index) {
@@ -1098,7 +1156,7 @@ public class WikiDatabasePreparation {
 			return of(WikivoyageTemplates.TWO_PART);
 		} else if (str.startsWith("station") || str.startsWith("rint")) {
 			return of(WikivoyageTemplates.STATION);
-		} else if (str.startsWith("ipa") || str.startsWith("lang-")) {
+		} else if (isLanguageTemplate(str)) {
 			return of(WikivoyageTemplates.TRANSLATION);
 		} else if (str.startsWith("disamb") || str.startsWith("disambiguation") || str.trim().equals("dp")
 				|| str.startsWith("неоднозначность") || str.startsWith("desambiguación")
