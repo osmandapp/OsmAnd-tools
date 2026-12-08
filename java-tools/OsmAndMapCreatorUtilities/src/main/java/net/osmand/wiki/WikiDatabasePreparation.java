@@ -88,6 +88,7 @@ public class WikiDatabasePreparation {
 	private static final int OPTIMAL_LONG_DESCR = 500;
 	private static final int SHORT_PARAGRAPH = 10;
 	private static final Pattern SECTION_HEADER = Pattern.compile("^==", Pattern.MULTILINE);
+	private static final Pattern MAGIC_WORD = Pattern.compile("__[A-Z]+__");
 	private static final Pattern BARE_EXTERNAL_LINK = Pattern.compile(" ?\\[(https?|ftp)://[^\\s\\]]*\\]");
 
 	public static final String DEFAULT_LANG = "en";
@@ -1785,9 +1786,20 @@ public class WikiDatabasePreparation {
 	}
 
 	public static String getShortDescr(String rawWikiText, CustomWikiModel wikiModel) throws IOException {
+		String lead = getLeadSection(rawWikiText);
+		String descr = getParagraphsDescr(lead, wikiModel);
+		if (Algorithms.isEmpty(descr) && lead.length() < rawWikiText.length()) {
+			// lead without text (__NOTOC__, image, infobox leftovers): take the first section
+			descr = getParagraphsDescr(rawWikiText, wikiModel);
+			descr = descr == null ? null : descr.replace("div class=\"content\"", "").replace("\n/div\n", "\n").trim();
+		}
+		return descr;
+	}
+
+	private static String getParagraphsDescr(String rawWikiText, CustomWikiModel wikiModel) throws IOException {
 		final PlainTextConverter converter = new PlainTextConverter(false);
-		rawWikiText = getLeadSection(rawWikiText);
 		rawWikiText = BARE_EXTERNAL_LINK.matcher(rawWikiText).replaceAll("");
+		rawWikiText = MAGIC_WORD.matcher(rawWikiText).replaceAll("");
 		// clean up photos links [[.... ]] in the beginning only!
 		rawWikiText = rawWikiText.trim();
 		while (rawWikiText.startsWith("[")) {

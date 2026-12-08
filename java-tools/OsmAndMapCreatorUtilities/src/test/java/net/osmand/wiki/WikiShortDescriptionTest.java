@@ -37,6 +37,14 @@ public class WikiShortDescriptionTest {
 	}
 
 	@Test
+	public void leadWithoutTextFallsBackToFirstSection() throws IOException, SQLException {
+		String text = "__NOTOC__\n[[File:Street.jpg|thumb|Street]]\n== History ==\nThe street was laid out in 1830.\n";
+		String descr = shortDescription("en", text);
+		assertTrue(descr, descr.contains("The street was laid out in 1830."));
+		assertFalse(descr, descr.contains("div class"));
+	}
+
+	@Test
 	public void leadOnlyOfSectionsStillUsed() throws IOException, SQLException {
 		String text = "== History ==\nThe street was laid out in 1830.\n";
 		assertTrue(shortDescription("en", text).contains("The street was laid out in 1830."));
