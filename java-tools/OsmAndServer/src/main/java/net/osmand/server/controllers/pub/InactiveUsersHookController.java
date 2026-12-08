@@ -103,7 +103,7 @@ public class InactiveUsersHookController {
 			print(out, summary);
 		}
 		if (done.errorText() != null) {
-			print(out, done.errorText());
+			print(out, done.errorText().lines().findFirst().orElse(""));
 		}
 		print(out, done.status() + " run " + done.id());
 	}
