@@ -3,7 +3,6 @@ package net.osmand.server.controllers.pub;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -57,13 +56,8 @@ public class InactiveUsersHookController {
 			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
 			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
-		if (token.isBlank()) {
-			reply(response, HttpStatus.SERVICE_UNAVAILABLE, "FAILED token is not set on this server");
-			return;
-		}
-		if (key == null || !MessageDigest.isEqual(token.getBytes(StandardCharsets.UTF_8),
-				key.getBytes(StandardCharsets.UTF_8))) {
-			reply(response, HttpStatus.UNAUTHORIZED, "FAILED wrong token");
+		if (token.isBlank() || !token.equals(key)) {
+			reply(response, HttpStatus.UNAUTHORIZED, "FAILED invalid or non-existing key/token");
 			return;
 		}
 		NextStep next = operation.nextStep();
