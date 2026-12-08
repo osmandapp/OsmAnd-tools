@@ -293,7 +293,10 @@ public class WikiDatabasePreparation {
 				}
 				beginInd = 0;
 				String vallc = val.toLowerCase().trim();
-				if (val.startsWith(TAG_GALLERY)) {
+				if (val.equals("'")) {
+					// apostrophe template, kept apart from the following '' / ''' markup
+					bld.append("'<nowiki/>");
+				} else if (val.startsWith(TAG_GALLERY)) {
 					bld.append(parseGalleryString(val));
 				} else if (vallc.startsWith(TAG_WEATHER_BOX)) {
 					parseAndAppendWeatherTable(val, bld);
