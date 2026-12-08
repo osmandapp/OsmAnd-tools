@@ -453,6 +453,7 @@ public class UserdataController {
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
+		userdataService.updateDeviceSyncTime(dev);
 		Set<String> types = userdataService.parseFileTypes(type);
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, false);

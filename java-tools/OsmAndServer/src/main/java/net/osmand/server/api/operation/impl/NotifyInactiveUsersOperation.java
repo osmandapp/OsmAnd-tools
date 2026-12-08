@@ -56,8 +56,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		}
 	}
 
-	private static final long YEAR_MS = 365L * 86400000L;
-	private static final long TWO_YEARS_MS = 2 * YEAR_MS;
+	private static final long INACTIVE_PERIOD_MS = 2 * 365L * 86400000L;
 
 	private static final int UNDELIVERED_RETRY_MONTHS = 6;
 	private static final int MAILS_PER_CYCLE = Step.MAIL_3.mail;
@@ -365,33 +364,19 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		}
 		long now = System.currentTimeMillis();
 		List<CloudUserDevice> devices = devicesRepository.findByUserid(userId);
-		if (now - lastDeviceSync(devices) <= TWO_YEARS_MS) {
+		if (!olderThanInactivePeriod(lastDeviceSync(devices), now)) {
 			return null;
 		}
 		long proExpiry = userSubService.latestProExpiry(user);
-		if (!freeOver2Years(user, now, proExpiry)) {
+		if (proExpiry > 0 && !olderThanInactivePeriod(proExpiry, now)) {
 			return null;
 		}
 		UserFilesResults res = userdataService.generateFiles(userId, null, true, false, null);
-		if (now - lastFileActivity(res) <= YEAR_MS) {
-			return null;
-		}
 		return new InactiveUser(user, proExpiry > 0, EmailSenderService.getLatestUserLang(devices), res.allFiles);
 	}
 
-	private static boolean freeOver2Years(CloudUser user, long now, long proExpiry) {
-		if (proExpiry > 0) {
-			return now - proExpiry > TWO_YEARS_MS;
-		}
-		return user.regTime != null && now - user.regTime.getTime() > TWO_YEARS_MS;
-	}
-
-	private static long lastFileActivity(UserFilesResults res) {
-		long last = 0;
-		for (UserFileNoData f : res.allFiles) {
-			last = Math.max(last, f.updatetimems);
-		}
-		return last;
+	private static boolean olderThanInactivePeriod(long time, long now) {
+		return now - time > INACTIVE_PERIOD_MS;
 	}
 
 	private static long lastDeviceSync(List<CloudUserDevice> devices) {
