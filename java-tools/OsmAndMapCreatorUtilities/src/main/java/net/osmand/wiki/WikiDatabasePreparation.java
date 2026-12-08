@@ -715,9 +715,10 @@ public class WikiDatabasePreparation {
 		String[] parts = ref.split("\\|");
 		String url = "";
 		for (String part : parts) {
-			part = part.trim().toLowerCase();
-			if (part.startsWith("url=")) {
-				url = part.substring(part.indexOf("=") + 1);
+			part = part.trim();
+			if (part.toLowerCase().startsWith("url=")) {
+				// the last parameter keeps the closing braces of the template: url=https://...}}
+				url = part.substring(part.indexOf("=") + 1).split("[\\s{}\\]]", 2)[0];
 			}
 		}
 		if (!url.isEmpty()) {
@@ -727,7 +728,8 @@ public class WikiDatabasePreparation {
 
 	private static void parseAndAppendTwoPartFormat(String ref, StringBuilder bld) {
 		String[] parts = ref.split("\\|+|:");
-		if (parts.length > 1) {
+		// {{formatnum:{{Stat/...|Befolkning}}}}: the value comes from a nested template we cannot evaluate
+		if (parts.length > 1 && !parts[1].contains("{{")) {
 			bld.append(parts[1]);
 		}
 	}
