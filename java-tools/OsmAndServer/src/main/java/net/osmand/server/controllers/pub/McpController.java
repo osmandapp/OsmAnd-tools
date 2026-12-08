@@ -856,7 +856,6 @@ public class McpController {
 		InternalZipFile zip = InternalZipFile.buildFromBytes(bytes);
 		userdataService.validateUserForUpload(dev, type, zip.getSize());
 		userdataService.uploadFile(zip, dev, name, type, System.currentTimeMillis());
-		userdataService.updateDeviceSyncTime(dev);
 		LOG.info("MCP write " + type + " " + name + " user " + grant.userid + " client " + grant.clientid);
 		UserFile uf = userdataService.getLastFileVersion(grant.userid, name, type);
 		return Map.of("status", "ok", "version", uf != null ? uf.updatetime.getTime() : 0, "size", bytes.length);
@@ -868,9 +867,7 @@ public class McpController {
 		if (uf == null || uf.filesize < 0) {
 			throw new ToolException("File not found");
 		}
-		CloudUserDevice dev = webDevice(grant.userid);
-		userdataService.deleteFile(name, type, null, System.currentTimeMillis(), dev);
-		userdataService.updateDeviceSyncTime(dev);
+		userdataService.deleteFile(name, type, null, System.currentTimeMillis(), webDevice(grant.userid));
 		LOG.info("MCP delete " + type + " " + name + " user " + grant.userid + " client " + grant.clientid);
 		return Map.of("status", "deleted", "previousVersion", uf.updatetime.getTime());
 	}
