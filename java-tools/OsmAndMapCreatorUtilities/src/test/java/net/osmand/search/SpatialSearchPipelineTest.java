@@ -53,6 +53,8 @@ import net.osmand.binary.BinaryMapAddressReaderAdapter;
 import net.osmand.binary.BinaryMapIndexReader;
 import net.osmand.binary.BinaryMapPoiReaderAdapter;
 import net.osmand.binary.BinaryMapRouteReaderAdapter;
+import net.osmand.binary.NameTileIndexBuilder;
+import net.osmand.binary.NameTileIndexWriter;
 import net.osmand.binary.RouteDataObject;
 import net.osmand.obf.BinaryMerger;
 import net.osmand.obf.OBFDataCreator;
@@ -117,7 +119,8 @@ public class SpatialSearchPipelineTest {
 			IndexAddressCreator.class, NameIndexCreator.class, CommonWordsMultiIndex.class,
 			AlternativeNameIndexGenerator.class, SearchModLocaleRules.class,
 			// the region name of a test OBF gives the rules locale of its data
-			OBFDataCreator.class, BinaryMerger.class, SearchModLocales.class);
+			OBFDataCreator.class, BinaryMerger.class, SearchModLocales.class,
+			NameTileIndexWriter.class, NameTileIndexBuilder.class);
 	private static final String HASH_VERSION = "2";
 	private static final String OBF_HASH_FILE_NAME = ".obf.hash";
 	private static final int MAX_KNOWN_HASHES = 4; // one per build that writes its own class files
@@ -500,6 +503,13 @@ public class SpatialSearchPipelineTest {
 		file.setLastModified(gzFile.lastModified());
 	}
 
+	private BinaryMapIndexReader openReader(File obfFile) throws IOException {
+		if (NameTileIndexWriter.ENABLED) {
+			NameTileIndexWriter.append(obfFile);
+		}
+		return SpatialSearchTestFile.openReader(obfFile);
+	}
+
 	private void loadReaders(JSONObject sourceJson, LatLon point, List<BinaryMapIndexReader> readers) throws IOException, SQLException {
 		if (!GEN_DIR.isDirectory() && !GEN_DIR.mkdirs()) {
 			throw new IOException("Cannot create generated OBF directory " + GEN_DIR);
@@ -521,12 +531,12 @@ public class SpatialSearchPipelineTest {
 					String file = filesJson.optString(i, null);
 					if (!Algorithms.isEmpty(file) && isDataFileName(file)) {
 						File obfFile = createOBFIfNeeded(file, sourceMap);
-						readers.add(SpatialSearchTestFile.openReader(obfFile));
+						readers.add(openReader(obfFile));
 					}
 				}
 			} else {
 				File obfFile = createOBFIfNeeded(testFile.getName(), sourceMap);
-				readers.add(SpatialSearchTestFile.openReader(obfFile));
+				readers.add(openReader(obfFile));
 			}
 		}
 	}
@@ -620,7 +630,7 @@ public class SpatialSearchPipelineTest {
 				System.out.printf("TEST %s - %s\n ", testFile.getName(), world);
 				if (world) {
 					readers.add(SpatialSearchTestFile.openReader(getOsmAndRegions()));
-					readers.add(SpatialSearchTestFile.openReader(createOBFIfNeeded("world_basemap.json.gz", null)));
+					readers.add(openReader(createOBFIfNeeded("world_basemap.json.gz", null)));
 				}
 			}
 

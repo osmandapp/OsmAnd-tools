@@ -3,6 +3,7 @@ package net.osmand.obf.preparation;
 import net.osmand.IProgress;
 import net.osmand.IndexConstants;
 import net.osmand.binary.MapZooms;
+import net.osmand.binary.NameTileIndexWriter;
 import net.osmand.binary.ObfConstants;
 import net.osmand.impl.ConsoleProgressImplementation;
 import net.osmand.obf.preparation.OsmDbAccessor.OsmDbVisitor;
@@ -489,6 +490,9 @@ public class IndexCreator {
 			progress.finishTask();
 			writer.close();
 			mapRAFile.close();
+			if (NameTileIndexWriter.ENABLED) {
+				NameTileIndexWriter.append(mapFile);
+			}
 			log.info("Finish writing binary file"); //$NON-NLS-1$
 		} catch (RuntimeException e) {
 			log.error("Log exception", e); //$NON-NLS-1$
@@ -682,6 +686,9 @@ public class IndexCreator {
 				progress.finishTask();
 				writer.close();
 				mapRAFile.close();
+				if (NameTileIndexWriter.ENABLED) {
+					NameTileIndexWriter.append(mapFile);
+				}
 				log.info("Finish writing binary file"); //$NON-NLS-1$
 			}
 		} catch (RuntimeException e) {

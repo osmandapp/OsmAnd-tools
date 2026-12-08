@@ -70,6 +70,7 @@ import net.osmand.LocationsHolder;
 import net.osmand.NativeJavaRendering;
 import net.osmand.binary.BinaryMapIndexReader;
 import net.osmand.binary.CachedOsmandIndexes;
+import net.osmand.binary.NameTileIndexWriter;
 import net.osmand.binary.GeocodingUtilities;
 import net.osmand.binary.GeocodingUtilities.GeocodingResult;
 import net.osmand.binary.OsmandIndex.FileIndex;
@@ -674,6 +675,9 @@ public class OsmAndMapsService {
 				Algorithms.streamCopy(ios, fous);
 				fous.close();
 				ios.close();
+			}
+			if (NameTileIndexWriter.ENABLED && tileConfig.initErrorMessage == null) {
+				initObfReaders(); // changes the maps, so before the native library opens them
 			}
 			String nativeLibraryPath = System.getenv("NATIVE_LIBRARY_PATH"); // use native library from file, optional
 			nativelib = NativeJavaRendering.getDefault(nativeLibraryPath, tileConfig.obfLocation, fontsFolder.getAbsolutePath());
@@ -1513,6 +1517,9 @@ public class OsmAndMapsService {
 		if (nativelib != null) {
 			nativelib.closeMapFile(target.getAbsolutePath());
 		}
+		if (!srtm) {
+			addNameTileIndex(targetTemp);
+		}
 		target.delete();
 		targetTemp.renameTo(target);
 		if (!srtm) {
@@ -1770,6 +1777,7 @@ public class OsmAndMapsService {
 				if (obf.getName().endsWith(".obf")) {
 					BinaryMapIndexReaderReference ref = obfFiles.get(obf.getAbsolutePath());
 					if (ref == null) {
+						addNameTileIndex(obf);
 						ref = new BinaryMapIndexReaderReference();
 						ref.file = obf;
 						ref.fileIndex = cacheFiles.getFileIndex(obf, true);
@@ -1778,6 +1786,18 @@ public class OsmAndMapsService {
 				}
 			}
 			cacheFiles.writeToFile(cacheFile);
+		}
+	}
+
+	// the file is not open yet, the requests wait
+	private void addNameTileIndex(File obf) {
+		try {
+			if (NameTileIndexWriter.ENABLED && NameTileIndexWriter.isNeeded(obf)) {
+				LOGGER.info("Creating search index " + obf.getName());
+				NameTileIndexWriter.append(obf);
+			}
+		} catch (IOException e) {
+			LOGGER.error("Search index is not created " + obf.getName(), e); // the search builds it for every query
 		}
 	}
 

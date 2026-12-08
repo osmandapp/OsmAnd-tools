@@ -14,6 +14,7 @@ import net.osmand.binary.BinaryMapAddressReaderAdapter.CityBlocks;
 import net.osmand.binary.BinaryMapIndexReader;
 import net.osmand.binary.CommonWords;
 import net.osmand.binary.BinaryMapPoiReaderAdapter.PoiRegion;
+import net.osmand.binary.NameTileIndexWriter;
 import net.osmand.binary.OsmandOdb;
 import net.osmand.search.rules.SearchModRules;
 import net.osmand.data.*;
@@ -746,6 +747,9 @@ public class BinaryMerger {
 		}
 		ous.writeInt32(OsmandOdb.OsmAndStructure.VERSIONCONFIRM_FIELD_NUMBER, version);
 		ous.flush();
+		if (NameTileIndexWriter.ENABLED) {
+			NameTileIndexWriter.append(fileToExtract);
+		}
 	}
 
 	public void merger(String[] args) throws IOException, SQLException {
