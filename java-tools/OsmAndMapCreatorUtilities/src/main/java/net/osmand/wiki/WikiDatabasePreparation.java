@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -86,6 +87,8 @@ public class WikiDatabasePreparation {
 	private static final int OPTIMAL_SHORT_DESCR = 250;
 	private static final int OPTIMAL_LONG_DESCR = 500;
 	private static final int SHORT_PARAGRAPH = 10;
+	private static final Pattern SECTION_HEADER = Pattern.compile("^==", Pattern.MULTILINE);
+	private static final Pattern BARE_EXTERNAL_LINK = Pattern.compile(" ?\\[(https?|ftp)://[^\\s\\]]*\\]");
 
 	public static final String DEFAULT_LANG = "en";
 
@@ -1590,6 +1593,8 @@ public class WikiDatabasePreparation {
 		private final SAXParser saxParser;
 		private boolean page = false;
 		private boolean revision = false;
+		private StringBuilder categoryNamespace = null;
+		private String categoryAlias = null;
 		private long namespace = 0;
 		private StringBuilder ctext = null;
 
@@ -1658,6 +1663,9 @@ public class WikiDatabasePreparation {
 		public void startElement(String uri, String localName, String qName, Attributes attributes) {
 			String name = saxParser.isNamespaceAware() ? localName : qName;
 			if (!page) {
+				if (name.equals("namespace") && "14".equals(attributes.getValue("key"))) {
+					categoryNamespace = new StringBuilder();
+				}
 				page = name.equals("page");
 			} else {
 				if (name.equals("title")) {
@@ -1679,6 +1687,9 @@ public class WikiDatabasePreparation {
 
 		@Override
 		public void characters(char[] ch, int start, int length) {
+			if (categoryNamespace != null) {
+				categoryNamespace.append(ch, start, length);
+			}
 			if (page) {
 				if (ctext != null) {
 					ctext.append(ch, start, length);
@@ -1689,6 +1700,10 @@ public class WikiDatabasePreparation {
 		@Override
 		public void endElement(String uri, String localName, String qName) throws SAXException {
 			String name = saxParser.isNamespaceAware() ? localName : qName;
+			if (categoryNamespace != null && name.equals("namespace")) {
+				categoryAlias = categoryNamespace.toString().trim();
+				categoryNamespace = null;
+			}
 			try {
 				if (page) {
 					progIS.update();
@@ -1723,6 +1738,7 @@ public class WikiDatabasePreparation {
 								CustomWikiModel wikiModel = new CustomWikiModel(
 										"https://" + lang + ".wikipedia.org/wiki/${image}",
 										"https://" + lang + ".wikipedia.org/wiki/${title}", imageUrlStorage, true);
+								wikiModel.addCategoryAlias(categoryAlias);
 								String rawWikiText = removeMacroBlocks(ctext, null, new HashMap<>(), null, lang,
 										title.toString(), null, null);
 								plainStr = generateHtmlArticle(rawWikiText, wikiModel);
@@ -1770,6 +1786,8 @@ public class WikiDatabasePreparation {
 
 	public static String getShortDescr(String rawWikiText, CustomWikiModel wikiModel) throws IOException {
 		final PlainTextConverter converter = new PlainTextConverter(false);
+		rawWikiText = getLeadSection(rawWikiText);
+		rawWikiText = BARE_EXTERNAL_LINK.matcher(rawWikiText).replaceAll("");
 		// clean up photos links [[.... ]] in the beginning only!
 		rawWikiText = rawWikiText.trim();
 		while (rawWikiText.startsWith("[")) {
@@ -1802,7 +1820,7 @@ public class WikiDatabasePreparation {
 					si = -1;
 				} 
 				int ni = plainStr.indexOf('\n', si + 1);
-				if (ni > OPTIMAL_LONG_DESCR && si > 0) {
+				if ((ni < 0 ? plainStr.length() : ni) > OPTIMAL_LONG_DESCR && si > 0) {
 					break;
 				}
 				si = ni;
@@ -1815,6 +1833,14 @@ public class WikiDatabasePreparation {
 			plainStr = plainStr.replace("()", "");
 		}
 		return plainStr;
+	}
+
+	private static String getLeadSection(String rawWikiText) {
+		String[] parts = SECTION_HEADER.split(rawWikiText, 2);
+		if (parts.length > 1 && !parts[0].trim().isEmpty()) {
+			return parts[0];
+		}
+		return rawWikiText;
 	}
 
 	public static String generateHtmlArticle(String text, CustomWikiModel wikiModel) throws IOException {
