@@ -26,6 +26,7 @@ import org.apache.commons.logging.LogFactory;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.sql.*;
+import java.util.List;
 import java.util.Map.Entry;
 
 public class OsmDbCreator implements IOsmStorageFilter {
@@ -166,6 +167,22 @@ public class OsmDbCreator implements IOsmStorageFilter {
 			}
 			return id;
 		}
+	}
+
+	/**
+	 * The id convertId() gives a way with these nodes, for a way that is not in this extract: the geohash part is
+	 * the sum of the node hashes, as for nodes stored in this database.
+	 */
+	public long convertMissingWayId(long id, List<Node> nodes) {
+		if (!addGeoHash || id < 0) {
+			return id;
+		}
+		long hash = 0;
+		for (Node n : nodes) {
+			hash += getNodeHash(n);
+		}
+		int l = (int) (hash & ((1 << (ObfConstants.SHIFT_ID - 1)) - 1));
+		return (id << ObfConstants.SHIFT_ID) + (EntityType.WAY.ordinal() % 2) + (l << 1);
 	}
 
 	private long getSimpleConvertId(long id, EntityType type, boolean newId) {
