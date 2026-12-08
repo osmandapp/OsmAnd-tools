@@ -28,7 +28,7 @@ public class InactiveUserCleanupRepository {
 
 	public static final String CYCLE_DONE = "DONE";
 
-	public record CleanupUser(int userid, String email, String category, String status, int mailsSent, int lastMail,
+	public record CleanupUser(int userid, String category, String status, int mailsSent, int lastMail,
 	                          LocalDateTime undeliveredTime) {
 	}
 
@@ -55,9 +55,9 @@ public class InactiveUserCleanupRepository {
 				STATUS_UNDELIVERED);
 	}
 
-	public synchronized void addToList(int userId, String email, String category, int cycleId) {
-		jdbc.update("INSERT OR REPLACE INTO inactive_cleanup_user(userid, email, category, status, cycle_id) " +
-				"VALUES (?, ?, ?, ?, ?)", userId, email, category, STATUS_NOTIFIED, cycleId);
+	public synchronized void addToList(int userId, String category, int cycleId) {
+		jdbc.update("INSERT OR REPLACE INTO inactive_cleanup_user(userid, category, status, cycle_id) " +
+				"VALUES (?, ?, ?, ?)", userId, category, STATUS_NOTIFIED, cycleId);
 	}
 
 	public synchronized void markMailSent(int userId, int mail) {
@@ -101,7 +101,7 @@ public class InactiveUserCleanupRepository {
 	}
 
 	private static final RowMapper<CleanupUser> CLEANUP_USER_MAPPER = (rs, n) -> new CleanupUser(
-			rs.getInt("userid"), rs.getString("email"), rs.getString("category"), rs.getString("status"),
+			rs.getInt("userid"), rs.getString("category"), rs.getString("status"),
 			rs.getInt("mails_sent"), rs.getInt("last_mail"), ts(rs, "undelivered_time"));
 
 	private static final RowMapper<Cycle> CYCLE_MAPPER = (rs, n) -> new Cycle(

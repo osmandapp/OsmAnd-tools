@@ -71,7 +71,7 @@ public class NotifyInactiveUsersOperationTest {
 	private EmailSenderService emailSender;
 	private ShareFileService shareFileService;
 	private EmailRegistryService emailRegistry;
-	private CloudUser user;
+	private CloudUserDevice device;
 	private UserFile file;
 	private NotifyInactiveUsersOperation operation;
 
@@ -84,7 +84,7 @@ public class NotifyInactiveUsersOperationTest {
 		config.operationSchemaInitializer(jdbc).run(null);
 		cleanupRepository = new InactiveUserCleanupRepository(jdbc);
 
-		user = new CloudUser();
+		CloudUser user = new CloudUser();
 		user.id = USER_ID;
 		user.email = EMAIL;
 		user.regTime = yearsAgo(3);
@@ -93,7 +93,7 @@ public class NotifyInactiveUsersOperationTest {
 		when(usersRepository.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(user)));
 		when(usersRepository.findById(USER_ID)).thenReturn(user);
 
-		CloudUserDevice device = new CloudUserDevice();
+		device = new CloudUserDevice();
 		device.lang = "en";
 		device.udpatetime = yearsAgo(3);
 		CloudUserDevicesRepository devicesRepository = mock(CloudUserDevicesRepository.class);
@@ -210,9 +210,9 @@ public class NotifyInactiveUsersOperationTest {
 	}
 
 	@Test
-	public void changedEmailStopsFurtherNotices() {
+	public void syncDuringCycleStopsFurtherNotices() {
 		cycle(today.plusDays(30), "MAIL_2", 1);
-		user.email = "new@example.com";
+		device.udpatetime = new Date();
 
 		Map<String, Object> result = run(REAL_RUN);
 
@@ -222,10 +222,9 @@ public class NotifyInactiveUsersOperationTest {
 	}
 
 	@Test
-	public void changedEmailPreventsDeletion() {
+	public void syncDuringCyclePreventsDeletion() {
 		cycle(today, "DELETE", 3);
-		when(emailRegistry.getBlockedEmails()).thenReturn(Set.of(EMAIL));
-		user.email = "new@example.com";
+		device.udpatetime = new Date();
 
 		run(REAL_RUN);
 
@@ -300,7 +299,7 @@ public class NotifyInactiveUsersOperationTest {
 
 	private Cycle cycle(LocalDate deletionDate, String nextStep, int mailsSent) {
 		Cycle cycle = cleanupRepository.createCycle(deletionDate, nextStep);
-		cleanupRepository.addToList(USER_ID, EMAIL, InactiveUserCleanupRepository.CATEGORY_NEVER_PRO, cycle.id());
+		cleanupRepository.addToList(USER_ID, InactiveUserCleanupRepository.CATEGORY_NEVER_PRO, cycle.id());
 		for (int mail = 1; mail <= mailsSent; mail++) {
 			cleanupRepository.markMailSent(USER_ID, mail);
 		}

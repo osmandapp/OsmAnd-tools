@@ -69,7 +69,7 @@ public class OperationRepositoryConfiguration {
 					"created_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, " +
 					"updated_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)");
 			jdbc.execute("CREATE TABLE IF NOT EXISTS inactive_cleanup_user (" +
-					"userid INTEGER PRIMARY KEY, email TEXT, category TEXT NOT NULL, status TEXT NOT NULL, " +
+					"userid INTEGER PRIMARY KEY, category TEXT NOT NULL, status TEXT NOT NULL, " +
 					"cycle_id INTEGER NOT NULL REFERENCES inactive_user_cycle(id), " +
 					"mails_sent INTEGER NOT NULL DEFAULT 0, last_mail INTEGER NOT NULL DEFAULT 0, " +
 					"listed_time TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, undelivered_time TIMESTAMP, " +
