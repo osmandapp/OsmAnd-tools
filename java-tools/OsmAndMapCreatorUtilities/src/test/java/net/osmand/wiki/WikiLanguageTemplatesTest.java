@@ -43,6 +43,9 @@ public class WikiLanguageTemplatesTest {
 		String raw = WikiDatabasePreparation.removeMacroBlocks(new StringBuilder("Call printf() in C (see below)."),
 				null, new HashMap<>(), null, "en", "Test", null, null);
 		assertEquals("Call printf() in C (see below).", raw);
+		String entity = WikiDatabasePreparation.removeMacroBlocks(new StringBuilder("Built (in 2020&nbsp;) and (A&#59;)."),
+				null, new HashMap<>(), null, "en", "Test", null, null);
+		assertEquals("Built (in 2020&nbsp;) and (A&#59;).", entity);
 	}
 
 	private static String shortDescription(String lang, String text) throws IOException, SQLException {

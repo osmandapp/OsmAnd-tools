@@ -751,7 +751,7 @@ public class WikiDatabasePreparation {
 
 	private static final Pattern LANG_CODE = Pattern.compile("[a-z]{2,3}(-[a-z]+)?");
 	private static final Pattern PAREN_LEADING_SEPARATOR = Pattern.compile("([(（])[ \\u00a0]*[,;，；、][ \\u00a0]*");
-	private static final Pattern PAREN_TRAILING_SEPARATOR = Pattern.compile("[ \\u00a0]*[,;，；、][ \\u00a0]*([)）])");
+	private static final Pattern PAREN_TRAILING_SEPARATOR = Pattern.compile("[ \\u00a0]*(?<!&#?[a-zA-Z0-9]{1,10})[,;，；、][ \\u00a0]*([)）])");
 	private static final Pattern EMPTY_PARENTHESES = Pattern.compile("[ \\u00a0]+[(（][ \\u00a0]*[)）]|(?<=[^\\x00-\\u2fff])（）");
 
 	// {{lang-uk|text}}, {{langx|uk|text}}, {{lang|uk|text}}, {{langue|uk|text}}, {{IPA|uk|ipa}}, {{IPA-uk|ipa}}, {{API|ipa}}
