@@ -72,6 +72,7 @@ import net.osmand.wiki.wikidata.WikiDataHandler;
 
 public class WikiDatabasePreparation {
 	private static final Log log = PlatformUtil.getLog(WikiDatabasePreparation.class);
+	private static final FrenchInlineTemplates frenchTemplates = new FrenchInlineTemplates();
 
 	private static final Set<String> unitsOfDistance = new HashSet<>(
 			Arrays.asList("mm", "cm", "m", "km", "in", "ft", "yd", "mi", "nmi", "m2"));
@@ -296,6 +297,10 @@ public class WikiDatabasePreparation {
 					licenseBlock.add(val);
 				}
 				beginInd = 0;
+				if ("fr".equals(lang) && frenchTemplates.append(val, bld)) {
+					i++;
+					continue;
+				}
 				String vallc = val.toLowerCase().trim();
 				if (val.equals("'")) {
 					// apostrophe template, kept apart from the following '' / ''' markup
