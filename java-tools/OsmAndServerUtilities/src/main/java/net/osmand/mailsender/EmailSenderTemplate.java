@@ -61,7 +61,7 @@ Public methods:
 	subject() - set Subject: (optional)
 
 	to() - add email(s) To:
-	bypassUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
+	bypassSendgridUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -92,7 +92,7 @@ public class EmailSenderTemplate {
 	private final HashMap<String, String> vars = new HashMap<>(); // set by set()
 	private String fromEmail, fromName, subject, body; // read from the template
 	private final HashMap<String, String> headers = new HashMap<>(); // optional email headers (read from the template)
-	private boolean bypassUnsubscribes;
+	private boolean bypassSendgridUnsubscribes;
 
 	private final String defaultEngine = System.getenv("DEFAULT_ENGINE");
 	private final String excludedDomains = System.getenv("EXCLUDE_DOMAINS");
@@ -169,7 +169,7 @@ public class EmailSenderTemplate {
 
 		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
 		mailObject.from = fromObject;
-		if (bypassUnsubscribes) {
+		if (bypassSendgridUnsubscribes) {
 			mailObject.setMailSettings(new BypassUnsubscribeSettings());
 		}
 		return mailObject;
@@ -263,8 +263,8 @@ public class EmailSenderTemplate {
 				.withDecimalStyle(DecimalStyle.of(locale))));
 	}
 
-	public EmailSenderTemplate bypassUnsubscribes() {
-		bypassUnsubscribes = true;
+	public EmailSenderTemplate bypassSendgridUnsubscribes() {
+		bypassSendgridUnsubscribes = true;
 		return this;
 	}
 

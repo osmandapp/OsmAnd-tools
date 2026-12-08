@@ -34,8 +34,8 @@ import net.osmand.server.api.operation.impl.NotifyInactiveUsersOperation.NextSte
 @RestController
 public class InactiveUsersHookController {
 
-	private static final String TOKEN_HEADER = "X-Hook-Token";
-	private static final String JOB_NAME = "hook";
+	private static final String TOKEN_HEADER = "X-INACTIVE-USERS-HOOK-TOKEN";
+	private static final String JOB_NAME = "inactive-users-hook";
 	private static final long PROGRESS_INTERVAL_MS = 20_000;
 	private static final Pattern ID_LIST = Pattern.compile("\\d+(,\\d+)*");
 

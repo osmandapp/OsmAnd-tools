@@ -148,10 +148,10 @@ public class EmailTemplateTest {
 	}
 
 	@Test
-	public void bypassUnsubscribesReachesSendGridRequest() throws IOException {
+	public void bypassSendgridUnsubscribesReachesSendGridRequest() throws IOException {
 		String bypass = "\"mail_settings\":{\"bypass_unsubscribe_management\":{\"enable\":true}}";
 
-		assertTrue(load("cloud/account/welcome").bypassUnsubscribes().sendGridMail("b@b.com").build().contains(bypass));
+		assertTrue(load("cloud/account/welcome").bypassSendgridUnsubscribes().sendGridMail("b@b.com").build().contains(bypass));
 		assertFalse(load("cloud/account/welcome").sendGridMail("b@b.com").build().contains("mail_settings"));
 	}
 
