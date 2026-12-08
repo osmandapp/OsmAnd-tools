@@ -52,6 +52,12 @@ public class CustomWikiModel extends WikiModel {
 		}
 	}
 
+	public void addCategoryAlias(String alias) {
+		if (!Algorithms.isEmpty(alias)) {
+			getNamespace().getCategory().addAlias(alias);
+		}
+	}
+
 	public String getContentsJson() {
 		Map<String, Map<String, Map<String, Object>>> finalData = new LinkedHashMap<>();
 		finalData.put("headers", dataMap);
