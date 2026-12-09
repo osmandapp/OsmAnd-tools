@@ -166,7 +166,7 @@ dependencies {
 
 
 
-    implementation(group: 'com.google.apis', name: 'google-api-services-androidpublisher', version: 'v3-rev20260706-2.0.0') {
+    implementation(group: 'com.google.apis', name: 'google-api-services-androidpublisher', version: 'v3-rev20261117-2.9.3') {
         transitive = true
     }
 

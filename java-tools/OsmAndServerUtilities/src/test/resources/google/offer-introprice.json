@@ -1,0 +1,22 @@
+{
+  "basePlanId": "p1y",
+  "offerId": "introprice",
+  "otherRegionsConfig": { "otherRegionsNewSubscriberAvailability": true },
+  "packageName": "net.osmand",
+  "phases": [ {
+    "duration": "P12M",
+    "otherRegionsConfig": { "relativeDiscount": 0.5 },
+    "recurrenceCount": 1,
+    "regionalConfigs": [
+      { "regionCode": "FR", "relativeDiscount": 0.5 },
+      { "regionCode": "IT", "relativeDiscount": 0.5 }
+    ]
+  } ],
+  "productId": "osmand_maps_annual_free_v1",
+  "regionalConfigs": [
+    { "newSubscriberAvailability": true, "regionCode": "FR" },
+    { "newSubscriberAvailability": true, "regionCode": "IT" }
+  ],
+  "state": "INACTIVE",
+  "targeting": { "acquisitionRule": { "scope": { "thisSubscription": { } } } }
+}
