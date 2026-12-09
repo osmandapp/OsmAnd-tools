@@ -1,36 +1,27 @@
-# CPU budget for the depth pipeline.
+# CPU/thread budget for the depth pipeline.
 #
-# Source this file at the start of every top-level script. It restricts the
-# process tree to DEPTH_CPU_PERCENT (default 30) of the CPUs available to it,
-# sets the thread limits of GDAL, OpenMP and the JVM, and exports
-# DEPTH_CPU_LIMIT for the Python helpers.
+# JOBS is the single multithreading setting: every entry script parses its -j,
+# clamps it with depth_cpu_clamp and calls depth_cpu_apply after parsing. The
+# helper pins the process tree to JOBS CPUs (at most nproc) and sets the GDAL,
+# OpenMP and JVM thread limits to the same number. Child scripts inherit
+# DEPTH_CPU_APPLIED, so they do not shrink the budget a second time.
 #
-# The cap is a CPU affinity of floor(nproc * percent / 100) CPUs, at least
-# one. Children inherit the affinity, so parallel tiles and regions share the
-# same budget instead of each taking 30% of the machine. Child scripts inherit
-# DEPTH_CPU_APPLIED, so sourcing this file again does not shrink the budget a
-# second time.
-#
-# On a machine where 30% is less than one CPU the pipeline still uses one CPU.
-
-_depth_cpu_dir=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
-if [ -z "${DEPTH_CPU_PERCENT:-}" ] && [ -f "$_depth_cpu_dir/depth_cpu.conf" ]; then
-    . "$_depth_cpu_dir/depth_cpu.conf"
-fi
+# A direct run without -j uses the JOBS environment variable, or 4 if it is
+# not set.
 
 depth_cpu_limit() {
+    _l=""
     if [ -n "${DEPTH_CPU_LIMIT:-}" ]; then
         case "$DEPTH_CPU_LIMIT" in
             ''|*[!0-9]*) ;;
-            *) if [ "$DEPTH_CPU_LIMIT" -ge 1 ]; then printf '%s\n' "$DEPTH_CPU_LIMIT"; return 0; fi ;;
+            *) _l=$DEPTH_CPU_LIMIT ;;
         esac
     fi
-    _n=$(nproc 2>/dev/null || echo 1)
-    _p=${DEPTH_CPU_PERCENT:-30}
-    case "$_p" in ''|*[!0-9]*) _p=30 ;; esac
-    [ "$_p" -ge 1 ] && [ "$_p" -le 100 ] || _p=30
-    _l=$((_n * _p / 100))
+    _l=${_l:-${JOBS:-4}}
+    case "$_l" in ''|*[!0-9]*) _l=4 ;; esac
     [ "$_l" -ge 1 ] || _l=1
+    _n=$(nproc 2>/dev/null || echo 1)
+    [ "$_l" -le "$_n" ] || _l=$_n
     printf '%s\n' "$_l"
 }
 
@@ -45,12 +36,8 @@ depth_cpu_clamp() {
 
 depth_cpu_apply() {
     [ "${DEPTH_CPU_APPLIED:-0}" = 1 ] && return 0
-    _p=${DEPTH_CPU_PERCENT:-30}
-    case "$_p" in ''|*[!0-9]*) _p=30 ;; esac
-    [ "$_p" -ge 1 ] && [ "$_p" -le 100 ] || _p=30
-    DEPTH_CPU_PERCENT=$_p
     DEPTH_CPU_LIMIT=$(depth_cpu_limit)
-    export DEPTH_CPU_PERCENT DEPTH_CPU_LIMIT
+    export DEPTH_CPU_LIMIT
     export OMP_NUM_THREADS="$DEPTH_CPU_LIMIT"
     export OPENBLAS_NUM_THREADS="$DEPTH_CPU_LIMIT"
     export MKL_NUM_THREADS="$DEPTH_CPU_LIMIT"
@@ -58,7 +45,6 @@ depth_cpu_apply() {
     export VECLIB_MAXIMUM_THREADS="$DEPTH_CPU_LIMIT"
     export GDAL_NUM_THREADS="$DEPTH_CPU_LIMIT"
     # Cap JVM parallelism without touching the per-script JAVA_OPTS memory settings.
-    # An existing ActiveProcessorCount is replaced so the cap cannot be bypassed.
     _jto=$(printf '%s' "${JAVA_TOOL_OPTIONS:-}" | sed -E 's/-XX:ActiveProcessorCount=[0-9]+//g')
     export JAVA_TOOL_OPTIONS="${_jto:+$_jto }-XX:ActiveProcessorCount=$DEPTH_CPU_LIMIT"
     if command -v taskset >/dev/null 2>&1; then
@@ -78,5 +64,3 @@ PY
     DEPTH_CPU_APPLIED=1
     export DEPTH_CPU_APPLIED
 }
-
-depth_cpu_apply

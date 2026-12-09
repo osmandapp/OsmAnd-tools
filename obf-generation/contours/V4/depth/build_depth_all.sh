@@ -5,8 +5,10 @@
 #
 #   -D DATA_DIR  folder of download_all.sh; logs go to DATA_DIR/tmp/logs/REGION.log
 #   -c MAP_CREATOR_DIR  unzipped OsmAndMapCreator
-#   -j JOBS      tiles built at a time inside every region (build_depth_region.sh -j), default 4
-#   -P PARALLEL  regions built at a time, default all of them
+#   -j JOBS      tiles built at a time inside every region (build_depth_region.sh -j), default 4;
+#                JOBS is also the CPU/thread budget of the whole run
+#   -P PARALLEL  regions built at a time, default all of them; the Jenkins job uses 1, so JOBS is the
+#                total concurrency, -P is an advanced override for manual runs
 #   -k           keep: a region whose OBF exists is skipped
 #   REGION       names known to build_depth_region.sh, e.g. Netherlands_contours Europe_contours World_contours
 #                World_Northern_hemisphere_points
@@ -38,6 +40,7 @@ LOGS="${DEPTH_LOGS:-$DATA/tmp/logs}"; mkdir -p "$LOGS"
 [ "$PARALLEL" -gt 0 ] || PARALLEL=$#
 JOBS=$(depth_cpu_clamp "$JOBS")
 PARALLEL=$(depth_cpu_clamp "$PARALLEL")
+depth_cpu_apply
 
 START=$(date +%s)
 build() {

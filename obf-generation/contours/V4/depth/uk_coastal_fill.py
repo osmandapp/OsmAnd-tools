@@ -273,7 +273,7 @@ def main():
     parser.add_argument("--tile", type=int, default=4096, help="tile size in cells")
     parser.add_argument("--margin", type=int, default=500, help="overlap margin in cells")
     parser.add_argument("-j", "--jobs", type=int, default=cpu_limit(),
-                        help="tiles processed in parallel (default: 30%% of the available cores)")
+                        help="tiles processed in parallel (default: JOBS, or 4 if unset)")
     parser.add_argument("--name", default="uk_filled", help="name of the output VRT")
     parser.add_argument("--exclude", help="OsmAnd .poly to mask out (Ireland)")
     parser.add_argument("--exclude-raster", help="raster whose valid cells are masked out (INFOMAR)")

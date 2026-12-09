@@ -30,6 +30,8 @@ while [ $# -gt 0 ]; do
 		*) TILES+=("$1"); shift ;;
 	esac
 done
+JOBS=$(depth_cpu_clamp "$JOBS")
+depth_cpu_apply
 
 case "$VER" in
 	2024) DIR=v12 ;;

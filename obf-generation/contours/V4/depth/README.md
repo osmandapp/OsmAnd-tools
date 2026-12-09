@@ -286,26 +286,27 @@ depth only after its water level is subtracted; the levels are the long-term mea
   does not list them and there is nothing to cut.
 - Attribution: swisstopo (see `LICENSES.md`).
 
-### CPU budget
+### Multithreading
 
-The pipeline has one global CPU setting, `DEPTH_CPU_PERCENT` in `depth_cpu.conf` (default 30). Every entry script
-sources `depth_cpu.sh`, which pins the process tree to `floor(nproc * DEPTH_CPU_PERCENT / 100)` CPUs (at least one)
-and sets `OMP_NUM_THREADS`, `GDAL_NUM_THREADS` and the JVM `ActiveProcessorCount` to that number. Parallel tiles,
-regions and Python workers inherit the same affinity, so no subtask exceeds the budget. Override the setting for
-one run without editing the file: `DEPTH_CPU_PERCENT=50 ./build_depth_all.sh ...`.
+`JOBS` is the single multithreading setting of the pipeline. Every entry script clamps its `-j` to `JOBS`, and
+`depth_cpu.sh` pins the process tree to `JOBS` CPUs (at most `nproc`) while setting `OMP_NUM_THREADS`,
+`GDAL_NUM_THREADS` and the JVM `ActiveProcessorCount` to the same number. Parallel downloads, source checks,
+tiles and Python workers all use it. A direct run without `-j` uses the `JOBS` environment variable, or 4.
+The Jenkins job passes `JOBS` to every step and builds one region at a time (`-P 1`); `-P` remains an advanced
+override for manual runs and multiplies the tile count.
 
 ### All maps at once
 
 ```
-./build_depth_all.sh -D /data/depth -c /opt/OsmAndMapCreator -j 4 [-P 6] [-k] Netherlands_contours Ireland_contours \
+./build_depth_all.sh -D /data/depth -c /opt/OsmAndMapCreator -j 8 [-k] Netherlands_contours Ireland_contours \
     France_contours Great_Britain_contours Norway_contours New-zealand_contours Gulf_of_Mexico_north-west_contours \
     Europe_contours Europe_points World_contours World_Northern_hemisphere_points World_Southern_hemisphere_points
 ```
 
-The regions do not depend on each other, so they run at the same time (`-P` at most), each with `-j` tiles at a time
-and a log in `tmp/logs/REGION.log`; the console gets a start, done or FAILED line (with the end of the log) per
-region. Cores and memory grow with the number of regions: every region also runs its map sections in parallel, one
-Java each (`JAVA_OPTS`, `-Xmx16g` by default).
+The regions do not depend on each other. The Jenkins job builds one region at a time with `JOBS` tiles and passes
+`JOBS` to every step, so it is the total concurrency. `-P` is an advanced override for manual runs: it builds that
+many regions at once, each still with `JOBS` tiles, so the total becomes `JOBS * PARALLEL`. Every region writes a log
+in `tmp/logs/REGION.log`; the console gets a start, done or FAILED line (with the end of the log) per region.
 
 ### Maps without the detailed regions
 

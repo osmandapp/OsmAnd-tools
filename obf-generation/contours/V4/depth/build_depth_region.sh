@@ -179,6 +179,7 @@ while [ $# -gt 0 ]; do
 done
 JOBS=$(depth_cpu_clamp "$JOBS")
 SHORE_JOBS=$(depth_cpu_clamp "$SHORE_JOBS")
+depth_cpu_apply
 if [ -n "$DATA" ]; then
 	EMODNET="$DATA/src/emodnet/emodnet_2024.vrt"; GEBCO="$DATA/src/gebco/gebco_2026.vrt"
 	GEBCO_TIERS="0.3:6-9 0.05:10-12 0.02:13-"; OVERVIEW_Z5_8="0.02:5-8"

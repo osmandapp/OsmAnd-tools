@@ -1,53 +1,33 @@
-"""CPU budget of the depth pipeline, shared with depth_cpu.sh.
+"""CPU/thread budget of the depth pipeline, shared with depth_cpu.sh.
 
-The global setting is DEPTH_CPU_PERCENT in depth_cpu.conf (default 30).
-Importing this module also applies the affinity cap to a Python entry point
-that was started without the shell helper; child processes inherit it.
+JOBS is the single multithreading setting: the shell helper pins the process
+tree to JOBS CPUs and exports DEPTH_CPU_LIMIT; direct Python runs read JOBS
+(or 4) and apply the same affinity. Importing this module also applies the
+cap to a Python entry point that was started without the shell helper.
 """
 import os
 
-_HERE = os.path.dirname(os.path.abspath(__file__))
-_CONF = os.path.join(_HERE, "depth_cpu.conf")
 
-
-def _conf_percent():
+def _int_or(value, default):
     try:
-        with open(_CONF, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("DEPTH_CPU_PERCENT="):
-                    return int(line.split("=", 1)[1].strip())
-    except (OSError, ValueError):
-        pass
-    return 30
-
-
-def cpu_percent():
-    value = os.environ.get("DEPTH_CPU_PERCENT")
-    try:
-        percent = int(value) if value else _conf_percent()
-    except ValueError:
-        percent = _conf_percent()
-    return percent if 1 <= percent <= 100 else 30
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def cpu_limit():
-    """At most DEPTH_CPU_PERCENT of the available CPUs, at least one."""
-    value = os.environ.get("DEPTH_CPU_LIMIT")
-    if value:
-        try:
-            return max(1, int(value))
-        except ValueError:
-            pass
+    """At most JOBS CPUs (or DEPTH_CPU_LIMIT from the shell), at least one."""
+    value = os.environ.get("DEPTH_CPU_LIMIT") or os.environ.get("JOBS") or "4"
+    limit = max(1, _int_or(value, 4))
     try:
         cpus = len(os.sched_getaffinity(0))
     except AttributeError:
         cpus = os.cpu_count() or 1
-    return max(1, cpus * cpu_percent() // 100)
+    return min(limit, max(1, cpus))
 
 
 def clamp_jobs(jobs):
-    """An explicit -j cannot exceed the CPU budget."""
+    """An explicit -j cannot exceed JOBS."""
     return max(1, min(int(jobs), cpu_limit()))
 
 

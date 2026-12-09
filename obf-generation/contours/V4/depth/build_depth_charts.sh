@@ -60,6 +60,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 JOBS=$(depth_cpu_clamp "$JOBS")
+depth_cpu_apply
 if [ -n "$DATA" ]; then
 	: "${FGDB:=$(ls -d "$DATA"/src/norway/*.gdb | head -1)}"; : "${LAND:=$DATA/mask/land_polygons.gpkg}"; : "${OUT:=$DATA/build}"
 fi

@@ -10,8 +10,6 @@
 # each one has its exact length; rerunning the script continues where it stopped.
 set -euo pipefail
 
-HERE=$(cd "$(dirname "$0")" && pwd)
-source "$HERE/depth_cpu.sh"
 YEAR=2026; GRID=elevation; FMT=geotiff; PARTS=8; OUT=.; DO_UNZIP=0
 while [ $# -gt 0 ]; do
 	case "$1" in

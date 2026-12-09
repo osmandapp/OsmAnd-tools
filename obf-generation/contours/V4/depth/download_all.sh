@@ -52,6 +52,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 JOBS=$(depth_cpu_clamp "$JOBS")
+depth_cpu_apply
 [ -n "$OUT" ] || { echo "Give the target folder: -o DIR" >&2; exit 1; }
 if [ $DATA -eq 0 ] && [ $MASK -eq 0 ]; then DATA=1; MASK=1; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)

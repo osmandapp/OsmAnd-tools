@@ -82,6 +82,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 JOBS=$(depth_cpu_clamp "$JOBS")
+depth_cpu_apply
 [ -n "$DATA" ] || { echo "No -D DATA_DIR, see --help" >&2; exit 1; }
 SRC="$DATA/src/swiss_lakes/asc"
 OUT="${OUT:-$DATA/build}"

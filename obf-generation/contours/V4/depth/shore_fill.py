@@ -256,7 +256,7 @@ def main():
     parser.add_argument('--tile', type=int, default=2048, help='tile size in cells')
     parser.add_argument('--margin', type=int, default=512, help='overlap margin in cells')
     parser.add_argument('-j', '--jobs', type=int, default=cpu_limit(),
-                        help='tiles processed in parallel (default: 30%% of the available cores)')
+                        help='tiles processed in parallel (default: JOBS, or 4 if unset)')
     parser.add_argument('--all-touched', action='store_true',
                         help='rasterise a cell when the water polygon touches it: a shore cell whose centre is on land gets a depth too; the bands and contours are cut by the water outline later')
     parser.add_argument('--force', action='store_true', help='reprocess existing tiles')

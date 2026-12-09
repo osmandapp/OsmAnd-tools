@@ -23,6 +23,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 JOBS=$(depth_cpu_clamp "$JOBS")
+depth_cpu_apply
 [ -n "$OUT" ] && [ -d "$OUT" ] || { echo "Give the download folder: check_sources.sh DIR" >&2; exit 1; }
 for tool in gdalinfo gdallocationinfo gdalbuildvrt ogrinfo; do
 	command -v $tool >/dev/null || { echo "FAIL $tool not found (GDAL)" >&2; exit 1; }
