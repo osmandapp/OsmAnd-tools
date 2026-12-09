@@ -1054,6 +1054,10 @@ public class UserdataService {
 
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
+        UserFile latest = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(dev.userid, name, type);
+        if (latest != null && isDeletedVersion(latest)) {
+            return;
+        }
         CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
         usf.name = name;
         usf.type = type;
