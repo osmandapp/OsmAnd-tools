@@ -192,8 +192,10 @@ if [ -f "$SRC/netherlands/fill/netherlands_filled.vrt" ]; then
 		"$SRC/netherlands/fill/netherlands_filled_interp.vrt" <<'EOF' 2>/dev/null
 import math, sys
 import rasterio
-# gaps of the Wadden Sea and of the Texel: the base has no data there, the fill closes them
-gaps = [(6.2245, 53.5507, "Wadden Sea"), (6.6415, 53.5877, "Texel"), (6.4873, 53.5569, "Ameland")]
+# gaps of the Wadden Sea and of the Texel: the base has no data there, the fill closes them.
+# The Texel point is a cell centre: 53.5877 lies exactly on the corner of the 0.0002 degree grid
+# and GDAL may sample the empty neighbour instead of the filled cell 22 m south.
+gaps = [(6.2245, 53.5507, "Wadden Sea"), (6.6415, 53.5875, "Texel"), (6.4873, 53.5569, "Ameland")]
 # the waters of the neighbours stay out of the map
 out = [(2.00, 51.70, "UK North Sea"), (3.00, 51.50, "Scheldt"), (7.00, 54.00, "German Bight")]
 with rasterio.open(sys.argv[1]) as base, rasterio.open(sys.argv[2]) as filled, \
