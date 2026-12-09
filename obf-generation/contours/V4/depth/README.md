@@ -40,6 +40,8 @@ negative, leftover archives; it also writes a VRT per gridded source (`gebco_202
 | `cudem_ninth` | NOAA CUDEM 1/9″, 930 tiles, disabled in `download_all.sh` for now | 187.38 GB |
 | `norway` | Kartverket "Sjøkart - Dybdedata", FGDB, open (Geonorge "no restrictions") | 2.33 GB |
 | `netherlands` | Rijkswaterstaat bottom height 20 m 2024, Zeeland, NCP 2019, CC0 | 0.26 GB |
+| `great_lakes` | NOAA NCEI Great Lakes bathymetry: five 3″ grids and four contour sets | 0.34 GB (~0.6 GB unzipped) |
+| `swiss_lakes` | swisstopo swissBATHY3D: 22 lakes, ESRI ASCII grids | 2.8 GB (~11 GB unzipped) |
 | `mask` | OSM land polygons (coastline only, rebuilt daily), osmdata.openstreetmap.de, ODbL | 0.92 GB |
 
 Licences of all sources, used and rejected: [LICENSES.md](LICENSES.md).
@@ -159,7 +161,10 @@ TIERS="0.05:9-10 0.02:11-12 0.01:13 0.005:14 0.0025:15 0.001:16-22" \
 ```
 
 - The sources live in `src/great_lakes/`: `contours/<lake>/*.shp` and `grids/<lake>_lld/<lake>_lld.tif`
-  (GeoTIFF, NAD83, Float32, NoData -9999). The result is `build/Great_Lakes_contours.depth.obf`: a map
+  (GeoTIFF, NAD83, Float32, NoData -9999). `download_all.sh --data` fetches them with
+  `download_great_lakes.sh`; `--only great_lakes` fetches just this set, and `--no-contours` leaves out the
+  charted lines that the default `CONTOURS=grid` build does not use. The result is
+  `build/Great_Lakes_contours.depth.obf`: a map
   section of the contours, one of the depth areas (the bands 0-2, 2-5 and 5-10 m, as the other depth maps
   fill them) and one per tier of soundings.
 - The bands are cut by the water outline the map draws (`osm_lake_outline.py`, cached in
@@ -254,6 +259,8 @@ depth only after its water level is subtracted; the levels are the long-term mea
 
 - The tiles are unzipped to `src/swiss_lakes/asc/<lake>/*.asc` (no `.prj`: the product is CHLV95, so the
   warp states `-s_srs EPSG:2056`; the nodata value differs between the lakes, GDAL takes it from the header).
+  `download_all.sh --data` fetches and unpacks them with `download_swiss_lakes.py`; `--only swiss_lakes`
+  fetches just this set.
 - Working grid 0.00002 degrees (about 2 m); the contours use the standard levels (2, 5, 10, 20, 50, 100,
   200 m - only those a lake reaches), the areas are the bands 0-2, 2-5 and 5-10 m, written cumulatively
   (`depth_areas_osm.py --cumulative`: class 5 covers everything shallower than 10 m, class 2 everything

@@ -27,6 +27,8 @@
 #                DIR/mask and DIR/src/ireland (run --only emodnet,mask,ireland first)
 #   nz           LINZ hydrographic chart vector data: depth contours, soundings, depth areas in 5 scale bands, WFS
 #                into one GeoPackage; needs env LINZ_API_KEY (free LINZ Data Service key)
+#   great_lakes  NOAA NCEI Great Lakes bathymetry: five 3" grids and four contour sets ~0.34 GB
+#   swiss_lakes  swisstopo swissBATHY3D: 22 lakes, ESRI ASCII grids ~2.8 GB zipped, ~11 GB unpacked
 # --mask  OSM land polygons (osmdata.openstreetmap.de, coastline only) into DIR/mask/  ~0.9 GB zip
 # Without --data and --mask both are downloaded.
 #
@@ -452,5 +454,17 @@ if want nz; then
 		done
 		mv "$SRC/nz/linz_hydro.tmp.gpkg" "$SRC/nz/linz_hydro.gpkg"
 	fi
+fi
+if want great_lakes; then
+	echo "== great_lakes"
+	lake_args=(-o "$SRC/great_lakes" -j "$JOBS")
+	if [ $DRY -eq 1 ]; then lake_args+=(--dry-run); fi
+	"$HERE/download_great_lakes.sh" "${lake_args[@]}"
+fi
+if want swiss_lakes; then
+	echo "== swiss_lakes"
+	lake_args=(-o "$SRC/swiss_lakes" -j "$JOBS")
+	if [ $DRY -eq 1 ]; then lake_args+=(--dry-run); fi
+	"$HERE/download_swiss_lakes.py" "${lake_args[@]}"
 fi
 echo "Done: $OUT"
