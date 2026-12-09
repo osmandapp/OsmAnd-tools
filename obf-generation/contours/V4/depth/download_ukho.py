@@ -11,8 +11,9 @@ Each survey is processed end to end by its worker: the zip is downloaded into DI
 taken from there if a run was interrupted), converted to DIR/grid/<TITLE>.tif by uk_zip_to_tif.py,
 and then deleted, so the disk holds at most as many zips as there are workers plus the tifs. A zip
 left in incoming is converted on start, not downloaded again. DIR/downloaded/<id> records the tif.
-Zips taken from --zip-dir are a source archive and are never deleted; without UKHO_TOKEN such a
-run converts what is there and reports the missing surveys.
+Zips taken from --zip-dir are a source archive and are never deleted. Without UKHO_TOKEN only
+the zips that are already there are converted; when there are none the script returns at once and
+leaves the existing grid untouched (use "Build with Parameters", not Rebuild, to pass the token).
 
 Usage:
   UKHO_TOKEN=... [UKHO_REFRESH_TOKEN=...] download_ukho.py -o DIR/src/uk [-j 4] [--retries 5]
@@ -190,12 +191,31 @@ def main():
     dl_jobs = max(1, args.download_jobs)
     incoming = os.path.abspath(f"{uk}/incoming")
     zip_dir = os.path.abspath(args.zip_dir) if args.zip_dir else incoming
+    os.makedirs(incoming, exist_ok=True)
     if not os.path.isdir(zip_dir):
         sys.exit(f"--zip-dir {zip_dir} does not exist")
-    os.makedirs(incoming, exist_ok=True)
     os.makedirs(f"{uk}/downloaded", exist_ok=True)
     os.makedirs(f"{uk}/tmp", exist_ok=True)
     meta = f"{uk}/featuremetadata.json"
+
+    def existing_zips():
+        ids = set()
+        for base in {incoming, zip_dir}:
+            try:
+                with os.scandir(base) as entries:
+                    for entry in entries:
+                        if entry.is_file() and entry.name.endswith(".zip"):
+                            ids.add(entry.name[:-4])
+            except FileNotFoundError:
+                pass
+        return ids
+
+    available = existing_zips()
+    if not _token and not available and not args.list:
+        print("UKHO_TOKEN is empty and there are no survey zips to convert; "
+              "leaving the existing UK grid untouched. Start the build with Build with "
+              "Parameters, not Rebuild: Rebuild does not pass password parameters.", flush=True)
+        return
 
     if args.refresh_index or not os.path.exists(meta):
         print("fetching the survey index (about 50 MB)...", flush=True)
@@ -216,7 +236,8 @@ def main():
             print(f"{s['size'] / 1e6:9.1f} MB  {s['year']}  {s['title'][:90]}")
         return
     if not _token:
-        print("UKHO_TOKEN is not set: only the zips that are already there can be converted",
+        surveys = [s for s in surveys if s["id"] in available]
+        print("UKHO_TOKEN is empty: converting %d existing survey zips, no downloads" % len(surveys),
               flush=True)
     if args.limit:
         surveys = surveys[:args.limit]
