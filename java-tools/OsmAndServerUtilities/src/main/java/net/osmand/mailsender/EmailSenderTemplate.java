@@ -62,6 +62,7 @@ Public methods:
 
 	to() - add email(s) To:
 	bypassSendgridUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
+	bypassSendgridSpamReports() - SendGrid delivers to addresses that reported spam too (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -93,6 +94,7 @@ public class EmailSenderTemplate {
 	private String fromEmail, fromName, subject, body; // read from the template
 	private final HashMap<String, String> headers = new HashMap<>(); // optional email headers (read from the template)
 	private boolean bypassSendgridUnsubscribes;
+	private boolean bypassSendgridSpamReports;
 
 	private final String defaultEngine = System.getenv("DEFAULT_ENGINE");
 	private final String excludedDomains = System.getenv("EXCLUDE_DOMAINS");
@@ -169,8 +171,8 @@ public class EmailSenderTemplate {
 
 		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
 		mailObject.from = fromObject;
-		if (bypassSendgridUnsubscribes) {
-			mailObject.setMailSettings(new BypassUnsubscribeSettings());
+		if (bypassSendgridUnsubscribes || bypassSendgridSpamReports) {
+			mailObject.setMailSettings(new BypassSettings(bypassSendgridUnsubscribes, bypassSendgridSpamReports));
 		}
 		return mailObject;
 	}
@@ -268,6 +270,11 @@ public class EmailSenderTemplate {
 		return this;
 	}
 
+	public EmailSenderTemplate bypassSendgridSpamReports() {
+		bypassSendgridSpamReports = true;
+		return this;
+	}
+
 	public boolean hasEmptyToList() {
 		return toList.isEmpty();
 	}
@@ -356,14 +363,23 @@ public class EmailSenderTemplate {
 		return email.replace("\u200F", "").replace("\u2028", "").trim().toLowerCase(Locale.ROOT);
 	}
 
-	// SendGrid does not send email to unsubscribed addresses. This setting tells SendGrid to send it.
+	// SendGrid does not send email to unsubscribed addresses or to addresses that reported spam. These settings tell SendGrid to send it.
 	@JsonInclude(JsonInclude.Include.NON_NULL)
-	private static class BypassUnsubscribeSettings extends MailSettings {
+	private static class BypassSettings extends MailSettings {
 		@JsonProperty("bypass_unsubscribe_management")
-		private final Setting bypassUnsubscribeManagement = new Setting();
+		private final Setting bypassUnsubscribeManagement;
+		@JsonProperty("bypass_spam_management")
+		private final Setting bypassSpamManagement;
 
-		BypassUnsubscribeSettings() {
-			bypassUnsubscribeManagement.setEnable(true);
+		BypassSettings(boolean unsubscribes, boolean spamReports) {
+			bypassUnsubscribeManagement = unsubscribes ? enabledSetting() : null;
+			bypassSpamManagement = spamReports ? enabledSetting() : null;
+		}
+
+		private static Setting enabledSetting() {
+			Setting setting = new Setting();
+			setting.setEnable(true);
+			return setting;
 		}
 	}
 

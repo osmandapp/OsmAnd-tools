@@ -92,11 +92,11 @@ public class EmailSenderService {
     private static final Log LOGGER = LogFactory.getLog(EmailSenderService.class);
 
 	private static EmailSenderTemplate notificationEmail() {
-		return new EmailSenderTemplate().bypassSendgridUnsubscribes();
+		return new EmailSenderTemplate().bypassSendgridUnsubscribes().bypassSendgridSpamReports();
 	}
 
     public void sendOsmAndCloudPromoEmail(String email, String promo) {
-		boolean ok = notificationEmail()
+		boolean ok = new EmailSenderTemplate()
 				.load("cloud/promo")
 				.set("PROMO", promo)
 				.to(email)
@@ -396,7 +396,7 @@ public class EmailSenderService {
 	}
     
     public boolean sendPromocodesEmails(String mailTo, String templateId, String promocodes) {
-	    boolean ok = notificationEmail()
+	    boolean ok = new EmailSenderTemplate()
 			    .load(templateId) // should be "promocode/ios" or "promocode/anroid"
 			    .to(Arrays.asList(mailTo.split(",")))
 			    .set("PROMOCODE", promocodes)

@@ -186,7 +186,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			forEachWithProgress(params, allUserIds(ctx), ctx, userId -> catchUserError(userId, result,
 					() -> collectUser(userId, cleanupUsers.get(userId), cycle.id(), test, result)));
 		} else {
-			Set<String> blocked = step == Step.DELETE ? emailRegistry.getBlockedEmails() : Set.of();
+			Set<String> blocked = step == Step.DELETE ? emailRegistry.getUndeliveredEmails() : Set.of();
 			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), ctx,
 					cleanupUser -> catchUserError(cleanupUser.userid(), result,
 							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, result)));

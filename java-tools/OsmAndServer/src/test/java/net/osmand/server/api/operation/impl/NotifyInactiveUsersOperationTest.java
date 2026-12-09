@@ -191,7 +191,7 @@ public class NotifyInactiveUsersOperationTest {
 	@Test
 	public void deletionDayKeepsFilesWhenTheAddressIsBlocked() {
 		cycle(today, "DELETE", 3);
-		when(emailRegistry.getBlockedEmails()).thenReturn(Set.of(EMAIL));
+		when(emailRegistry.getUndeliveredEmails()).thenReturn(Set.of(EMAIL));
 
 		run(REAL_RUN);
 

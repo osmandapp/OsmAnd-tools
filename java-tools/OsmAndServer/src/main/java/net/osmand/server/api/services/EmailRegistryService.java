@@ -14,6 +14,7 @@ import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Service;
 
+import net.osmand.mailsender.EmailSenderMain;
 import net.osmand.mailsender.EmailSenderTemplate;
 
 @Service
@@ -33,8 +34,9 @@ public class EmailRegistryService {
 		return searchEmails;
 	}
 
-	public Set<String> getBlockedEmails() {
-		return jdbcTemplate.queryForList("select email from email_blocked", String.class).stream()
+	public Set<String> getUndeliveredEmails() {
+		return jdbcTemplate.queryForList("select email from email_blocked where reason is distinct from ?", String.class,
+						EmailSenderMain.SENDGRID_SPAM_REPORTS).stream()
 				.map(EmailSenderTemplate::trimLowerCaseEmail).collect(Collectors.toSet());
 	}
 
