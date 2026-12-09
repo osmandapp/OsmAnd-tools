@@ -21,7 +21,7 @@ Usage:
   -o DIR          src/uk directory (created); zips land in DIR/incoming, tifs in DIR/grid
   -j JOBS         conversion workers (default: 30% of the available cores); slow BAG warps and
                   huge CSVs saturate the cores long after the download has finished
-  --download-jobs N  parallel downloads (default 7)
+  --download-jobs N  parallel downloads (default 4)
   --retries N     attempts per survey; a stream cut mid-way restarts it (default 5)
   --limit N       only the first N surveys of the selection (smallest first), for a test run
   --zip-dir DIR   take the zips from DIR instead of DIR/incoming and never delete them: a set
@@ -175,8 +175,8 @@ def main():
     ap.add_argument("-o", required=True, help="src/uk directory")
     ap.add_argument("-j", type=int, default=cpu_limit(),
                     help="conversion workers (default: 30%% of the available cores)")
-    ap.add_argument("--download-jobs", type=int, default=7,
-                    help="parallel downloads (default 7)")
+    ap.add_argument("--download-jobs", type=int, default=4,
+                    help="parallel downloads (default 4)")
     ap.add_argument("--retries", type=int, default=5, help="attempts per survey (default 5)")
     ap.add_argument("--limit", type=int, help="only the first N surveys (smallest first)")
     ap.add_argument("--zip-dir", help="take the zips from here and never delete them "

@@ -383,7 +383,7 @@ if want uk; then
 		echo "uk           UKHO Seabed Mapping Service surveys (BAG or CSV points), then the EMODnet underlay, uk.vrt and the coastal fill"
 	else
 		mkdir -p "$SRC/uk/incoming" "$SRC/uk/grid" "$SRC/uk/downloaded"
-		uk_args=(-o "$SRC/uk" -j "$UKHO_CONV_JOBS" --download-jobs 7)
+		uk_args=(-o "$SRC/uk" -j "$UKHO_CONV_JOBS" --download-jobs 4)
 		# the zips downloaded earlier are an archive: take them from there and never delete them
 		[ ! -d "$SRC/uk/incoming_full" ] || uk_args+=(--zip-dir "$SRC/uk/incoming_full")
 		# download and convert; without UKHO_TOKEN only the zips already there are converted
