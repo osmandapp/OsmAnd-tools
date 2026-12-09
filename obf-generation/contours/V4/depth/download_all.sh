@@ -207,12 +207,12 @@ fi
 if want netherlands; then
 	echo "== netherlands"
 	R=https://downloads.rijkswaterstaatdata.nl
-	NL="$R/bodemhoogte_20mtr/bodemhoogte_20mtr_2024.tif $R/bodemhoogte_zeeland/bodemhoogte_zeeland.tif $R/bathymetrie_ncp/bathymetrie_ncp_juni_2019.tif"
+	NL_URLS="$R/bodemhoogte_20mtr/bodemhoogte_20mtr_2024.tif $R/bodemhoogte_zeeland/bodemhoogte_zeeland.tif $R/bathymetrie_ncp/bathymetrie_ncp_juni_2019.tif"
 	# NSGI hydroid (LAT) and NAP geoid of PROJ: their difference is how far chart datum lies below NAP
-	NL="$NL https://cdn.proj.org/nl_nsgi_nllat2018.tif https://cdn.proj.org/nl_nsgi_nlgeo2018.tif"
-	if [ $DRY -eq 1 ]; then printf "%s\n" $NL | report netherlands
+	NL_URLS="$NL_URLS https://cdn.proj.org/nl_nsgi_nllat2018.tif https://cdn.proj.org/nl_nsgi_nlgeo2018.tif"
+	if [ $DRY -eq 1 ]; then printf "%s\n" $NL_URLS | report netherlands
 	else
-		for u in $NL; do fetch "$u" "$SRC/netherlands/$(basename "$u")"; done
+		for u in $NL_URLS; do fetch "$u" "$SRC/netherlands/$(basename "$u")"; done
 		# The coastal gap between the Rijkswaterstaat grids and the shore is filled by Laplace, like UK and
 		# France. The working grid is 0.0002 degrees in chart datum: the NCP 2019 is LAT already, the
 		# bodemhoogte 2024 is NAP, so the NSGI geoids bring it to LAT (depth + nlgeo2018 - nllat2018).
@@ -252,7 +252,7 @@ if want netherlands; then
 				--limit "$NETHERLANDS_COASTAL_FILL" --name netherlands_filled -j "$JOBS" --force
 			# the EMODnet base of the map: only inside the contour of the detailed data
 			python3 "$HERE/depth_emodnet_base.py" --name netherlands \
-				--detail "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif" \
+				--detail "$SRC/netherlands/bathymetrie_ncp_juni_2019.tif" "$SRC/netherlands/bodemhoogte_20mtr_2024.tif" \
 				--emodnet "$SRC/emodnet/emodnet_2024.vrt" --bbox 1.7 51.1 7.3 55.7 \
 				--out "$NL_FILL/netherlands_emodnet_base.tif" \
 				--region "$SRC/netherlands/netherlands_emodnet_region.gpkg"
