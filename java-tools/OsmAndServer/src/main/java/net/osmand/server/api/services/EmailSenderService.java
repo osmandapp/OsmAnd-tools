@@ -91,12 +91,12 @@ public class EmailSenderService {
 
     private static final Log LOGGER = LogFactory.getLog(EmailSenderService.class);
 
-	private static EmailSenderTemplate requiredEmail() {
+	private static EmailSenderTemplate notificationEmail() {
 		return new EmailSenderTemplate().bypassSendgridUnsubscribes();
 	}
 
     public void sendOsmAndCloudPromoEmail(String email, String promo) {
-		boolean ok = requiredEmail()
+		boolean ok = notificationEmail()
 				.load("cloud/promo")
 				.set("PROMO", promo)
 				.to(email)
@@ -108,7 +108,7 @@ public class EmailSenderService {
 	public boolean sendCloudInactiveEmail(String email, String lang, String category, LocalDate deletionDate) {
 		boolean ok;
 		try {
-			ok = requiredEmail()
+			ok = notificationEmail()
 					.load("cloud/inactive/" + category, lang)
 					.setDate("DELETION_DATE", deletionDate, FormatStyle.LONG)
 					.to(email)
@@ -221,7 +221,7 @@ public class EmailSenderService {
 		if (userFile != null && userFile.filesize > 0) {
 			meta = meta + " · " + Algorithms.formatFileSize(userFile.filesize);
 		}
-		return requiredEmail()
+		return notificationEmail()
 				.load(template, lang)
 				.set("FILE_NAME", htmlText(name))
 				.set("FILE_NAME_PLAIN", plainText(name))
@@ -298,7 +298,7 @@ public class EmailSenderService {
 		} else {
 			return;
 		}
-		EmailSenderTemplate sender = requiredEmail()
+		EmailSenderTemplate sender = notificationEmail()
 				.load("cloud/purchase/receipt", lang)
 				.set("EMAIL", htmlText(email))
 				.set("ORDER_ID", htmlText(orderId))
@@ -328,7 +328,7 @@ public class EmailSenderService {
     public boolean sendOsmAndCloudWebLinkEmail(String email, String lang, String cancelUrl) {
 	    boolean ok;
 	    try {
-		    ok = requiredEmail()
+		    ok = notificationEmail()
 				    .load("cloud/account/web-link", lang)
 				    .set("CANCEL_URL", cancelUrl)
 				    .set("WEB_LINK_VALID_FROM_HOURS", String.valueOf(UserdataService.WEB_LINK_VALID_FROM_HOURS))
@@ -346,7 +346,7 @@ public class EmailSenderService {
 
 	public void sendPurchaseLinkedEmail(String email, String lang, String productName, boolean subscription) {
 		String kind = subscription ? "_SUBSCRIPTION@" : "_PURCHASE@";
-		boolean ok = requiredEmail()
+		boolean ok = notificationEmail()
 				.load("cloud/purchase/linked", lang)
 				.set("LINKED_PREHEADER", "@LINKED_PREHEADER" + kind)
 				.set("LINKED_INTRO", "@LINKED_INTRO" + kind)
@@ -382,7 +382,7 @@ public class EmailSenderService {
 		if (token == null && action != CloudAccountAction.EMAIL_CHANGED) {
 			throw new IllegalArgumentException("Token is required for " + action.name() + " email:" + shortenEmail(email));
 		}
-		EmailSenderTemplate sender = requiredEmail()
+		EmailSenderTemplate sender = notificationEmail()
 				.load(action.template, lang)
 				.set("TOKEN", token == null ? "" : token)
 				.set("CODE_TTL_HOURS", String.valueOf(UserdataService.EMAIL_TOKEN_EXPIRATION_HOURS));
@@ -396,7 +396,7 @@ public class EmailSenderService {
 	}
     
     public boolean sendPromocodesEmails(String mailTo, String templateId, String promocodes) {
-	    boolean ok = requiredEmail()
+	    boolean ok = notificationEmail()
 			    .load(templateId) // should be "promocode/ios" or "promocode/anroid"
 			    .to(Arrays.asList(mailTo.split(",")))
 			    .set("PROMOCODE", promocodes)
@@ -407,7 +407,7 @@ public class EmailSenderService {
     }
 
 	public void sendOsmAndSpecialGiftEmail(String email) {
-		boolean ok = requiredEmail()
+		boolean ok = notificationEmail()
 				.load("cloud/xv")
 				.to(email)
 				.send()
