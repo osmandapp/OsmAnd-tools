@@ -4,6 +4,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.security.GeneralSecurityException;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -14,6 +16,7 @@ import java.sql.Timestamp;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Currency;
 import java.util.Date;
 import java.util.EnumSet;
 import java.util.HashMap;
@@ -40,7 +43,6 @@ import com.google.api.client.util.DateTime;
 import com.google.api.client.util.store.FileDataStoreFactory;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
-import com.google.api.services.androidpublisher.model.ExternalAccountIdentifiers;
 import com.google.api.services.androidpublisher.model.InAppProduct;
 import com.google.api.services.androidpublisher.model.InappproductsListResponse;
 import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
@@ -711,7 +713,10 @@ public class UpdateSubscription {
 		states.put("expired less than 60 days ago", "kind = 'expired' and expiretime > now() - interval '60 days'");
 		states.put("intro price", "introprice is not null");
 		states.put("developer payload", "payload is not null and payload <> ''");
-		states.put("gone or invalid", "kind in ('gone', 'invalid')");
+		states.put("deferred plan change", "paymentstate = 3 and expiretime > now() - interval '60 days'");
+		states.put("paused", "paymentstate = 1 and autorenewing = true and expiretime < now() and expiretime > now() - interval '60 days'");
+		states.put("gone", "kind = 'gone'");
+		states.put("invalid", "kind = 'invalid'");
 		boolean autoCommit = conn.getAutoCommit();
 		// the driver reads rows by fetch size only outside autocommit, otherwise it loads the whole result
 		conn.setAutoCommit(false);
@@ -754,9 +759,8 @@ public class UpdateSubscription {
 			hidePersonalData(printed);
 			System.out.println("Google API v2 response: " + printed.toPrettyString());
 		} catch (GoogleJsonResponseException e) {
-			// the message of the exception contains the purchase token in the request url
-			System.out.println(String.format("Google API v2 error %d: %s", e.getStatusCode(),
-					e.getDetails() != null ? e.getDetails().getMessage() : e.getStatusMessage()));
+			// the message of the exception contains the purchase token in the request url, the details do not
+			System.out.println(String.format("Google API v2 error %d: %s", e.getStatusCode(), getGoogleErrorDetails(e)));
 			return;
 		} catch (IOException e) {
 			System.out.println("Google API v2 no response: " + e.getClass().getSimpleName());
@@ -773,7 +777,6 @@ public class UpdateSubscription {
 		AutoRenewingPlan plan = item.getAutoRenewingPlan();
 		Boolean autoRenewing = plan != null ? Boolean.TRUE.equals(plan.getAutoRenewEnabled()) : null;
 		Money price = plan != null ? plan.getRecurringPrice() : null;
-		ExternalAccountIdentifiers account = subscription.getExternalAccountIdentifiers();
 		boolean expired = expiry != null && isExpired(expiry, autoRenewing, System.currentTimeMillis());
 		String latestOrderId = item.getLatestSuccessfulOrderId() != null ? simplifyOrderId(item.getLatestSuccessfulOrderId()) : null;
 		printGoogleApiV2Column("orderid", UpdateInAppPurchase.getHiddenOrderId(orderId), UpdateInAppPurchase.getHiddenOrderId(latestOrderId),
@@ -782,9 +785,6 @@ public class UpdateSubscription {
 		printGoogleApiV2Column("expiretime", rs.getTimestamp("expiretime"), expiry != null ? new Timestamp(expiry) : null);
 		printGoogleApiV2Column("autorenewing", rs.getObject("autorenewing"), autoRenewing);
 		printGoogleApiV2Column("paymentstate", rs.getObject("paymentstate"), getGooglePaymentState(subscription, item));
-		String dbPayload = rs.getString("payload");
-		String v2Payload = account != null ? account.getObfuscatedExternalAccountId() : null;
-		printGoogleApiV2Column("payload", hidePersonalValue(dbPayload), hidePersonalValue(v2Payload), Algorithms.objectEquals(dbPayload, v2Payload));
 		printGoogleApiV2Column("price", rs.getObject("price"), price != null ? (int) (toMicros(price) / 1000) : null);
 		printGoogleApiV2Column("pricecurrency", rs.getString("pricecurrency"), price != null ? price.getCurrencyCode() : null);
 		printGoogleApiV2Column("introprice", rs.getObject("introprice"), intro != null && intro.getIntroductoryPriceAmountMicros() != null
@@ -796,16 +796,20 @@ public class UpdateSubscription {
 		printGoogleApiV2Column("kind", rs.getString("kind"), expired ? EXPIRED_STATE : null);
 	}
 
+	private static String getGoogleErrorDetails(GoogleJsonResponseException e) {
+		try {
+			return e.getDetails() != null ? e.getDetails().toPrettyString() : e.getStatusMessage();
+		} catch (IOException ex) {
+			return e.getStatusMessage();
+		}
+	}
+
 	private static void printGoogleApiV2Column(String column, Object db, Object v2) {
 		printGoogleApiV2Column(column, db, v2, Algorithms.objectEquals(db, v2));
 	}
 
 	private static void printGoogleApiV2Column(String column, Object db, Object v2, boolean same) {
 		System.out.println(String.format("%-20s db: %-35s v2: %s%s", column, db, v2, same ? "" : "   <-- differs"));
-	}
-
-	private static String hidePersonalValue(String value) {
-		return Algorithms.isEmpty(value) ? value : "***";
 	}
 
 	@SuppressWarnings("unchecked")
@@ -864,7 +868,8 @@ public class UpdateSubscription {
 			}
 			return 1;
 		}
-		if ("SUBSCRIPTION_STATE_PAUSED".equals(state)) {
+		// API v1 returned 1 for a canceled subscription that is still running
+		if ("SUBSCRIPTION_STATE_PAUSED".equals(state) || "SUBSCRIPTION_STATE_CANCELED".equals(state)) {
 			return 1;
 		}
 		return null;
@@ -906,9 +911,20 @@ public class UpdateSubscription {
 				IntroductoryPriceInfo info = new IntroductoryPriceInfo()
 						.setIntroductoryPriceCycles(phase.getRecurrenceCount())
 						.setIntroductoryPricePeriod(phase.getDuration());
+				Money basePrice = item.getAutoRenewingPlan() != null ? item.getAutoRenewingPlan().getRecurringPrice() : null;
 				if (config.getPrice() != null) {
 					info.setIntroductoryPriceAmountMicros(toMicros(config.getPrice()))
 							.setIntroductoryPriceCurrencyCode(config.getPrice().getCurrencyCode());
+				} else if (basePrice != null && (config.getRelativeDiscount() != null || config.getAbsoluteDiscount() != null)) {
+					BigDecimal introPrice = BigDecimal.valueOf(toMicros(basePrice), 6);
+					if (config.getRelativeDiscount() != null) {
+						introPrice = introPrice.multiply(BigDecimal.ONE.subtract(BigDecimal.valueOf(config.getRelativeDiscount())));
+					} else {
+						introPrice = introPrice.subtract(BigDecimal.valueOf(toMicros(config.getAbsoluteDiscount()), 6));
+					}
+					int digits = Math.max(Currency.getInstance(basePrice.getCurrencyCode()).getDefaultFractionDigits(), 0);
+					info.setIntroductoryPriceAmountMicros(introPrice.setScale(digits, RoundingMode.HALF_UP).movePointRight(6).longValue())
+							.setIntroductoryPriceCurrencyCode(basePrice.getCurrencyCode());
 				}
 				return info;
 			}
