@@ -95,10 +95,10 @@ public class OperationRepository {
 	}
 
 	public JobItem createJob(String className, String name, String description, String labels, String paramsJson) {
-		jdbc.update("INSERT INTO job(class_name, name, description, labels, params_json, created_time, updated_time) " +
-				"VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
-				className, name, description, labels, paramsJson);
-		return getJob(lastInsertId()).orElseThrow();
+		long id = jdbc.queryForObject("INSERT INTO job(class_name, name, description, labels, params_json, " +
+				"created_time, updated_time) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
+				Long.class, className, name, description, labels, paramsJson);
+		return getJob(id).orElseThrow();
 	}
 
 	public JobItem updateJob(long id, String className, String name, String description, String labels, String paramsJson) {
@@ -126,9 +126,9 @@ public class OperationRepository {
 	}
 
 	public long insertRun(long jobId, String paramsJson) {
-		jdbc.update("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, updated_time) " +
-				"VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", jobId, paramsJson);
-		return lastInsertId();
+		return jdbc.queryForObject("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, " +
+				"updated_time) VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
+				Long.class, jobId, paramsJson);
 	}
 
 	public void markRunning(long runId) {
@@ -164,6 +164,12 @@ public class OperationRepository {
 				"WHERE id = ? AND status = 'RUNNING'", compress(resultJson), elapsedMs, runId);
 	}
 
+	public void failInterruptedRuns() {
+		jdbc.update("UPDATE run SET status = 'FAILED', error_text = 'Interrupted by a server restart', " +
+				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP " +
+				"WHERE status IN ('PENDING', 'RUNNING')");
+	}
+
 	public void requestCancel(long runId) {
 		jdbc.update("UPDATE run SET status = 'CANCELLED', finished_time = COALESCE(finished_time, CURRENT_TIMESTAMP), " +
 				"updated_time = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('PENDING', 'RUNNING')", runId);
@@ -171,10 +177,6 @@ public class OperationRepository {
 
 	public void deleteRun(long runId) {
 		jdbc.update("DELETE FROM run WHERE id = ?", runId);
-	}
-
-	private long lastInsertId() {
-		return jdbc.queryForObject("SELECT last_insert_rowid()", Long.class);
 	}
 
 	private static final RowMapper<OperationItem> OPERATION_MAPPER = (rs, n) -> new OperationItem(

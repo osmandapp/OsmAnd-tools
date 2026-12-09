@@ -9,11 +9,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,6 +122,29 @@ public class OperationService {
 		return repository.getRun(id).map(this::overlayProgress);
 	}
 
+	public Optional<RunItem> getRunningRun() {
+		return running.keySet().stream().findFirst().flatMap(this::getRun);
+	}
+
+	public Optional<OperationContext> getRunContext(long runId) {
+		return Optional.ofNullable(running.get(runId)).map(RunningOperation::context);
+	}
+
+	public boolean awaitRunEnd(long runId, long timeoutMs) throws InterruptedException {
+		RunningOperation op = running.get(runId);
+		if (op == null) {
+			return true;
+		}
+		try {
+			op.future().get(timeoutMs, TimeUnit.MILLISECONDS);
+			return true;
+		} catch (TimeoutException e) {
+			return false;
+		} catch (ExecutionException | CancellationException e) {
+			return true;
+		}
+	}
+
 	private RunItem overlayProgress(RunItem run) {
 		RunningOperation active = running.get(run.id());
 		if (active == null) {
@@ -140,8 +166,9 @@ public class OperationService {
 		}
 		long runId = repository.insertRun(jobId, toJson(params));
 		OperationContext context = new OperationContext();
-		Future<?> future = executor.submit(() -> executeRun(runId, job.className(), params, context));
-		running.put(runId, new RunningOperation(future, context, System.currentTimeMillis()));
+		FutureTask<Void> task = new FutureTask<>(() -> executeRun(runId, job.className(), params, context), null);
+		running.put(runId, new RunningOperation(task, context, System.currentTimeMillis()));
+		executor.execute(task);
 		return repository.getRun(runId).orElseThrow();
 	}
 

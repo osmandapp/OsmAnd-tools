@@ -150,6 +150,7 @@ public class UserdataService {
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
+    private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
     public static final int ERROR_CODE_PRO_USERS = 100;
     static final long MB = 1024 * 1024;
     public static final int BUFFER_SIZE = 1024 * 512;
@@ -1810,6 +1811,15 @@ public class UserdataService {
             dev.brand = (brand == null) ? dev.brand : brand;
             dev.model = (model == null) ? dev.model : model;
             devicesRepository.saveAndFlush(dev);
+        }
+    }
+
+    public void updateDeviceSyncTime(CloudUserDevicesRepository.CloudUserDevice dev) {
+        long now = System.currentTimeMillis();
+        Date staleBefore = new Date(now - TimeUnit.DAYS.toMillis(DEVICE_SYNC_TIME_UPDATE_DAYS));
+        // Web dev is from the login session and its udpatetime can be stale
+        if (dev.udpatetime == null || dev.udpatetime.before(staleBefore)) {
+            devicesRepository.updateSyncTime(dev.id, new Date(now), staleBefore);
         }
     }
 

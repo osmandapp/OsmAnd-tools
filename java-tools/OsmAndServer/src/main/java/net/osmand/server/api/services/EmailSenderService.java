@@ -2,13 +2,14 @@ package net.osmand.server.api.services;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.DateFormat;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.FormatStyle;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.TimeZone;
 
 import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.PurchasesDataLoader;
@@ -58,9 +59,14 @@ public class EmailSenderService {
 
 	@Nullable
 	public String getLatestUserLang(int userid) {
+		return getLatestUserLang(devicesRepository.findByUserid(userid));
+	}
+
+	@Nullable
+	public static String getLatestUserLang(List<CloudUserDevicesRepository.CloudUserDevice> devices) {
 		String lang = null;
 		Date latest = null;
-		for (CloudUserDevicesRepository.CloudUserDevice device : devicesRepository.findByUserid(userid)) {
+		for (CloudUserDevicesRepository.CloudUserDevice device : devices) {
 			if (Algorithms.isEmpty(device.lang)) {
 				continue;
 			}
@@ -93,6 +99,24 @@ public class EmailSenderService {
 				.send()
 				.isSuccess();
 	    LOGGER.info("sendOsmAndCloudPromoEmail to: " + shortenEmail(email) + " (" + ok + ")");
+	}
+
+	public boolean sendCloudInactiveEmail(String email, String lang, String category, LocalDate deletionDate) {
+		boolean ok;
+		try {
+			ok = new EmailSenderTemplate()
+					.load("cloud/inactive/" + category, lang)
+					.setDate("DELETION_DATE", deletionDate, FormatStyle.LONG)
+					.to(email)
+					.send()
+					.isSuccess();
+		} catch (Exception e) {
+			LOGGER.error("Failed to send Cloud inactive email: " + e.getMessage(), e);
+			ok = false;
+		}
+		LOGGER.info("sendCloudInactiveEmail " + category + " to: " + shortenEmail(email)
+				+ " (" + ok + ") [" + lang + "]");
+		return ok;
 	}
     
 	public enum CloudAccountAction {
@@ -274,7 +298,7 @@ public class EmailSenderService {
 				.load("cloud/purchase/receipt", lang)
 				.set("EMAIL", htmlText(email))
 				.set("ORDER_ID", htmlText(orderId))
-				.set("ORDER_DATE", htmlText(formatReceiptDate(orderDate, lang)))
+				.setDate("ORDER_DATE", utcDate(orderDate), FormatStyle.MEDIUM)
 				.set("ORDER_TOTAL", orderTotal == null ? "&mdash;" : htmlText(orderTotal))
 				.set("PRODUCT_NAME", htmlText(productName))
 				.set("PRODUCT_SHORT", htmlText(productShort(productName)))
@@ -288,7 +312,7 @@ public class EmailSenderService {
 		if (renewalDate != null) {
 			sender.set("RENEWAL_ROW", "@RECEIPT_RENEWAL_ROW@")
 					.set("RENEWAL_LABEL", renewalLabel)
-					.set("RENEWAL_DATE", htmlText(formatReceiptDate(renewalDate, lang)));
+					.setDate("RENEWAL_DATE", utcDate(renewalDate), FormatStyle.MEDIUM);
 			if (renews) {
 				sender.set("FOOTER_MANAGE", "@MANAGE_SUBSCRIPTION_LINK@");
 			}
@@ -345,11 +369,8 @@ public class EmailSenderService {
 		};
 	}
 
-	private static String formatReceiptDate(Date date, String lang) {
-		Locale locale = Locale.forLanguageTag(EmailSenderTemplate.safeLang(lang).replace('_', '-'));
-		DateFormat format = DateFormat.getDateInstance(DateFormat.MEDIUM, locale);
-		format.setTimeZone(TimeZone.getTimeZone("UTC"));
-		return format.format(date);
+	private static LocalDate utcDate(Date date) {
+		return date.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
 	}
 
 	public boolean sendOsmAndCloudAccountEmail(String email, String token, String lang, CloudAccountAction action,
