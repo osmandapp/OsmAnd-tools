@@ -1817,6 +1817,7 @@ public class UserdataService {
     public void updateDeviceSyncTime(CloudUserDevicesRepository.CloudUserDevice dev) {
         long now = System.currentTimeMillis();
         Date staleBefore = new Date(now - TimeUnit.DAYS.toMillis(DEVICE_SYNC_TIME_UPDATE_DAYS));
+        // Web dev is from the login session and its udpatetime can be stale
         if (dev.udpatetime == null || dev.udpatetime.before(staleBefore)) {
             devicesRepository.updateSyncTime(dev.id, new Date(now), staleBefore);
         }
