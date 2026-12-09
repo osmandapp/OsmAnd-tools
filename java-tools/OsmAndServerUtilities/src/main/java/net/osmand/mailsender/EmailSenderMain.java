@@ -42,6 +42,7 @@ public class EmailSenderMain {
         int daySince = 0;
 		String giveawaySeries;
 		boolean updateBlockList = false;
+		boolean bypassSendgridUnsubscribes = false;
 		String unsubscribeFileName = null;
 		String userIdsFileName = null;
 		String userIds = null;
@@ -74,6 +75,8 @@ public class EmailSenderMain {
                 p.skipFirstEmails = Algorithms.parseIntSilently(val, 0);
             } else if (arg.equals("--update_block_list")) {
                 p.updateBlockList = true;
+            } else if (arg.equals("--bypass-sendgrid-unsubscribes")) {
+                p.bypassSendgridUnsubscribes = true;
             } else if (arg.startsWith("--unsubscribe-from=")) {
 	            p.unsubscribeFileName = val;
             } else if (arg.startsWith("--user-ids-from=")) {
@@ -452,6 +455,9 @@ public class EmailSenderMain {
 				(p.testAddresses == null || p.testAddresses.isEmpty())) {
 			throw new RuntimeException("Test email group wasn't specified in test sending mode.");
 		}
+		if (p.bypassSendgridUnsubscribes && !p.runMode.equals("send_to_test_email_group")) {
+			throw new RuntimeException("--bypass-sendgrid-unsubscribes works only in test sending mode.");
+		}
 	}
 
     private static Set<String> getUnsubscribedAndBlocked(Connection conn, String topic) throws SQLException {
@@ -508,6 +514,10 @@ public class EmailSenderMain {
 
 		if (p.subject != null) {
 			sender.subject(p.subject);
+		}
+
+		if (p.bypassSendgridUnsubscribes) {
+			sender.bypassSendgridUnsubscribes();
 		}
 
 		if ("giveaway".equals(p.topic)) {
