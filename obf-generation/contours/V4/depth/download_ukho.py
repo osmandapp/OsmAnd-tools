@@ -19,9 +19,9 @@ Usage:
                                                           [--limit N] [--keep-zip] [--refresh-index]
 
   -o DIR          src/uk directory (created); zips land in DIR/incoming, tifs in DIR/grid
-  -j JOBS         conversion workers (default: half the cores); slow BAG warps and huge CSVs
-                  saturate the cores long after the download has finished
-  --download-jobs N  parallel downloads (default 4): the server is slow, more streams do not pay
+  -j JOBS         conversion workers (default: 30% of the available cores); slow BAG warps and
+                  huge CSVs saturate the cores long after the download has finished
+  --download-jobs N  parallel downloads (default 7)
   --retries N     attempts per survey; a stream cut mid-way restarts it (default 5)
   --limit N       only the first N surveys of the selection (smallest first), for a test run
   --zip-dir DIR   take the zips from DIR instead of DIR/incoming and never delete them: a set
@@ -175,8 +175,8 @@ def main():
     ap.add_argument("-o", required=True, help="src/uk directory")
     ap.add_argument("-j", type=int, default=cpu_limit(),
                     help="conversion workers (default: 30%% of the available cores)")
-    ap.add_argument("--download-jobs", type=int, default=4,
-                    help="parallel downloads (default 4)")
+    ap.add_argument("--download-jobs", type=int, default=7,
+                    help="parallel downloads (default 7)")
     ap.add_argument("--retries", type=int, default=5, help="attempts per survey (default 5)")
     ap.add_argument("--limit", type=int, help="only the first N surveys (smallest first)")
     ap.add_argument("--zip-dir", help="take the zips from here and never delete them "
@@ -187,7 +187,7 @@ def main():
     args = ap.parse_args()
     uk = args.o
     jobs = clamp_jobs(args.j)
-    dl_jobs = clamp_jobs(args.download_jobs)
+    dl_jobs = max(1, args.download_jobs)
     incoming = os.path.abspath(f"{uk}/incoming")
     zip_dir = os.path.abspath(args.zip_dir) if args.zip_dir else incoming
     if not os.path.isdir(zip_dir):
