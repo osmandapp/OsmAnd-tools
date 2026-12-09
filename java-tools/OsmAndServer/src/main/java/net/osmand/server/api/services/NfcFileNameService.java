@@ -1,5 +1,7 @@
 package net.osmand.server.api.services;
 
+import static net.osmand.server.api.services.UserdataService.BRAND_DEVICE_APPLE;
+import static net.osmand.server.api.services.UserdataService.BRAND_DEVICE_WEB;
 import static net.osmand.server.api.services.UserdataService.INFO_EXT;
 import static net.osmand.server.api.services.UserdataService.INFO_FILE_FIELD;
 
@@ -24,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import jakarta.annotation.Nullable;
+import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
 import net.osmand.server.api.services.StorageService.InternalZipFile;
@@ -76,10 +79,11 @@ public class NfcFileNameService {
 	}
 
 	/** A non-NFC name is resolved and stored under the lock, so a parallel rename cannot add a second form. */
-	public <T> T upload(int userid, String name, String type, InternalZipFile zipfile, UploadWriter<T> writer) throws IOException {
-		if (isNfc(name)) {
+	public <T> T upload(CloudUserDevice dev, String name, String type, InternalZipFile zipfile, UploadWriter<T> writer) throws IOException {
+		if (isNfc(name) || !normalizesNames(dev)) {
 			return writer.write(name, zipfile);
 		}
+		int userid = dev.userid;
 		return inNameLock(userid, () -> {
 			UploadName uploadName = getUploadName(userid, name, type);
 			InternalZipFile content = uploadName.nfcInfoPath() ? getNfcInfoZipFile(zipfile, uploadName.name(), userid) : zipfile;
@@ -125,6 +129,11 @@ public class NfcFileNameService {
 			}
 		}
 		return newest;
+	}
+
+	/** Until the Android fix is released: old Android matches Cloud names with local ones as is, so its uploads keep the sent name. */
+	private static boolean normalizesNames(CloudUserDevice dev) {
+		return BRAND_DEVICE_WEB.equals(dev.brand) || BRAND_DEVICE_APPLE.equals(dev.brand);
 	}
 
 	private UploadName getUploadName(int userid, String name, String type) {

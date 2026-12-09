@@ -154,6 +154,7 @@ public class UserdataService {
 
     public static final String ERROR_MESSAGE_FILE_IS_NOT_AVAILABLE = "File is not available";
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
+    public static final String BRAND_DEVICE_APPLE = "Apple";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
     public static final int ERROR_CODE_PRO_USERS = 100;
@@ -483,7 +484,7 @@ public class UserdataService {
 
 	private CloudUserFilesRepository.UserFile storeFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
-		return nfcFileNameService.upload(dev.userid, name, type, zipfile,
+		return nfcFileNameService.upload(dev, name, type, zipfile,
 				(fileName, content) -> saveNewFile(content, dev, fileName, type, clienttime));
 	}
 
