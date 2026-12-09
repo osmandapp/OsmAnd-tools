@@ -2,15 +2,20 @@
 """Depth areas (fill) as OSM multipolygons from charted depth area polygons, cut out of OSM land.
 
     depth_areas_osm.py SOURCE OUTPUT.osm.gz --layer LAYER --field MIN_DEPTH_FIELD [--field-max MAX_DEPTH_FIELD]
-                       --land LAND [--exclude COVERAGE ...] [--nested] [--bbox W S E N] [--cell 0.25]
-                       [--simplify 0] [--first-id N]
+                       --land LAND [--soundings POINTS] [--exclude COVERAGE ...] [--nested] [--bbox W S E N]
+                       [--cell 0.25] [--simplify 0] [--first-id N]
 
 Every polygon is classed by its shallowest depth like the style colours it: areatype=-1 dries (below 0 m), 0 for
 0-2 m, 2 for 2-5 m, 5 for 5-10 m; deeper ones are left out, the sea colour shows there.
 
 With --field-max the band of the area (its shallowest and deepest depth) picks the class it covers most, so that a
 chart drawn in feet does not paint a whole zone with the colour of its shallow edge: the US 30-60 ft zone
-(9.1-18.2 m) is deeper than 10 m for most of its range and is left out instead of being coloured 5-10 m. Polygons of one class are
+(9.1-18.2 m) is deeper than 10 m for most of its range and is left out instead of being coloured 5-10 m.
+A band that no class covers for at least three quarters of its range is too broad to be classed that way: with
+--soundings the class is then the one of most charted soundings inside the area, so a 6-30 ft band with 2-3 m
+soundings is not painted 5-10 m next to a 6-12 ft band of the neighbouring chart. A tie or a weak majority (below
+three quarters) keeps the class of the band, so the result does not depend on the order of the soundings and two
+pieces of one 0-5 m band on the two sides of a chart neat line do not get different classes. Polygons of one class are
 merged per CELL degree square (fewer vertices than the charted bands, which the classes join), OSM land is cut out
 (a dry band must not lie on the beach) after the simplification, so the coast keeps the
 exact land boundary, and the result is written as closed ways or multipolygon relations tagged
@@ -27,7 +32,9 @@ import shutil
 import tempfile
 
 from osgeo import gdal, ogr
-from shapely.geometry import Polygon as SPolygon
+from shapely import contains_xy, from_wkb
+from shapely.geometry import Point as SPoint, Polygon as SPolygon
+from shapely.strtree import STRtree
 
 from depth_osm_exclude import Coverage
 
@@ -38,13 +45,24 @@ gdal.PushErrorHandler('CPLQuietErrorHandler')
 
 CLASSES = (('-1', -1e9, 0.0), ('0', 0.0, 2.0), ('2', 2.0, 5.0), ('5', 5.0, 10.0), (None, 10.0, 1e9))
 
+# A band whose largest class covers less than this share is too broad to be classed by the band alone:
+# 6-30 ft (1.8-9.1 m) is 56% in 5-10 m, but the soundings inside it may all be 2-3 m.
+BAND_SHARE = 0.75
+# The soundings override the band only when this share of them is in one class: a weak majority would switch
+# one piece of a 0-5 m band to 0-2 m and the piece across the chart neat line to 2-5 m, stepping at the line.
+# Three quarters keeps Suwannee (73%) on the band class; the Sarasota 9.1-10.9 m band is left out by the
+# band tie in areatype, not by this share.
+SOUNDINGS_SHARE = 0.75
+MIN_SOUNDINGS = 3
+
 # Mapped land smaller than this (square degrees, about 12 000 m2) is a sandbank or a rock of the
 # tidal flat: the band fills it, the land/sand style draws on top.
 MIN_LAND = 1e-6
 
 
 def areatype(depth, deepest=None):
-    """The class of an area: by its shallowest depth, or, with the deepest one, the class its band covers most"""
+    """The class of an area: by its shallowest depth, or, with the deepest one, the class its band covers most;
+    a band half deeper than 10 m is left out (no class)."""
     if deepest is None or deepest <= depth:
         for at, lo, hi in CLASSES:
             if depth < hi:
@@ -53,9 +71,21 @@ def areatype(depth, deepest=None):
     best, best_over = None, 0.0
     for at, lo, hi in CLASSES:
         over = min(deepest, hi) - max(depth, lo)
-        if over > best_over:
+        # A band half deeper than 10 m (9.1-10.9, 5-15) is left out: painting it 5-10 m hides the
+        # deeper half and steps against the unfilled part of the same band.
+        if over > best_over or (over == best_over and at is None):
             best, best_over = at, over
     return best
+
+
+def band_share(depth, deepest):
+    """The share of the band covered by its largest class."""
+    if deepest <= depth:
+        return 1.0
+    best = 0.0
+    for _, lo, hi in CLASSES:
+        best = max(best, min(deepest, hi) - max(depth, lo))
+    return best / (deepest - depth)
 
 
 def box(w, s, e, n):
@@ -194,6 +224,10 @@ def main():
     parser.add_argument('--layer', required=True)
     parser.add_argument('--field', required=True, help='shallowest depth of the area, metres, negative dries')
     parser.add_argument('--field-max', help='deepest depth of the area, metres: the class is the one its band covers most')
+    parser.add_argument('--soundings', help='point layer: the class of a band that no class covers for three quarters is '
+                                            'the one of a clear majority (three quarters) of the soundings inside the area')
+    parser.add_argument('--soundings-layer', default='soundings')
+    parser.add_argument('--soundings-field', default='depth')
     parser.add_argument('--land', required=True)
     parser.add_argument('--water', help='water polygons of the map: the bands are cut by them, so the fill ends on '
                                         'the shoreline the map draws instead of the raster cell edge')
@@ -217,6 +251,25 @@ def main():
     water_src = ogr.Open(args.water) if args.water else None
     water = water_src.GetLayer(0) if water_src is not None else None
     excluded = Coverage(args.exclude, args.cell) if args.exclude else None
+    soundings, sound_depths, sound_tree = [], [], None
+    if args.soundings:
+        sound_src = ogr.Open(args.soundings)
+        sound_lyr = sound_src.GetLayer(args.soundings_layer)
+        for f in sound_lyr:
+            depth, g = f.GetField(args.soundings_field), f.GetGeometryRef()
+            if depth is None or g is None:
+                continue
+            depth = float(depth)
+            if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbMultiPoint:
+                points = [g.GetGeometryRef(k) for k in range(g.GetGeometryCount())]
+            else:
+                points = [g]
+            for p in points:
+                soundings.append(SPoint(p.GetX(), p.GetY()))
+                sound_depths.append(depth)
+        if soundings:
+            sound_tree = STRtree(soundings)
+        print('depth areas: %d soundings' % len(soundings))
     w, s, e, n = args.bbox if args.bbox else layer.GetExtent()[0:1] + layer.GetExtent()[2:3] + \
         layer.GetExtent()[1:2] + layer.GetExtent()[3:4]
     c = args.cell
@@ -227,6 +280,32 @@ def main():
     nid = args.first_id
     rid = args.first_id // 1000
     written = 0
+    class_cache = {}
+
+    def soundings_class(geom, fallback):
+        """(class, count) of the soundings inside the polygon: the class of a clear majority of them, None when
+        deeper than 10 m. A tie or a weak majority keeps the class of the band, so the result does not depend on
+        the order of the soundings and pieces of one band across a chart neat line do not step."""
+        if sound_tree is None:
+            return None, 0
+        sgeom = from_wkb(bytes(geom.ExportToWkb()))
+        idx = sound_tree.query(sgeom)
+        if len(idx) < MIN_SOUNDINGS:
+            return None, 0
+        inside = contains_xy(sgeom, [soundings[i].x for i in idx], [soundings[i].y for i in idx])
+        counts = {}
+        for i, ok in zip(idx, inside):
+            if ok:
+                at = areatype(sound_depths[i])
+                counts[at] = counts.get(at, 0) + 1
+        total = sum(counts.values())
+        if total < MIN_SOUNDINGS:
+            return None, 0
+        best = max(counts.values())
+        winners = [at for at, n in counts.items() if n == best]
+        if len(winners) > 1 or best < SOUNDINGS_SHARE * total:
+            return fallback, total
+        return winners[0], total
     # MapCreator loses some multipolygons when nodes, ways and relations are interleaved: a relation
     # that follows the ways of another feature is not resolved and the band disappears from the map.
     # The three kinds are written to temporary files and the OSM is assembled nodes, ways, relations.
@@ -308,10 +387,26 @@ def main():
                 for f in layer:
                     depth, g = f.GetField(args.field), f.GetGeometryRef()
                     deepest = f.GetField(args.field_max) if args.field_max else None
+                    if depth in (None, '') or g is None:
+                        continue
                     # a layer made from an empty query may have its depth as text
-                    at = areatype(float(depth), float(deepest) if deepest not in (None, '') else None) \
-                        if depth not in (None, '') else None
-                    if at is None or g is None:
+                    depth = float(depth)
+                    deepest = float(deepest) if deepest not in (None, '') else None
+                    at = areatype(depth, deepest)
+                    # A chart band wider than the depth classes (6-30 ft) is classed by its soundings, not
+                    # by the share of the band: the band alone would paint all of it 5-10 m at the neat line
+                    # of a chart whose neighbouring band (6-12 ft) carries 2-3 m soundings.
+                    if deepest is not None and deepest > depth and band_share(depth, deepest) < BAND_SHARE:
+                        key = f.GetFID()
+                        if key > 0 and key in class_cache:
+                            at = class_cache[key]
+                        else:
+                            at, found = soundings_class(g, at)
+                            if found < MIN_SOUNDINGS:
+                                at = areatype(depth, deepest)
+                            elif key > 0:
+                                class_cache[key] = at
+                    if at is None:
                         continue
                     # a band of a lake is one multipolygon of tens of thousands of parts: clipped to the cell
                     # first, the union and the overlays below work on the cell instead of the whole lake

@@ -84,16 +84,29 @@ replacing the grid where they exist; `-i` takes several grids, comma-separated, 
 `Norway_contours` and `New-zealand_contours` are built from vectors, not a grid: `build_depth_charts.sh` (also called
 for `Norway_contours`) takes the charted contours (`dybdekurve`) of Kartverket "Sjøkart - Dybdedata", or of LINZ
 hydrographic data merged into the same layers by `depth_bands_merge.py`, as they are and thins its soundings
-(`dybdepunkt`) per zoom tier, keeping the shallowest one of every cell. `Europe_contours` and `Europe_points` leave
+(`dybdepunkt`) per zoom tier, keeping the shallowest one of every cell. New Zealand is limited to the water south
+of 33 S: the LINZ data north of that parallel is wrong. `Europe_contours` and `Europe_points` leave
 the Kartverket coverage (`datakvalitet`, `-x`/`-X`) out, so the fjords do not get two sets of lines.
 
 The Gulf map also reads the NOAA ENC cells (`src/noaa_enc/ENC_ROOT`, S-57, usage bands 4, 5 and 6) when the folder
 exists: `depth_enc_osm.py` turns `DEPCNT`, `SOUNDG`, `DEPARE`/`DRGARE` and the `M_COVR` coverage into charted
-contours, soundings and areas, the most detailed band winning. `--clip COVERAGE.gpkg` keeps only the part inside a
-coverage (the Gulf map leaves out the Atlantic east of Florida with it). The ENC coverage goes to `EXCLUDE`, so the
-GEBCO/CUDEM contours, soundings and areas are not drawn inside it: the charts replace the grid there. The charted
+contours, soundings and areas, the most detailed band winning. `--clip POLYGON` keeps only the part inside a
+polygon (an OGR source, e.g. a GPKG or GeoJSON). The Gulf map uses the fixed `gulf_cutline.geojson`
+(the Gulf side of Florida) for this clip and for the first grid warp: the Atlantic side of Florida is cut before
+any contour, point or area is made. The component coverage (`--east-of`) alone leaves the shallow Atlantic coast
+(Nassau Sound, the St Johns River), because it is connected to the Gulf around the peninsula. The ENC coverage
+goes to `EXCLUDE`, so the GEBCO/CUDEM contours, soundings and areas are not drawn inside it: the charts replace the grid there. The charted
 depths are in meters (S-57), so the OBF holds `depth`/`name` in meters as well; the non-integer levels (1.8, 3.6,
 5.4, 9.1, 18.2, 45.7 m ...) are the 6, 12, 18, 30, 60, 150 ft lines of the US charts.
+A chart band wider than the depth classes (the 6-30 ft zone, 1.8-9.1 m) is classed by the soundings inside it when
+its largest class covers less than three quarters of the band: without that, the 6-30 ft band west of a 6-12 ft
+band is painted 5-10 m while all its soundings are 2-3 m, and a fill step appears at the chart neat line. A tie or
+a weak majority (below three quarters of the soundings) keeps the class of the band, so the result does not depend
+on the order of the soundings and two pieces of one 0-5 m band on the two sides of a chart neat line do not get
+different classes. A band half deeper than 10 m (9.1-10.9, 5-15) is left unfilled: painting it 5-10 m hides the
+deeper half and steps against the unfilled part of the same band. `check_gulf_places.py OBF` checks those places,
+the Big Bend chart edges (-84/30), Suwannee Sound (the 29.7 neat line), Sarasota (the 9.1-10.9 m band) and the
+empty Atlantic side of Florida in the built map.
 
 - Contours: levels `-l` (2, 5, 10, 20, 30, 50, 100, 200, 500 m and every 1000 m by default; GEBCO from 10 m).
   Every grid-built map uses one unsmoothed grid and unsimplified geometry for all levels by default, so contours cannot
@@ -312,7 +325,9 @@ to Europe (EMODnet), not to Ireland.
   `--shrink 0` keeps the exact edge: use it for a coverage that cuts another map (World against Europe and the
   regional maps), otherwise the wider map keeps a one-cell ring over the neighbour. `--largest` keeps only the
   largest polygon, `--east-of LON` only the polygons whose centroid is east of LON: the Gulf box also holds the
-  Atlantic east of Florida, which is not the Gulf. `--add-box W S E N` adds a box to the coverage (the shallow
+  Atlantic east of Florida, which is not the Gulf. It separates the disconnected Atlantic components; the
+  shallow Atlantic coast is connected to the Gulf around the peninsula, so the map itself is cut by the fixed
+  `gulf_cutline.geojson` (see above). `--add-box W S E N` adds a box to the coverage (the shallow
   Atlantic shelf with ENC charts that the deep-water components do not cover).
   The source keeps the frame of every chart: the longitudes west of the antimeridian come as 180+, so the geometries
   are moved into -180..180 before the bbox is applied. Without it a third of the New Zealand chart data (the whole
@@ -366,30 +381,36 @@ CUDEM on top, so it covers its box). The rest of the EMODnet coverage (Cape Verd
 west of 31 W) is not covered by any other map, so it stays in the world on GEBCO instead of becoming a hole.
 
 `Europe_contours` follows the coastal recipe of the detailed maps: the land is rasterised once per tile,
-`shore_fill.py --land-raster` (`SHORE_FILL=1`) fills the strip between the last EMODnet cell and that shore,
-the isobaths are cut by the OSM land polygons (`clip_contours_land.py`), and the bands are built from the cut
-lines and cut by the same polygons. Without it the 2 m line ran on the beach and the bands ended at the raster
-edge in a 0.001 degree staircase. `SMOOTH=2` smooths this 1/16′ grid before the contours (the detailed maps
-have 0.0002 degree cells and need no smoothing); the bands use the smoothed contour raster, so their edges stay
-on the lines.
+`shore_fill.py --land-raster` (`SHORE_FILL=1`) fills the strip between the last EMODnet cell and that shore.
+The isobaths are **not** cut by the OSM land polygons: they may enter the low shore (`CLIP_CONTOURS` is only
+an explicit experiment), while positive raster heights above 5 m are clamped to 5 m (`LAND_MAX_HEIGHT`) so
+the lines do not climb high land. The bands are built from the lines and cut by the land. `SMOOTH=2` smooths
+this 1/16′ grid before the contours (the detailed maps have 0.0002 degree cells and need no smoothing); the
+bands use the smoothed contour raster, so their edges stay on the lines.
 
 The water outline of a sea map is the complement of the land, and at cell 0.00001 it is a single 2.9 million
 vertex multipolygon: rasterising it for every fill window took 7 minutes, and intersecting the isobaths with it
 20 minutes per 10 degree tile. The fill therefore rasterises the land once (61 s per tile) and takes the water
-from it, and the contours are cut by the land polygons (`clip_contours_land.py`). A vertex test is not enough: a
-contour segment is tens of metres long, and a pier only a few metres wide is crossed between two vertices that are
-both in the water. One prepared `intersects` finds the segments that meet the land, and only those are sampled
-every 2 m: the runs of samples inside the land are dropped, the boundary is found by bisection, and the lines in
-open water are kept untouched.
+from it; the bands are cut by that outline. The contours are not cut by the land polygons (08.12.2026): a line
+may enter the low shore. `clip_contours_land.py` and `CLIP_CONTOURS=1` remain only for an explicit experiment;
+they find the segments that meet land, sample them every 2 m, drop the runs inside, and find the boundary by
+bisection.
 
 Piers and breakwaters are solid, but a line pier or a breakwater is not part of the land polygons. The default and
 marine styles draw these lines after the depth contours (`man_made=pier|breakwater`, order 16 against 15 of the
 contours), so an isobath that reaches a pontoon disappears under it in both the v1 and the v2 renderer. The depth
 fill polygons are below the land and the pier polygons as before.
 
-The New Zealand map is the whole LINZ hydrographic data: New Zealand with its lakes, the Chatham and the Kermadec
-islands, the Ross Sea, Samoa, Tonga, Fiji and the Cook islands. Its box crosses the antimeridian, so the merge of
-the scale bands, the land mask and the coverage walk over both halves of it. The LINZ data keeps the frame of every
+The New Zealand map is the LINZ hydrographic data south of 33 S: New Zealand with its lakes, the Chatham
+islands, the Ross Sea, and the southern part of the source; north of 33 S the data is wrong and is cut. Its box
+crosses the antimeridian, so the merge of the scale bands, the land mask and the coverage walk over both halves
+of it. A band itself may hold several chart compilations with different `SCAMIN` (Lake Taupo has 1:45k, 1:90k and
+1:180k): their isobaths cross, so the merge groups the contours by `SCAMIN`, attaches each depth area to the group
+whose contour hull contains it, and walks the groups from the largest scale. The areas of a smaller scale are cut by
+the areas of the larger ones, while its contours are cut by their areas and their hulls: the areas of two
+compilations almost coincide and their representative points fall into different groups, so area coverage alone
+leaves fragments of the smaller isobaths crossing the larger ones. The hull is not applied to the areas, or a large
+scale chart would remove the areas of a smaller one where it has no areas of its own (the south of Lake Taupo). The LINZ data keeps the frame of every
 chart (the western half of the Pacific comes as 180+), so the tools move the longitudes into -180..180: without it
 the western Pacific is missing from the map and from its coverage. A line that crosses the antimeridian keeps the
 points of both frames (180 and -179.99), so its raw envelope spans the globe; the merge unwraps it east of 180

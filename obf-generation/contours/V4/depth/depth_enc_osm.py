@@ -2,7 +2,7 @@
 """Charted depth contours and soundings from S-57 ENC cells (NOAA ENC_ROOT), the most detailed cell winning.
 
     depth_enc_osm.py CELL_OR_DIR... --bbox W S E N --contours OUT.osm.gz --minor OUT.osm.gz --soundings OUT.gpkg
-                     --areas OUT.gpkg --coverage OUT.gpkg [--bands 4,5,6] [--clip COVERAGE.gpkg]
+                     --areas OUT.gpkg --coverage OUT.gpkg [--bands 4,5,6] [--clip POLYGON]
 
 Cells are the *.000 files (updates *.001... next to them are applied by GDAL) in the given folders, or given as files;
 only the navigational purposes (usage band, third character of the name) of --bands are read. Where a more detailed
