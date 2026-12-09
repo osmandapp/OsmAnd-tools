@@ -20,9 +20,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
-import com.google.api.services.androidpublisher.AndroidPublisher;
-import com.google.api.services.androidpublisher.AndroidPublisher.Purchases.Subscriptions;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
+import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 
 import net.osmand.purchases.ReceiptValidationHelper.ReceiptResult;
@@ -45,8 +44,6 @@ public class UserSubscriptionService {
 	public static final String OSMAND_PRO_ANDROID_SUBSCRIPTION = UpdateSubscription.OSMAND_PRO_ANDROID_SUBSCRIPTION_PREFIX;
 	public static final String OSMAND_PROMO_SUBSCRIPTION = "promo_";
 
-	private static final String GOOGLE_PACKAGE_NAME = UpdateSubscription.GOOGLE_PACKAGE_NAME;
-	private static final String GOOGLE_PACKAGE_NAME_FREE = UpdateSubscription.GOOGLE_PACKAGE_NAME_FREE;
 	public static final String OSMAND_PRO_IOS_SUBSCRIPTION = UpdateSubscription.OSMAND_PRO_IOS_SUBSCRIPTION_PREFIX;
 
 	private static final String PLATFORM_WEB_NAME_FASTSPRING = "OsmAnd Web (FastSpring)";
@@ -97,7 +94,7 @@ public class UserSubscriptionService {
 
 	Gson gson = new Gson();
 
-	private AndroidPublisher androidPublisher;
+	private GoogleIAPHelper googleIAPHelper;
 	private HuaweiIAPHelper huaweiIAPHelper;
 	private AmazonIAPHelper amazonIAPHelper;
 
@@ -271,29 +268,24 @@ public class UserSubscriptionService {
 
 	private SupporterDeviceSubscription revalidateGoogleSubscription(SupporterDeviceSubscription s) {
 		if (!Algorithms.isEmpty(clientSecretFile)) {
-			if (androidPublisher == null) {
+			if (googleIAPHelper == null) {
 				try {
 					// watch first time you need to open special url on web server
-					this.androidPublisher = UpdateSubscription.getPublisherApi(clientSecretFile);
+					this.googleIAPHelper = new GoogleIAPHelper(UpdateSubscription.getPublisherApi(clientSecretFile));
 				} catch (Exception e) {
 					LOG.error("Error configuring android publisher api: " + e.getMessage(), e);
 				}
 			}
 		}
-		if (androidPublisher != null) {
+		if (googleIAPHelper != null) {
 			try {
-				Subscriptions subs = androidPublisher.purchases().subscriptions();
-				SubscriptionPurchase subscription;
-				if (s.sku.contains("_free_")) {
-					subscription = subs.get(GOOGLE_PACKAGE_NAME_FREE, s.sku, s.purchaseToken).execute();
-				} else {
-					subscription = subs.get(GOOGLE_PACKAGE_NAME, s.sku, s.purchaseToken).execute();
-				}
-				if (subscription != null) {
-					if (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis()) {
-						s.expiretime = new Date(subscription.getExpiryTimeMillis());
+				SubscriptionPurchaseV2 subscription = googleIAPHelper.getSubscription(s.sku, s.purchaseToken);
+				Long expiryTime = GoogleIAPHelper.getExpiryTime(subscription, s.sku);
+				if (expiryTime != null) {
+					if (s.expiretime == null || s.expiretime.getTime() < expiryTime) {
+						s.expiretime = new Date(expiryTime);
 						// s.checktime = new Date(); // don't set checktime let jenkins do its job
-						s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
+						s.valid = System.currentTimeMillis() < expiryTime;
 						subscriptionsRepo.save(s);
 					}
 				}
