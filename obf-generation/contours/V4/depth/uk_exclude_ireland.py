@@ -15,6 +15,8 @@ Without --apply, only read the rasters and print the proposed changes.
 import argparse, os, re, sys, zipfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 
+from depth_cpu import cpu_limit, clamp_jobs
+
 import numpy as np
 import rasterio
 from rasterio.coords import disjoint_bounds
@@ -117,9 +119,10 @@ def main():
     ap.add_argument("uk", help="src/uk directory")
     ap.add_argument("ireland", help="src/ireland/ireland.vrt")
     ap.add_argument("poly", help="OsmAnd-misc ireland.poly")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("-j", type=int, default=cpu_limit())
     ap.add_argument("--apply", action="store_true", help="write masks and move unused files")
     args = ap.parse_args()
+    args.j = clamp_jobs(args.j)
     uk = os.path.abspath(args.uk)
     incoming = os.path.join(uk, "incoming_full")
     unused = os.path.join(uk, "incoming_full_unused")

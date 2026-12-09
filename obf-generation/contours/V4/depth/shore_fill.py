@@ -45,6 +45,7 @@ from osgeo import gdal
 from rasterio.windows import Window
 from scipy import ndimage
 
+from depth_cpu import cpu_limit, clamp_jobs
 from uk_coastal_fill import laplace_fill, solve_component
 
 gdal.UseExceptions()
@@ -254,11 +255,13 @@ def main():
                              '0 keeps the cell-wide gap at the banks')
     parser.add_argument('--tile', type=int, default=2048, help='tile size in cells')
     parser.add_argument('--margin', type=int, default=512, help='overlap margin in cells')
-    parser.add_argument('-j', '--jobs', type=int, default=4, help='tiles processed in parallel')
+    parser.add_argument('-j', '--jobs', type=int, default=cpu_limit(),
+                        help='tiles processed in parallel (default: 30%% of the available cores)')
     parser.add_argument('--all-touched', action='store_true',
                         help='rasterise a cell when the water polygon touches it: a shore cell whose centre is on land gets a depth too; the bands and contours are cut by the water outline later')
     parser.add_argument('--force', action='store_true', help='reprocess existing tiles')
     args = parser.parse_args()
+    args.jobs = clamp_jobs(args.jobs)
     if args.land_raster is None and (args.water == '-' or not args.lake):
         parser.error('give a water GeoPackage with --lake, or --land-raster')
 

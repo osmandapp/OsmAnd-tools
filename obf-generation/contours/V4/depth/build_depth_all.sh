@@ -19,6 +19,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/depth_cpu.sh"
 DATA=""; MAP_CREATOR=""; JOBS=4; PARALLEL=0; KEEP=""
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -35,6 +36,8 @@ done
 [ -n "$DATA" ] && [ -n "$MAP_CREATOR" ] && [ $# -gt 0 ] || { echo "Missing -D, -c or regions, see --help" >&2; exit 1; }
 LOGS="${DEPTH_LOGS:-$DATA/tmp/logs}"; mkdir -p "$LOGS"
 [ "$PARALLEL" -gt 0 ] || PARALLEL=$#
+JOBS=$(depth_cpu_clamp "$JOBS")
+PARALLEL=$(depth_cpu_clamp "$PARALLEL")
 
 START=$(date +%s)
 build() {

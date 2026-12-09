@@ -37,6 +37,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/depth_cpu.sh"
 OUT=""; ONLY=""; JOBS=4; DRY=0; DATA=0; MASK=0
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -50,6 +51,7 @@ while [ $# -gt 0 ]; do
 		*) echo "Unknown option $1" >&2; exit 1 ;;
 	esac
 done
+JOBS=$(depth_cpu_clamp "$JOBS")
 [ -n "$OUT" ] || { echo "Give the target folder: -o DIR" >&2; exit 1; }
 if [ $DATA -eq 0 ] && [ $MASK -eq 0 ]; then DATA=1; MASK=1; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
@@ -138,7 +140,7 @@ for i in range(math.ceil((e["xmax"] - e["xmin"]) / px / n)):
 export -f fetch remote_size local_size unzip_rm arcgis_nodata arcgis_tile
 
 report() { # dry run: print total size of URL list on stdin
-	xargs -P 8 -I{} bash -c 'remote_size "$1"' _ {} | awk -v n="$1" '{s+=$1;c++} END{printf "%-12s %5d files %9.2f GB\n", n, c, s/1e9}'
+	xargs -P "$JOBS" -I{} bash -c 'remote_size "$1"' _ {} | awk -v n="$1" '{s+=$1;c++} END{printf "%-12s %5d files %9.2f GB\n", n, c, s/1e9}'
 }
 
 if [ $MASK -eq 1 ]; then
@@ -368,7 +370,7 @@ if want uk; then
 	# as the BAG, the BAG otherwise (uk_zip_to_tif.py picks per survey). Depths are negative, LAT; a survey becomes a
 	# 0.0002 degree GeoTIFF, so a 78 MB 2 m BAG turns into a 1.7 MB file. The surveys are then blended into uk.vrt
 	# over the EMODnet coastal underlay, with 10 px transitions between surveys and 20 px to the underlay.
-	UKHO_CONV_JOBS=${UKHO_CONV_JOBS:-$JOBS}
+	UKHO_CONV_JOBS=$(depth_cpu_clamp "${UKHO_CONV_JOBS:-$JOBS}")
 	UK_FEATHER=${UK_FEATHER:-5}
 	UK_COASTAL_FILL=${UK_COASTAL_FILL:-6000}
 	# OsmAnd-misc polygon of Ireland: Irish waters belong to Ireland_contours and are cut out of the UK grid

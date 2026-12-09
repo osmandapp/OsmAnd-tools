@@ -12,6 +12,8 @@
 # when anything failed.
 set -uo pipefail
 
+HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/depth_cpu.sh"
 OUT=""; JOBS=4
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -20,6 +22,7 @@ while [ $# -gt 0 ]; do
 		*) OUT=$1; shift ;;
 	esac
 done
+JOBS=$(depth_cpu_clamp "$JOBS")
 [ -n "$OUT" ] && [ -d "$OUT" ] || { echo "Give the download folder: check_sources.sh DIR" >&2; exit 1; }
 for tool in gdalinfo gdallocationinfo gdalbuildvrt ogrinfo; do
 	command -v $tool >/dev/null || { echo "FAIL $tool not found (GDAL)" >&2; exit 1; }

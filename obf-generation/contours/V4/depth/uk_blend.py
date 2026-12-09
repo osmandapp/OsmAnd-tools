@@ -15,6 +15,8 @@ Preview:    uk_blend.py SRC_UK_DIR --bbox W S E N --output PREVIEW_DIR
 
 import argparse, math, os, subprocess
 from concurrent.futures import ProcessPoolExecutor, as_completed
+
+from depth_cpu import cpu_limit, clamp_jobs
 from functools import lru_cache
 
 import numpy as np
@@ -321,7 +323,8 @@ def atomic_vrt(inputs, list_path, out_path, cell, band=None):
             os.remove(tmp)
 
 
-def build_full(uk, raw_path, feather=10, jobs=16, emodnet_feather=10):
+def build_full(uk, raw_path, feather=10, jobs=None, emodnet_feather=10):
+    jobs = clamp_jobs(cpu_limit() if jobs is None else jobs)
     uk = os.path.abspath(uk)
     with open(os.path.join(uk, "uk_vrt_sources.txt")) as f:
         paths = [p.strip() for p in f if p.strip()]
@@ -484,10 +487,11 @@ def main():
     ap.add_argument("uk")
     ap.add_argument("--full", action="store_true")
     ap.add_argument("--feather", type=int, default=10)
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("-j", type=int, default=cpu_limit())
     ap.add_argument("--bbox", nargs=4, type=float, metavar=("W", "S", "E", "N"))
     ap.add_argument("--output")
     args = ap.parse_args()
+    args.j = clamp_jobs(args.j)
     uk = os.path.abspath(args.uk)
     if args.full:
         raw_path = os.path.join(uk, "uk_sources.vrt")

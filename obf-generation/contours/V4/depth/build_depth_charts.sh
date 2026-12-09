@@ -37,6 +37,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 V4=$(cd "$HERE/.." && pwd)
+source "$HERE/depth_cpu.sh"
 NAME=Norway_contours; BBOX=""; FGDB=""; LAND=""; OUT=""; DATA=""; MAP_CREATOR=""; KEEP=0; TILE=1; JOBS=4
 TIERS="0.02:10-11 0.008:12 0.0025:13-14 0.001:15-"
 # soundings are checked against the land rasterized at this cell, about 10 m
@@ -58,6 +59,7 @@ while [ $# -gt 0 ]; do
 		*) echo "Unknown option $1" >&2; exit 1 ;;
 	esac
 done
+JOBS=$(depth_cpu_clamp "$JOBS")
 if [ -n "$DATA" ]; then
 	: "${FGDB:=$(ls -d "$DATA"/src/norway/*.gdb | head -1)}"; : "${LAND:=$DATA/mask/land_polygons.gpkg}"; : "${OUT:=$DATA/build}"
 fi

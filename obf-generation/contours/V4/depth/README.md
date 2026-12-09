@@ -286,6 +286,14 @@ depth only after its water level is subtracted; the levels are the long-term mea
   does not list them and there is nothing to cut.
 - Attribution: swisstopo (see `LICENSES.md`).
 
+### CPU budget
+
+The pipeline has one global CPU setting, `DEPTH_CPU_PERCENT` in `depth_cpu.conf` (default 30). Every entry script
+sources `depth_cpu.sh`, which pins the process tree to `floor(nproc * DEPTH_CPU_PERCENT / 100)` CPUs (at least one)
+and sets `OMP_NUM_THREADS`, `GDAL_NUM_THREADS` and the JVM `ActiveProcessorCount` to that number. Parallel tiles,
+regions and Python workers inherit the same affinity, so no subtask exceeds the budget. Override the setting for
+one run without editing the file: `DEPTH_CPU_PERCENT=50 ./build_depth_all.sh ...`.
+
 ### All maps at once
 
 ```

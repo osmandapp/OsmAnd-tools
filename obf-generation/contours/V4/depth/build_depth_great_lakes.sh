@@ -59,6 +59,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 V4=$(cd "$HERE/.." && pwd)
+source "$HERE/depth_cpu.sh"
 NAME=Great_Lakes_contours; BBOX="${BBOX:-}"; DATA=""; OUT="${OUT:-}"; MAP_CREATOR=""; KEEP=0; JOBS=4
 TIERS="${TIERS:-0.05:9-10 0.02:11-12 0.01:13 0.005:14 0.0025:15 0.001:16-22}"
 LEVELS="${LEVELS:-2 5 10 20 50 100 200}"
@@ -75,6 +76,7 @@ while [ $# -gt 0 ]; do
 		*) echo "Unknown option $1" >&2; exit 1 ;;
 	esac
 done
+JOBS=$(depth_cpu_clamp "$JOBS")
 [ -n "$DATA" ] || { echo "No -D DATA_DIR, see --help" >&2; exit 1; }
 GL="$DATA/src/great_lakes"
 OUT="${OUT:-$DATA/build}"

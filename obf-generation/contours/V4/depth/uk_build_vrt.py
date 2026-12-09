@@ -11,6 +11,8 @@ Usage: uk_build_vrt.py SRC_UK_DIR [--feather 10] [-j JOBS]
 import argparse, json, math, os, re, subprocess, zipfile
 
 import rasterio
+
+from depth_cpu import cpu_limit, clamp_jobs
 from uk_blend import atomic_vrt, build_full
 
 CELL = 0.0002  # the grid of the converted tifs, the resolution of the mosaic
@@ -144,8 +146,9 @@ def main():
     ap.add_argument("--feather", type=int, default=10)
     ap.add_argument("--max-cell", type=float, default=80,
                     help="exclude surveys whose native cell is coarser than this, in metres")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("-j", type=int, default=cpu_limit())
     args = ap.parse_args()
+    args.j = clamp_jobs(args.j)
     if args.feather < 0:
         ap.error("--feather must not be negative")
     uk = os.path.abspath(args.uk)

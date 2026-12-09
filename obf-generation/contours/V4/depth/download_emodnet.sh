@@ -12,6 +12,8 @@
 # Tile bounds come from the EMODnet metadata catalogue (sextant.ifremer.fr), sizes from the download server.
 set -euo pipefail
 
+HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/depth_cpu.sh"
 VER=2024; FMT=tif; JOBS=2; OUT=.; DO_UNZIP=0; MODE=tiles; LIST=0; BBOX=(); TILES=()
 while [ $# -gt 0 ]; do
 	case "$1" in

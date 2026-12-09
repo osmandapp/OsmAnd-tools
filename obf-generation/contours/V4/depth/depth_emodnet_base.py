@@ -32,6 +32,7 @@ from shapely import wkb
 from shapely.geometry import shape
 from shapely.ops import unary_union
 
+from depth_cpu import cpu_limit
 from uk_blend import atomic_vrt
 
 gdal.UseExceptions()
@@ -112,7 +113,7 @@ def cut_emodnet(emodnet, region_path, bbox, out_path):
                   targetAlignedPixels=True, resampleAlg='near', cutlineDSName=region_path,
                   cutlineLayer='region', cropToCutline=False, dstNodata=float('nan'),
                   outputType=gdal.GDT_Float32, multithread=True,
-                  warpOptions=['NUM_THREADS=16'],
+                  warpOptions=[f'NUM_THREADS={cpu_limit()}'],
                   creationOptions=['COMPRESS=DEFLATE', 'PREDICTOR=3', 'TILED=YES',
                                    'SPARSE_OK=TRUE', 'BIGTIFF=IF_SAFER'])
         os.replace(tmp, out_path)

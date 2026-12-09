@@ -38,6 +38,8 @@ import argparse, json, os, re, subprocess, sys, threading, time, zipfile
 import urllib.parse, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from depth_cpu import cpu_limit, clamp_jobs
+
 API = "https://seabedmappingservice-live.azurewebsites.net/api/"
 TOKEN_URL = ("https://mgiaidprdb2c.b2clogin.com/mgiaidprdb2c.onmicrosoft.com/"
              "b2c_1a_signin_spa/oauth2/v2.0/token")
@@ -171,8 +173,8 @@ def select_surveys(meta_path, bbox):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("-o", required=True, help="src/uk directory")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2),
-                    help="conversion workers (default: half the cores)")
+    ap.add_argument("-j", type=int, default=cpu_limit(),
+                    help="conversion workers (default: 30%% of the available cores)")
     ap.add_argument("--download-jobs", type=int, default=4,
                     help="parallel downloads (default 4)")
     ap.add_argument("--retries", type=int, default=5, help="attempts per survey (default 5)")
@@ -184,8 +186,8 @@ def main():
     ap.add_argument("--list", action="store_true")
     args = ap.parse_args()
     uk = args.o
-    jobs = max(1, args.j)
-    dl_jobs = max(1, args.download_jobs)
+    jobs = clamp_jobs(args.j)
+    dl_jobs = clamp_jobs(args.download_jobs)
     incoming = os.path.abspath(f"{uk}/incoming")
     zip_dir = os.path.abspath(args.zip_dir) if args.zip_dir else incoming
     if not os.path.isdir(zip_dir):

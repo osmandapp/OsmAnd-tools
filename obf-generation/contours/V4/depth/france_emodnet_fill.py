@@ -23,6 +23,7 @@ from osgeo import gdal, ogr
 from rasterio.features import rasterize
 from scipy import ndimage
 
+from depth_cpu import cpu_limit, clamp_jobs
 from uk_emodnet_fill import mask_nonnegative, write_byte_raster, write_coverage
 from uk_exclude_ireland import poly_shapes
 
@@ -175,9 +176,10 @@ def main():
     ap.add_argument("--cell", type=float, default=0.0002, help="working grid in degrees")
     ap.add_argument("--mask-cell", type=float, default=0.002, help="gap selection grid in degrees")
     ap.add_argument("--radius", type=float, default=2000, help="crack closing radius in metres")
-    ap.add_argument("-j", "--jobs", type=int, default=16)
+    ap.add_argument("-j", "--jobs", type=int, default=cpu_limit())
     ap.add_argument("--force", action="store_true", help="rebuild the intermediate rasters")
     args = ap.parse_args()
+    args.jobs = clamp_jobs(args.jobs)
 
     os.makedirs(args.out_dir, exist_ok=True)
     with rasterio.open(args.source) as source:

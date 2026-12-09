@@ -24,6 +24,7 @@ from osgeo import gdal, ogr, osr
 from rasterio.features import rasterize
 from scipy import ndimage
 
+from depth_cpu import cpu_limit
 from uk_blend import atomic_vrt
 from uk_build_vrt import survey_sources
 from uk_exclude_ireland import poly_shapes
@@ -208,7 +209,7 @@ def build_underlay(uk, emodnet, land):
         gdal.Warp(tmp, native, format="GTiff", dstSRS="EPSG:4326",
                   xRes=0.0002, yRes=0.0002, resampleAlg="bilinear",
                   dstNodata=float("nan"), outputType=gdal.GDT_Float32, multithread=True,
-                  warpOptions=["NUM_THREADS=16"],
+                  warpOptions=[f"NUM_THREADS={cpu_limit()}"],
                   creationOptions=["COMPRESS=DEFLATE", "PREDICTOR=3", "TILED=YES",
                                    "SPARSE_OK=TRUE", "BIGTIFF=IF_SAFER"])
         with rasterio.open(tmp) as clipped:
@@ -245,7 +246,7 @@ def build_home_base(uk, emodnet):
                   outputBounds=bounds, xRes=native_cell, yRes=native_cell, targetAlignedPixels=True,
                   resampleAlg="near", cutlineDSName=coverage, cutlineLayer="coverage",
                   cropToCutline=False, dstNodata=float("nan"), outputType=gdal.GDT_Float32,
-                  multithread=True, warpOptions=["NUM_THREADS=16"],
+                  multithread=True, warpOptions=[f"NUM_THREADS={cpu_limit()}"],
                   creationOptions=["COMPRESS=DEFLATE", "PREDICTOR=3", "TILED=YES",
                                    "SPARSE_OK=TRUE", "BIGTIFF=IF_SAFER"])
         os.replace(tmp, tif)

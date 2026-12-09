@@ -35,6 +35,7 @@ from rasterio.windows import Window, from_bounds
 from scipy import ndimage, sparse
 from scipy.sparse.linalg import cg, spsolve
 
+from depth_cpu import cpu_limit, clamp_jobs
 from uk_exclude_ireland import poly_shapes
 
 gdal.UseExceptions()
@@ -271,7 +272,8 @@ def main():
                         help="fill where distance_to_land + distance_to_data <= LIMIT metres")
     parser.add_argument("--tile", type=int, default=4096, help="tile size in cells")
     parser.add_argument("--margin", type=int, default=500, help="overlap margin in cells")
-    parser.add_argument("-j", "--jobs", type=int, default=4, help="tiles processed in parallel")
+    parser.add_argument("-j", "--jobs", type=int, default=cpu_limit(),
+                        help="tiles processed in parallel (default: 30%% of the available cores)")
     parser.add_argument("--name", default="uk_filled", help="name of the output VRT")
     parser.add_argument("--exclude", help="OsmAnd .poly to mask out (Ireland)")
     parser.add_argument("--exclude-raster", help="raster whose valid cells are masked out (INFOMAR)")
@@ -281,6 +283,7 @@ def main():
                              "waters, can be given several times")
     parser.add_argument("--force", action="store_true", help="reprocess existing tiles")
     args = parser.parse_args()
+    args.jobs = clamp_jobs(args.jobs)
 
     with rasterio.open(args.src) as ds:
         width, height = ds.width, ds.height

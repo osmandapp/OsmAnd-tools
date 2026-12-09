@@ -23,6 +23,8 @@ at concave corners.
 import argparse, itertools, math, os, sys
 from concurrent.futures import ProcessPoolExecutor
 
+from depth_cpu import cpu_limit, clamp_jobs
+
 import numpy as np
 import rasterio
 from scipy import ndimage
@@ -208,7 +210,7 @@ def fill_one(path, half_width, closed_width, sigma, passes, write, wide_width=40
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("uk")
-    ap.add_argument("-j", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("-j", type=int, default=cpu_limit())
     ap.add_argument("--half-width", type=float, default=3.0,
                     help="greatest distance from a filled cell to valid data, pixels (default 3)")
     ap.add_argument("--closed-width", type=float, default=10.0,
@@ -227,6 +229,7 @@ def main():
                          "Gaussian of this sigma, cells (default 4)")
     ap.add_argument("--report", action="store_true", help="count only, rewrite nothing")
     args = ap.parse_args()
+    args.j = clamp_jobs(args.j)
     grid = os.path.join(args.uk, "grid")
     if not os.path.isdir(grid):
         sys.exit(f"{grid} does not exist")
