@@ -154,6 +154,7 @@ public class UserdataService {
     public static final int ERROR_CODE_PRO_USERS = 100;
     static final long MB = 1024 * 1024;
     public static final int BUFFER_SIZE = 1024 * 512;
+    public static final int DELETE_FILE_VERSIONS_LIMIT = 500;
     public static final long MAXIMUM_ACCOUNT_SIZE = 3000 * MB; // 3 (5 GB - std, 50 GB - ext, 1000 GB - pro)
     private static final String USER_FOLDER_PREFIX = "user-";
     private static final String FILE_NAME_SUFFIX = ".gz";
@@ -923,6 +924,47 @@ public class UserdataService {
                     result = TrashFileResult.failed(file, "Could not delete file versions");
                 }
                 processedFiles.put(key, result);
+            }
+            response.addResult(result);
+        }
+        return ResponseEntity.ok(gson.toJson(response));
+    }
+
+    public ResponseEntity<String> deleteFileVersions(List<MapApiController.FileData> files,
+                                                     CloudUserDevicesRepository.CloudUserDevice dev) {
+        if (files == null) {
+            return ResponseEntity.badRequest().body("Invalid file versions data");
+        }
+        if (files.size() > DELETE_FILE_VERSIONS_LIMIT) {
+            return ResponseEntity.badRequest().body("Too many file versions, limit is " + DELETE_FILE_VERSIONS_LIMIT);
+        }
+        for (MapApiController.FileData file : files) {
+            if (file == null || Algorithms.isEmpty(file.name) || Algorithms.isEmpty(file.type)
+                    || file.updatetime == null) {
+                return ResponseEntity.badRequest().body("Invalid file versions data");
+            }
+        }
+        EmptyTrashResponse response = new EmptyTrashResponse(files.size());
+        for (MapApiController.FileData file : files) {
+            TrashFileResult result;
+            if (cloudMapFilesService.isDeletedMapMarker(file.name, file.type, file.updatetime)) {
+                result = TrashFileResult.alreadyMissing(file, "Obsolete map marker is kept");
+            } else {
+                try {
+                    UserFile userFile = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(dev.userid,
+                            file.name, file.type, new Date(file.updatetime));
+                    if (userFile == null) {
+                        result = TrashFileResult.alreadyMissing(file, "File version is already absent");
+                    } else {
+                        storageService.deleteFile(userFile.storage, userFolder(userFile), storageFileName(userFile));
+                        filesRepository.delete(userFile);
+                        result = TrashFileResult.deleted(file, null);
+                    }
+                } catch (RuntimeException e) {
+                    LOG.warn(String.format("Failed to delete file version for user %d, file %s/%s: %s",
+                            dev.userid, file.type, file.name, e.getMessage()), e);
+                    result = TrashFileResult.failed(file, "Could not delete file version");
+                }
             }
             response.addResult(result);
         }
