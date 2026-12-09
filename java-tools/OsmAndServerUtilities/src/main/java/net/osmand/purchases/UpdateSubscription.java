@@ -43,6 +43,7 @@ import com.google.api.client.util.DateTime;
 import com.google.api.client.util.store.FileDataStoreFactory;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
+import com.google.api.services.androidpublisher.model.ExternalAccountIdentifiers;
 import com.google.api.services.androidpublisher.model.InAppProduct;
 import com.google.api.services.androidpublisher.model.InappproductsListResponse;
 import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
@@ -723,7 +724,8 @@ public class UpdateSubscription {
 		try {
 			for (Map.Entry<String, String> state : states.entrySet()) {
 				String query = "SELECT sku, purchasetoken, orderid, starttime, expiretime, autorenewing, paymentstate, payload, "
-						+ " price, pricecurrency, introprice, intropricecurrency, introcycles, introcyclename, valid, kind "
+						+ " price, pricecurrency, introprice, intropricecurrency, introcycles, introcyclename, valid, kind, supporterid, "
+						+ " (SELECT token FROM supporters WHERE supporters.userid = supporters_device_sub.supporterid) AS supportertoken "
 						+ " FROM supporters_device_sub WHERE " + state.getValue() + " ORDER BY timestamp DESC";
 				try (PreparedStatement ps = conn.prepareStatement(query)) {
 					ps.setFetchSize(100);
@@ -785,6 +787,9 @@ public class UpdateSubscription {
 		printGoogleApiV2Column("expiretime", rs.getTimestamp("expiretime"), expiry != null ? new Timestamp(expiry) : null);
 		printGoogleApiV2Column("autorenewing", rs.getObject("autorenewing"), autoRenewing);
 		printGoogleApiV2Column("paymentstate", rs.getObject("paymentstate"), getGooglePaymentState(subscription, item));
+		ExternalAccountIdentifiers account = subscription.getExternalAccountIdentifiers();
+		printObfuscatedAccountId(account != null ? account.getObfuscatedExternalAccountId() : null,
+				rs.getObject("supporterid"), rs.getString("supportertoken"), rs.getString("payload"));
 		printGoogleApiV2Column("price", rs.getObject("price"), price != null ? (int) (toMicros(price) / 1000) : null);
 		printGoogleApiV2Column("pricecurrency", rs.getString("pricecurrency"), price != null ? price.getCurrencyCode() : null);
 		printGoogleApiV2Column("introprice", rs.getObject("introprice"), intro != null && intro.getIntroductoryPriceAmountMicros() != null
@@ -794,6 +799,19 @@ public class UpdateSubscription {
 		printGoogleApiV2Column("introcyclename", rs.getString("introcyclename"), intro != null ? intro.getIntroductoryPricePeriod() : null);
 		printGoogleApiV2Column("valid", rs.getObject("valid"), !expired);
 		printGoogleApiV2Column("kind", rs.getString("kind"), expired ? EXPIRED_STATE : null);
+	}
+
+	// the app passes "<supporter id> <supporter token>" there, the values are not printed
+	private static void printObfuscatedAccountId(String accountId, Object supporterId, String supporterToken, String payload) {
+		if (accountId == null) {
+			System.out.println("obfuscated account id: none");
+			return;
+		}
+		int space = accountId.indexOf(' ');
+		String id = space >= 0 ? accountId.substring(0, space) : accountId;
+		String token = space >= 0 ? accountId.substring(space + 1) : null;
+		System.out.println(String.format("obfuscated account id: length %d, id = supporterid %s, token = supporter token %s, = db payload %s",
+				accountId.length(), id.equals(String.valueOf(supporterId)), token != null && token.equals(supporterToken), accountId.equals(payload)));
 	}
 
 	private static String getGoogleErrorDetails(GoogleJsonResponseException e) {
