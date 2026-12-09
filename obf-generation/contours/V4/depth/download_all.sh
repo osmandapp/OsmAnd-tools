@@ -246,12 +246,12 @@ if want netherlands; then
 				-srcnodata nan -vrtnodata nan "$NL_FILL/netherlands_base.vrt" \
 				"$NL_FILL/ncp_lat.tif" "$NL_FILL/bodem_lat.vrt"
 			NETHERLANDS_COASTAL_FILL=${NETHERLANDS_COASTAL_FILL:-6000}
-			"$HERE/uk_coastal_fill.py" "$NL_FILL/netherlands_base.vrt" "$NL_FILL" --land "$land" \
+			python3 "$HERE/uk_coastal_fill.py" "$NL_FILL/netherlands_base.vrt" "$NL_FILL" --land "$land" \
 				--foreign "$POLY_DIR/belgium.poly" --foreign "$POLY_DIR/germany.poly" \
 				--foreign "$POLY_DIR/france.poly" --foreign "$POLY_DIR/great-britain.poly" \
 				--limit "$NETHERLANDS_COASTAL_FILL" --name netherlands_filled -j "$JOBS" --force
 			# the EMODnet base of the map: only inside the contour of the detailed data
-			"$HERE/depth_emodnet_base.py" --name netherlands \
+			python3 "$HERE/depth_emodnet_base.py" --name netherlands \
 				--detail "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif" \
 				--emodnet "$SRC/emodnet/emodnet_2024.vrt" --bbox 1.7 51.1 7.3 55.7 \
 				--out "$NL_FILL/netherlands_emodnet_base.tif" \
@@ -288,11 +288,11 @@ if want ireland; then
 					-co COMPRESS=DEFLATE -co PREDICTOR=3 -co TILED=YES -co BIGTIFF=IF_SAFER \
 					"$SRC/ireland/ireland.vrt" "$IE_FILL/ireland_base.tif"
 				IRELAND_COASTAL_FILL=${IRELAND_COASTAL_FILL:-6000}
-				"$HERE/uk_coastal_fill.py" "$IE_FILL/ireland_base.tif" "$IE_FILL" --land "$land" \
+				python3 "$HERE/uk_coastal_fill.py" "$IE_FILL/ireland_base.tif" "$IE_FILL" --land "$land" \
 					--foreign "$POLY_DIR/great-britain.poly" --limit "$IRELAND_COASTAL_FILL" \
 					--name ireland_filled -j "$JOBS" --force
 				# the EMODnet base of the map: only inside the contour of the detailed data
-				"$HERE/depth_emodnet_base.py" --name ireland --detail "$SRC/ireland/ireland.vrt" \
+				python3 "$HERE/depth_emodnet_base.py" --name ireland --detail "$SRC/ireland/ireland.vrt" \
 					--emodnet "$SRC/emodnet/emodnet_2024.vrt" --bbox -11.8 51.2 -5.3 55.6 \
 					--out "$IE_FILL/ireland_emodnet_base.tif" \
 					--region "$SRC/ireland/ireland_emodnet_region.gpkg"
@@ -360,9 +360,9 @@ MNT_COTIER_GNB_PAPI_SM_20m_PACK_DL/MNT_COTIER_GOLFE_NORMAND_BRETON_PAPI_PBMA"
 		exclude_args=()
 		if [ -f "$SRC/uk/uk_filled.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk_filled.vrt")
 		elif [ -f "$SRC/uk/uk.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk.vrt"); fi
-		"$HERE/france_emodnet_fill.py" "$SRC/france/france.vrt" "$emodnet" "$SRC/france/fill" \
+		python3 "$HERE/france_emodnet_fill.py" "$SRC/france/france.vrt" "$emodnet" "$SRC/france/fill" \
 			--land "$land" "${foreign_args[@]}" -j "$JOBS"
-		"$HERE/uk_coastal_fill.py" "$SRC/france/fill/france_with_emodnet.vrt" "$SRC/france/fill" \
+		python3 "$HERE/uk_coastal_fill.py" "$SRC/france/fill/france_with_emodnet.vrt" "$SRC/france/fill" \
 			--land "$land" --land-clip "$SRC/france/fill/land_clip.gpkg" "${foreign_args[@]}" "${exclude_args[@]}" \
 			--limit "$FRANCE_COASTAL_FILL" --name france_filled -j "$JOBS"
 	fi
@@ -390,11 +390,11 @@ if want uk; then
 		# the zips downloaded earlier are an archive: take them from there and never delete them
 		[ ! -d "$SRC/uk/incoming_full" ] || uk_args+=(--zip-dir "$SRC/uk/incoming_full")
 		# download and convert; without UKHO_TOKEN only the zips already there are converted
-		"$HERE/download_ukho.py" "${uk_args[@]}"
+		python3 "$HERE/download_ukho.py" "${uk_args[@]}"
 		# zips of surveys the index does not know (put there by hand) are converted here and then removed
 		for z in "$SRC"/uk/incoming/*.zip; do
 			[ -f "$z" ] || continue
-			out=$("$HERE/uk_zip_to_tif.py" "$z" "$SRC/uk")
+			out=$(python3 "$HERE/uk_zip_to_tif.py" "$z" "$SRC/uk")
 			printf '%s\n' "$out"
 			if printf '%s\n' "$out" | grep -q '^tif='; then rm -f "$z"
 			else echo "FAILED uk: $(basename "$z"), zip kept in incoming" >&2; fi
@@ -415,20 +415,20 @@ if want uk; then
 			foreign_args+=(--foreign "$p")
 		done
 		# lattice holes and thin edge notches of the point surveys
-		"$HERE/uk_fill_holes.py" "$SRC/uk" -j "$UKHO_CONV_JOBS"
+		python3 "$HERE/uk_fill_holes.py" "$SRC/uk" -j "$UKHO_CONV_JOBS"
 		# Irish waters are INFOMAR, not UKHO: mask them and move empty surveys out of grid
-		"$HERE/uk_exclude_ireland.py" "$SRC/uk" "$ireland" "$IRELAND_POLY" -j "$UKHO_CONV_JOBS" --apply
+		python3 "$HERE/uk_exclude_ireland.py" "$SRC/uk" "$ireland" "$IRELAND_POLY" -j "$UKHO_CONV_JOBS" --apply
 		# the EMODnet underlay of the coastal gaps, then the blended mosaic (uk.vrt)
-		"$HERE/uk_emodnet_fill.py" "$SRC/uk" "$emodnet" "$land" "$ireland" "$IRELAND_POLY" \
+		python3 "$HERE/uk_emodnet_fill.py" "$SRC/uk" "$emodnet" "$land" "$ireland" "$IRELAND_POLY" \
 			--output "$OUT/preview" "${foreign_args[@]}" --build-vrt
-		"$HERE/uk_build_vrt.py" "$SRC/uk" --feather "$UK_FEATHER" -j "$UKHO_CONV_JOBS"
+		python3 "$HERE/uk_build_vrt.py" "$SRC/uk" --feather "$UK_FEATHER" -j "$UKHO_CONV_JOBS"
 		# fill the gap between the coastline (0 m) and the surveys, so depth areas reach the coast
-		"$HERE/uk_coastal_fill.py" "$SRC/uk/uk.vrt" "$SRC/uk" --land "$land" \
+		python3 "$HERE/uk_coastal_fill.py" "$SRC/uk/uk.vrt" "$SRC/uk" --land "$land" \
 			--exclude "$IRELAND_POLY" --exclude-raster "$ireland" "${foreign_args[@]}" \
 			--limit "$UK_COASTAL_FILL" -j "$UKHO_CONV_JOBS" --force
 		# the EMODnet base of the map: only inside the contour of the detailed data, and only
 		# up to the midpoint to the neighbouring land
-		"$HERE/depth_emodnet_base.py" --name uk --detail "$SRC/uk/uk_detail.vrt" \
+		python3 "$HERE/depth_emodnet_base.py" --name uk --detail "$SRC/uk/uk_detail.vrt" \
 			--emodnet "$emodnet" --bbox -8.7 49.8 2.0 60.9 \
 			--allowed "$SRC/uk/uk_home_water.gpkg" \
 			--out "$SRC/uk/emodnet_base.tif" --region "$SRC/uk/uk_emodnet_region.gpkg"
@@ -465,6 +465,6 @@ if want swiss_lakes; then
 	echo "== swiss_lakes"
 	lake_args=(-o "$SRC/swiss_lakes" -j "$JOBS")
 	if [ $DRY -eq 1 ]; then lake_args+=(--dry-run); fi
-	"$HERE/download_swiss_lakes.py" "${lake_args[@]}"
+	python3 "$HERE/download_swiss_lakes.py" "${lake_args[@]}"
 fi
 echo "Done: $OUT"
