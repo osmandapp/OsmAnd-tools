@@ -414,19 +414,19 @@ public class UserdataService {
         }
     }
 
-    public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, String type, Long clienttime) throws IOException {
-		return uploadMultipartFile(file, dev, name, type, clienttime, null);
+	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime, HttpSession session) throws IOException {
+		return uploadMultipartFile(file, dev, name, type, clienttime, session, false);
 	}
 
 	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, String type, Long clienttime, HttpSession session) throws IOException {
+			String name, String type, Long clienttime, HttpSession session, boolean normalizeName) throws IOException {
 		if (cloudMapFilesService.isDeletedMapFile(name, type)) {
 			return cloudMapFilesService.handleDeletedMapUpload(name, type, clienttime, dev);
 		}
 		try (InternalZipFile zipfile = getUploadZipFile(file, name, type, session)) {
 			validateUserForUpload(dev, type, zipfile.getSize());
-			return uploadFile(zipfile, dev, name, type, clienttime);
+			return uploadFile(zipfile, dev, name, type, clienttime, normalizeName);
 		} catch (OsmAndPublicApiException e) {
 			LOG.warn(String.format("Upload rejected for user %d, file %s/%s: %s", dev.userid, type, name, e.getMessage()));
 			throw e;
@@ -478,13 +478,18 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
-		CloudUserFilesRepository.UserFile usf = storeFile(zipfile, dev, name, type, clienttime);
+		return uploadFile(zipfile, dev, name, type, clienttime, false);
+	}
+
+	ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime, boolean normalizeName) throws IOException {
+		CloudUserFilesRepository.UserFile usf = storeFile(zipfile, dev, name, type, clienttime, normalizeName);
 		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
 	}
 
 	private CloudUserFilesRepository.UserFile storeFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, String type, Long clienttime) throws IOException {
-		return nfcFileNameService.upload(dev, name, type, zipfile,
+			String name, String type, Long clienttime, boolean normalizeName) throws IOException {
+		return nfcFileNameService.upload(dev, normalizeName, name, type, zipfile,
 				(fileName, content) -> saveNewFile(content, dev, fileName, type, clienttime));
 	}
 
@@ -902,7 +907,7 @@ public class UserdataService {
                 return ResponseEntity.badRequest().body(e.getMessage());
             }
             Long clienttime = prevFile.clienttime == null ? null : prevFile.clienttime.getTime();
-            CloudUserFilesRepository.UserFile usf = storeFile(zipFile, dev, prevFile.name, type, clienttime);
+            CloudUserFilesRepository.UserFile usf = storeFile(zipFile, dev, prevFile.name, type, clienttime, false);
             return ResponseEntity.ok(gson.toJson(new UserFileNoData(usf)));
         }
     }

@@ -78,6 +78,11 @@ public class UserdataServiceNfcNameTest {
 	}
 
 	@Test
+	public void uploadFromFixedAndroidStoresNfcName() throws IOException {
+		assertEquals(NFC_NAME, upload(device("google"), true).name);
+	}
+
+	@Test
 	public void deleteStoresNfcName() {
 		service.deleteFile(NFD_NAME, TYPE, null, null, device());
 
@@ -88,7 +93,11 @@ public class UserdataServiceNfcNameTest {
 	}
 
 	private UserFile upload(CloudUserDevice dev) throws IOException {
-		service.uploadFile(zip, dev, NFD_NAME, TYPE, null);
+		return upload(dev, false);
+	}
+
+	private UserFile upload(CloudUserDevice dev, boolean normalizeName) throws IOException {
+		service.uploadFile(zip, dev, NFD_NAME, TYPE, null, normalizeName);
 		ArgumentCaptor<UserFile> saved = ArgumentCaptor.forClass(UserFile.class);
 		verify(filesRepository).saveAndFlush(saved.capture());
 		return saved.getValue();

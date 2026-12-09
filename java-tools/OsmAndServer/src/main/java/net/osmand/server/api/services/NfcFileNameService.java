@@ -79,8 +79,9 @@ public class NfcFileNameService {
 	}
 
 	/** A non-NFC name is resolved and stored under the lock, so a parallel rename cannot add a second form. */
-	public <T> T upload(CloudUserDevice dev, String name, String type, InternalZipFile zipfile, UploadWriter<T> writer) throws IOException {
-		if (isNfc(name) || !normalizesNames(dev)) {
+	public <T> T upload(CloudUserDevice dev, boolean normalizeName, String name, String type, InternalZipFile zipfile,
+			UploadWriter<T> writer) throws IOException {
+		if (isNfc(name) || !storesNfcName(dev, normalizeName)) {
 			return writer.write(name, zipfile);
 		}
 		int userid = dev.userid;
@@ -131,9 +132,9 @@ public class NfcFileNameService {
 		return newest;
 	}
 
-	/** Until the Android fix is released: old Android matches Cloud names with local ones as is, so its uploads keep the sent name. */
-	private static boolean normalizesNames(CloudUserDevice dev) {
-		return BRAND_DEVICE_WEB.equals(dev.brand) || BRAND_DEVICE_APPLE.equals(dev.brand);
+	/** Until the Android fix is released: old Android matches Cloud names with local ones as is, so only the fixed apps send normalizeName. */
+	private static boolean storesNfcName(CloudUserDevice dev, boolean normalizeName) {
+		return normalizeName || BRAND_DEVICE_WEB.equals(dev.brand) || BRAND_DEVICE_APPLE.equals(dev.brand);
 	}
 
 	private UploadName getUploadName(int userid, String name, String type) {
