@@ -12,12 +12,12 @@ import java.io.InputStream;
 import org.junit.Test;
 
 import com.google.api.client.json.jackson2.JacksonFactory;
-import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
 import com.google.api.services.androidpublisher.model.Money;
 import com.google.api.services.androidpublisher.model.SubscriptionOffer;
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseLineItem;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
+
+import net.osmand.purchases.SubscriptionPurchase.IntroductoryPriceInfo;
 
 // Google Play API v2 responses: src/test/resources/google/*.json, all ids and tokens are invented
 public class GoogleIAPHelperTest {

@@ -20,7 +20,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 

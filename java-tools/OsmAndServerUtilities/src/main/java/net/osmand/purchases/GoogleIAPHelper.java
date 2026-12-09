@@ -14,17 +14,16 @@ import org.apache.commons.logging.Log;
 import com.google.api.client.util.DateTime;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
-import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
 import com.google.api.services.androidpublisher.model.Money;
 import com.google.api.services.androidpublisher.model.OfferDetails;
 import com.google.api.services.androidpublisher.model.RegionalSubscriptionOfferPhaseConfig;
 import com.google.api.services.androidpublisher.model.SubscriptionOffer;
 import com.google.api.services.androidpublisher.model.SubscriptionOfferPhase;
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseLineItem;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 
 import net.osmand.PlatformUtil;
+import net.osmand.purchases.SubscriptionPurchase.IntroductoryPriceInfo;
 import net.osmand.util.Algorithms;
 
 public class GoogleIAPHelper {

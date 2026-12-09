@@ -37,8 +37,6 @@ import com.google.api.client.util.store.FileDataStoreFactory;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.InAppProduct;
 import com.google.api.services.androidpublisher.model.InappproductsListResponse;
-import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 
@@ -49,6 +47,7 @@ import net.osmand.purchases.HuaweiIAPHelper.HuaweiJsonResponseException;
 import net.osmand.purchases.HuaweiIAPHelper.HuaweiSubscription;
 import net.osmand.purchases.ReceiptValidationHelper.InAppReceipt;
 import net.osmand.purchases.ReceiptValidationHelper.ReceiptResult;
+import net.osmand.purchases.SubscriptionPurchase.IntroductoryPriceInfo;
 import net.osmand.util.Algorithms;
 
 import static net.osmand.purchases.FastSpringHelper.FastSpringSubscription;
@@ -701,7 +700,7 @@ public class UpdateSubscription {
 			} else {
 				subscription = fsSub.toSubscriptionPurchase();
 				if (pms.verbose) {
-					LOGGER.info("Result: " + subscription.toPrettyString());
+					LOGGER.info("Result: " + subscription);
 				}
 			}
 		} catch (Exception e) {
