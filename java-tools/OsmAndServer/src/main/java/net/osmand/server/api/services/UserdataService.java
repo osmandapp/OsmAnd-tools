@@ -85,6 +85,9 @@ public class UserdataService {
     protected DownloadIndexesService downloadService;
 
     @Autowired
+    protected CloudMapFilesService cloudMapFilesService;
+
+    @Autowired
     protected CloudUserFilesRepository filesRepository;
 
 	@Lazy
@@ -147,6 +150,7 @@ public class UserdataService {
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
+    private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
     public static final int ERROR_CODE_PRO_USERS = 100;
     static final long MB = 1024 * 1024;
     public static final int BUFFER_SIZE = 1024 * 512;
@@ -173,6 +177,7 @@ public class UserdataService {
     public static final long MAXIMUM_FREE_ACCOUNT_SIZE = 5 * MB;
     private static final long MAXIMUM_FREE_ACCOUNT_FILE_SIZE = 2 * MB;
     public static final String FILE_TYPE_GLOBAL = "GLOBAL";
+    public static final String FILE_TYPE = "FILE";
     public static final String FILE_TYPE_FAVOURITES = "FAVOURITES";
     public static final String FILE_TYPE_PROFILE = "PROFILE";
     public static final String FILE_TYPE_GPX = "GPX";
@@ -409,6 +414,9 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime, HttpSession session) throws IOException {
+		if (cloudMapFilesService.isDeletedMapFile(name, type)) {
+			return cloudMapFilesService.handleDeletedMapUpload(name, type, clienttime, dev);
+		}
 		try (InternalZipFile zipfile = getUploadZipFile(file, name, type, session)) {
 			validateUserForUpload(dev, type, zipfile.getSize());
 			return uploadFile(zipfile, dev, name, type, clienttime);
@@ -590,7 +598,6 @@ public class UserdataService {
             return response;
         }
         
-		email = email.toLowerCase().trim();
 		if (!emailSender.isEmail(email)) {
             return ResponseEntity.badRequest().body("Email is not valid.");
 		}
@@ -631,7 +638,7 @@ public class UserdataService {
             if (isWebLinkValid(pu, token)) {
                 return ok();
             }
-            wearOutToken(pu);
+            wearOutToken(pu, token);
             return ResponseEntity.badRequest().body("error_token");
         }
         return ok();
@@ -672,13 +679,12 @@ public class UserdataService {
     public ResponseEntity<String> registerNewDevice(String email, String token, String deviceId, String accessToken,
                                                     String lang, String brand, String model) {
 		if (Algorithms.isEmpty(email)) {
-			LOG.error("device-register: email is empty (" + EmailSenderService.shorten(email) + ")");
+			LOG.error("device-register: email is empty (" + EmailSenderService.shortenEmail(email) + ")");
 			throw new OsmAndPublicApiException(ERROR_CODE_USER_IS_NOT_REGISTERED, "empty email");
 		}
-        email = email.toLowerCase().trim();
         CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(email);
         if (pu == null) {
-            LOG.error("device-register: email is not found (" + EmailSenderService.shorten(email) + ")");
+            LOG.error("device-register: email is not found (" + EmailSenderService.shortenEmail(email) + ")");
             throw new OsmAndPublicApiException(ERROR_CODE_USER_IS_NOT_REGISTERED, "user with that email is not registered");
         }
         boolean tokenIsActive = isCodeActive(pu);
@@ -687,9 +693,11 @@ public class UserdataService {
             pu.webLinkToken = null;
             pu.webLinkTime = null;
         } else if (!isCodeValid(pu, token)) {
-            wearOutToken(pu); // cut down on tries (even for web password)
+            wearOutToken(pu, token); // cut down on tries (even for web password)
             if ( ! (tokenIsActive && validateWithWebPassword(pu.id, token))) {
-                LOG.error("device-register: invalid token (" + EmailSenderService.shorten(email) + ")");
+                if (!Algorithms.isEmpty(token)) {
+                    LOG.error("device-register: invalid token (" + EmailSenderService.shortenEmail(email) + ")");
+                }
                 throw new OsmAndPublicApiException(ERROR_CODE_TOKEN_IS_NOT_VALID_OR_EXPIRED, "token is not valid or expired " + CODE_TTL_TEXT);
             }
         }
@@ -698,14 +706,14 @@ public class UserdataService {
         emailTokenRequests.invalidate(pu.email.trim().toLowerCase(Locale.ROOT));
         CloudUserDevicesRepository.CloudUserDevice device = new CloudUserDevicesRepository.CloudUserDevice();
 	    if (Algorithms.isEmpty(deviceId) || Algorithms.isEmpty(model)) {
-		    LOG.error("device-register: avoid delete-anonymous-same-device (" + EmailSenderService.shorten(email) + ")");
+		    LOG.error("device-register: avoid delete-anonymous-same-device (" + EmailSenderService.shortenEmail(email) + ")");
 	    } else {
 		    CloudUserDevicesRepository.CloudUserDevice sameDevice;
 		    while ((sameDevice = devicesRepository
 				    .findTopByUseridAndDeviceidAndModelOrderByUdpatetimeDesc(pu.id, deviceId, model)) != null) {
 				LOG.error(String.format(
 						"device-register: delete-same-device (%s) id (%d) brand (%s) model (%s) deviceId (%s)",
-						EmailSenderService.shorten(email), sameDevice.id, brand, model, deviceId));
+						EmailSenderService.shortenEmail(email), sameDevice.id, brand, model, deviceId));
 			    devicesRepository.delete(sameDevice);
 		    }
 	    }
@@ -721,7 +729,7 @@ public class UserdataService {
 	    userSubService.verifyAndRefreshProOrderId(pu);
 
         devicesRepository.saveAndFlush(device);
-        LOG.info("device-register: success (" + EmailSenderService.shorten(email) + ")");
+        LOG.info("device-register: success (" + EmailSenderService.shortenEmail(email) + ")");
         return ResponseEntity.ok(gson.toJson(device));
     }
 
@@ -746,6 +754,7 @@ public class UserdataService {
 
     public void getFile(CloudUserFilesRepository.UserFile userFile, HttpServletResponse response, HttpServletRequest request, String name, String type,
                         CloudUserDevicesRepository.CloudUserDevice dev, boolean simplified) throws IOException {
+        cloudMapFilesService.validateDownload(name, type);
         InputStream bin = null;
         File fileToDelete = null;
         try {
@@ -1300,7 +1309,6 @@ public class UserdataService {
 
 
     private boolean isSelectedType(Set<String> filterTypes, CloudUserFilesRepository.UserFileNoData sf) {
-        final String FILE_TYPE = "FILE";
         final String FILE_TYPE_MAPS = "FILE_MAPS";
         final String FILE_TYPE_OTHER = "FILE_OTHER";
         String currentFileType = sf.type.toUpperCase();
@@ -1498,7 +1506,7 @@ public class UserdataService {
         CloudUsersRepository.CloudUser pu = usersRepository.findById(dev.userid);
         if (pu != null && pu.id == dev.userid) {
             boolean validToken = isCodeValid(pu, token);
-            wearOutToken(pu);
+            wearOutToken(pu, token);
             if (validToken) {
                 if (deleteAllFiles(dev)) {
                     int numOfUsersDelete = usersRepository.deleteByEmailIgnoreCase(pu.email);
@@ -1522,7 +1530,7 @@ public class UserdataService {
                     return ResponseEntity.badRequest().body(String.format("Unable to delete user files (%s)", pu.email));
                 }
             }
-            return ResponseEntity.badRequest().body("Token is not valid or expired " + CODE_TTL_TEXT + ", or password is not valid");
+            return ResponseEntity.badRequest().body("Token is not valid or expired " + CODE_TTL_TEXT);
         }
         return ResponseEntity.badRequest().body("Email doesn't match login username");
     }
@@ -1628,7 +1636,7 @@ public class UserdataService {
             return ResponseEntity.badRequest().body("User is not registered");
         }
         boolean validToken = isCodeValid(pu, code);
-        wearOutToken(pu);
+        wearOutToken(pu, code);
         if (validToken) {
             return ok();
         } else {
@@ -1645,7 +1653,7 @@ public class UserdataService {
             return ResponseEntity.badRequest().body("User is not registered");
         }
         boolean validToken = isCodeValid(pu, token);
-        wearOutToken(pu);
+        wearOutToken(pu, token);
         if (validToken) {
             return ok();
         } else {
@@ -1679,13 +1687,13 @@ public class UserdataService {
         boolean sent = emailSender.sendOsmAndCloudWebLinkEmail(pu.email, emailSender.getLatestUserLang(pu.id),
                 getWebLinkCancelUrl(pu.email, token));
         if (!sent) {
-            LOG.error("web-link: owner email not sent, link not created for " + EmailSenderService.shorten(pu.email));
+            LOG.error("web-link: owner email not sent, link not created for " + EmailSenderService.shortenEmail(pu.email));
             return null;
         }
         pu.webLinkToken = token;
         pu.webLinkTime = new Date();
         usersRepository.saveAndFlush(pu);
-        LOG.info("web-link: created for " + EmailSenderService.shorten(pu.email));
+        LOG.info("web-link: created for " + EmailSenderService.shortenEmail(pu.email));
         return new Date(pu.webLinkTime.getTime() + WEB_LINK_VALID_FROM);
     }
 
@@ -1718,53 +1726,61 @@ public class UserdataService {
     }
 
     public ResponseEntity<String> cancelWebLoginLink(String email, String cancelCode) {
-        CloudUsersRepository.CloudUser pu = email == null ? null : usersRepository.findByEmailIgnoreCase(email.trim());
+        CloudUsersRepository.CloudUser pu = email == null ? null : usersRepository.findByEmailIgnoreCase(email);
         if (pu == null || pu.webLinkToken == null || cancelCode == null || !getWebLinkCancelCode(pu.webLinkToken).equals(cancelCode)) {
             return ResponseEntity.badRequest().body("Link is not valid or already cancelled");
         }
         pu.webLinkToken = null;
         pu.webLinkTime = null;
         usersRepository.saveAndFlush(pu);
-        LOG.info("web-link: cancelled by owner " + EmailSenderService.shorten(pu.email));
+        LOG.info("web-link: cancelled by owner " + EmailSenderService.shortenEmail(pu.email));
         return ok();
     }
 
-    public void wearOutToken(CloudUsersRepository.CloudUser pu) {
-        if (pu == null || pu.tokenTime == null) {
+    public void wearOutToken(CloudUsersRepository.CloudUser pu, String token) {
+        if (pu == null || pu.tokenTime == null || Algorithms.isEmpty(token)) {
             return;
         }
         Calendar cal = Calendar.getInstance();
         cal.setTime(pu.tokenTime);
-        cal.add(Calendar.HOUR_OF_DAY, -7);
+        cal.add(Calendar.HOUR_OF_DAY, -2);
         pu.tokenTime = cal.getTime();
 
         usersRepository.saveAndFlush(pu);
     }
 
-
-    public ResponseEntity<String> changeEmail(String username, String token, CloudUserDevicesRepository.CloudUserDevice dev, HttpServletRequest request) throws ServletException {
-        // validate new email
-        CloudUsersRepository.CloudUser tempUser = usersRepository.findByEmailIgnoreCase(username);
-        if (tempUser == null) {
-            return ResponseEntity.badRequest().body("Something went wrong with your new email");
-        }
-        if (tempUser.orderid != null) {
-            String errorMsg = userSubService.checkOrderIdPro(tempUser.orderid);
-            if (errorMsg != null) {
-                return ResponseEntity.badRequest().body("You can't change email, because you have subscription on new email");
-            }
-        } else {
-            List<CloudUserFilesRepository.UserFileNoData> allFiles = filesRepository.listFilesByUserid(tempUser.id, null, null);
-            if (!allFiles.isEmpty()) {
-                return ResponseEntity.badRequest().body("You can't change email, because you have files in account on new email");
-            }
-        }
+    @Nullable
+    public ResponseEntity<String> checkNewEmailAccount(CloudUsersRepository.CloudUser tempUser) {
         List<CloudUserDevicesRepository.CloudUserDevice> devices = devicesRepository.findByUserid(tempUser.id);
         if (!devices.isEmpty()) {
             return ResponseEntity.badRequest().body("You can't change email, because you have devices in account on new email");
         }
+        if (!Algorithms.isEmpty(tempUser.orderid) && userSubService.checkOrderIdPro(tempUser.orderid) == null) {
+            return ResponseEntity.badRequest().body("You can't change email, because you have subscription on new email");
+        }
+        if (!subscriptionsRepo.findAllByUserId(tempUser.id).isEmpty() || !inAppPurchasesRepo.findByUserId(tempUser.id).isEmpty()) {
+            return ResponseEntity.badRequest().body("You can't change email, because you have purchases in account on new email");
+        }
+        List<CloudUserFilesRepository.UserFileNoData> allFiles = filesRepository.listFilesByUserid(tempUser.id, null, null);
+        if (!allFiles.isEmpty()) {
+            return ResponseEntity.badRequest().body("You can't change email, because you have files in account on new email");
+        }
+        return null;
+    }
+
+
+    public ResponseEntity<String> changeEmail(String newEmail, String token, CloudUserDevicesRepository.CloudUserDevice dev, HttpServletRequest request) throws ServletException {
+        // validate new email
+        CloudUsersRepository.CloudUser tempUser = usersRepository.findByEmailIgnoreCase(newEmail);
+        if (tempUser == null) {
+            return ResponseEntity.badRequest().body("Something went wrong with your new email");
+        }
+        ResponseEntity<String> accountError = checkNewEmailAccount(tempUser);
+        if (accountError != null) {
+            return accountError;
+        }
         // validate token
-        ResponseEntity<String> response = confirmCode(username, token);
+        ResponseEntity<String> response = confirmCode(newEmail, token);
         if (!response.getStatusCode().is2xxSuccessful()) {
             return response;
         }
@@ -1777,9 +1793,10 @@ public class UserdataService {
         emailTokenRequests.invalidate(currentUser.email.trim().toLowerCase(Locale.ROOT));
         emailTokenRequests.invalidate(tempUser.email.trim().toLowerCase(Locale.ROOT));
         usersRepository.delete(tempUser);
-        currentUser.email = username;
+        String oldEmail = currentUser.email;
+        currentUser.email = newEmail;
         usersRepository.saveAndFlush(currentUser);
-	    LOG.info("User email changed (/auth/change-email) from " + tempUser.email + " to " + currentUser.email);
+	    LOG.info("User email changed (/auth/change-email) from " + EmailSenderService.shortenEmail(oldEmail) + " to " + EmailSenderService.shortenEmail(currentUser.email));
 
 	    userSubService.verifyAndRefreshProOrderId(currentUser);
 
@@ -1794,6 +1811,15 @@ public class UserdataService {
             dev.brand = (brand == null) ? dev.brand : brand;
             dev.model = (model == null) ? dev.model : model;
             devicesRepository.saveAndFlush(dev);
+        }
+    }
+
+    public void updateDeviceSyncTime(CloudUserDevicesRepository.CloudUserDevice dev) {
+        long now = System.currentTimeMillis();
+        Date staleBefore = new Date(now - TimeUnit.DAYS.toMillis(DEVICE_SYNC_TIME_UPDATE_DAYS));
+        // Web dev is from the login session and its udpatetime can be stale
+        if (dev.udpatetime == null || dev.udpatetime.before(staleBefore)) {
+            devicesRepository.updateSyncTime(dev.id, new Date(now), staleBefore);
         }
     }
 

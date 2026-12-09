@@ -2,6 +2,7 @@ package net.osmand.wiki;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import net.osmand.MainUtilities;
 import net.osmand.PlatformUtil;
 import net.osmand.obf.preparation.DBDialect;
 import org.apache.commons.logging.Log;
@@ -23,6 +24,10 @@ public class WikidataFilesDownloader extends AbstractWikiFilesDownloader {
 
 	public String getFilePrefix() {
 		return "wikidatawiki";
+	}
+
+	protected boolean downloadsFullLatestDump() {
+		return false;
 	}
 
 	public long getMaxIdFromDb(File wikiSqlite) throws SQLException {
@@ -48,7 +53,7 @@ public class WikidataFilesDownloader extends AbstractWikiFilesDownloader {
 		String s = "https://www.wikidata.org/wiki/Special:EntityData/Q" + getMaxQId() + ".json";
 		URL url = new URL(s);
 		URLConnection connection = url.openConnection();
-		connection.setRequestProperty("User-Agent", USER_AGENT);
+		connection.setRequestProperty("User-Agent", MainUtilities.USER_AGENT);
 		connection.connect();
 		InputStream inputStream = connection.getInputStream();
 		ObjectMapper mapper = new ObjectMapper();

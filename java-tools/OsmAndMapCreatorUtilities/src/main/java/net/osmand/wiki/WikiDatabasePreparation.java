@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -71,6 +72,7 @@ import net.osmand.wiki.wikidata.WikiDataHandler;
 
 public class WikiDatabasePreparation {
 	private static final Log log = PlatformUtil.getLog(WikiDatabasePreparation.class);
+	private static final FrenchInlineTemplates frenchTemplates = new FrenchInlineTemplates();
 
 	private static final Set<String> unitsOfDistance = new HashSet<>(
 			Arrays.asList("mm", "cm", "m", "km", "in", "ft", "yd", "mi", "nmi", "m2"));
@@ -81,9 +83,14 @@ public class WikiDatabasePreparation {
 	public static final String WIKI_ARTICLES_GZ = "wiki-latest-pages-articles.xml.gz";
 	public static final String OSM_WIKI_FILE_PREFIX = "osm_wiki_";
 
+	private static final Map<String, String[]> POI_POSITIONAL_FIELDS = Map.of(
+			"znacznik", new String[] {"name", "lat", "long"});
 	private static final int OPTIMAL_SHORT_DESCR = 250;
 	private static final int OPTIMAL_LONG_DESCR = 500;
 	private static final int SHORT_PARAGRAPH = 10;
+	private static final Pattern SECTION_HEADER = Pattern.compile("^==", Pattern.MULTILINE);
+	private static final Pattern MAGIC_WORD = Pattern.compile("__[A-Z]+__");
+	private static final Pattern BARE_EXTERNAL_LINK = Pattern.compile(" ?\\[(https?|ftp)://[^\\s\\]]*\\]");
 
 	public static final String DEFAULT_LANG = "en";
 
@@ -290,8 +297,15 @@ public class WikiDatabasePreparation {
 					licenseBlock.add(val);
 				}
 				beginInd = 0;
+				if ("fr".equals(lang) && frenchTemplates.append(val, bld)) {
+					i++;
+					continue;
+				}
 				String vallc = val.toLowerCase().trim();
-				if (val.startsWith(TAG_GALLERY)) {
+				if (val.equals("'")) {
+					// apostrophe template, kept apart from the following '' / ''' markup
+					bld.append("'<nowiki/>");
+				} else if (val.startsWith(TAG_GALLERY)) {
 					bld.append(parseGalleryString(val));
 				} else if (vallc.startsWith(TAG_WEATHER_BOX)) {
 					parseAndAppendWeatherTable(val, bld);
@@ -374,7 +388,7 @@ public class WikiDatabasePreparation {
 				}
 			}
 		}
-		return bld.toString();
+		return removeEmptyParentheses(bld.toString());
 	}
 
 	public static void prepareMetaData(Map<String, String> metaData) {
@@ -713,9 +727,10 @@ public class WikiDatabasePreparation {
 		String[] parts = ref.split("\\|");
 		String url = "";
 		for (String part : parts) {
-			part = part.trim().toLowerCase();
-			if (part.startsWith("url=")) {
-				url = part.substring(part.indexOf("=") + 1);
+			part = part.trim();
+			if (part.toLowerCase().startsWith("url=")) {
+				// the last parameter keeps the closing braces of the template: url=https://...}}
+				url = part.substring(part.indexOf("=") + 1).trim().split("[\\s{}\\]]", 2)[0];
 			}
 		}
 		if (!url.isEmpty()) {
@@ -725,7 +740,8 @@ public class WikiDatabasePreparation {
 
 	private static void parseAndAppendTwoPartFormat(String ref, StringBuilder bld) {
 		String[] parts = ref.split("\\|+|:");
-		if (parts.length > 1) {
+		// {{formatnum:{{Stat/...|Befolkning}}}}: the value comes from a nested template we cannot evaluate
+		if (parts.length > 1 && !parts[1].contains("{{")) {
 			bld.append(parts[1]);
 		}
 	}
@@ -746,20 +762,78 @@ public class WikiDatabasePreparation {
 			bld.append(parts[0]).append(" ").append(parts[1]);
 	}
 
-	private static void parseAndAppendTranslation(String ref, StringBuilder bld) {
-		String[] parts = ref.split("\\|");
-		String lang = "";
-		if (parts.length > 1) {
-			for (String part : parts) {
-				if (part.startsWith("lang-")) {
-					lang = part.split("-")[1] + " = ";
-				}
+	private static final Pattern LANG_CODE = Pattern.compile("[a-z]{2,3}(-[a-z]+)?");
+	private static final Pattern PAREN_LEADING_SEPARATOR = Pattern.compile("([(（])[ \\u00a0]*[,;，；、][ \\u00a0]*");
+	private static final Pattern PAREN_TRAILING_SEPARATOR = Pattern.compile("[ \\u00a0]*(?<!&#?[a-zA-Z0-9]{1,10})[,;，；、][ \\u00a0]*([)）])");
+	private static final Pattern EMPTY_PARENTHESES = Pattern.compile("[ \\u00a0]+[(（][ \\u00a0]*[)）]|(?<=[^\\x00-\\u2fff])（）");
+
+	// {{lang-uk|text}}, {{langx|uk|text}}, {{lang|uk|text}}, {{langue|uk|text}}, {{IPA|uk|ipa}}, {{IPA-uk|ipa}}, {{API|ipa}}
+	private static void parseAndAppendTranslation(String val, StringBuilder bld) {
+		List<String> params = new ArrayList<>();
+		for (String p : splitTemplateParams(val)) {
+			if (params.isEmpty() || !p.contains("=")) {
+				params.add(p.trim());
 			}
-			if (!lang.isEmpty()) {
-				bld.append(lang).append(parts[1]);
-			} else
-				bld.append("[").append(parts[1]).append("]");
 		}
+		String name = params.get(0).toLowerCase();
+		boolean ipa = name.startsWith("ipa") || name.startsWith("api");
+		if (name.contains("audio") || name.startsWith("ipac")) {
+			return;
+		}
+		int textIndex = name.contains("-") ? 1 : 2;
+		if (ipa && textIndex == 2 && (params.size() < 3 || !LANG_CODE.matcher(params.get(1)).matches())) {
+			textIndex = 1;
+		}
+		if (textIndex >= params.size()) {
+			return;
+		}
+		String text = params.get(textIndex).replaceAll("\\{\\{[^{}]*}}", "").trim();
+		if (text.isEmpty()) {
+			return;
+		}
+		if (ipa && !text.startsWith("[") && !text.startsWith("/")) {
+			text = "[" + text + "]";
+		}
+		bld.append(text);
+	}
+
+	private static List<String> splitTemplateParams(String val) {
+		List<String> res = new ArrayList<>();
+		int depth = 0;
+		int start = 0;
+		for (int i = 0; i < val.length(); i++) {
+			char c = val.charAt(i);
+			if ((c == '{' || c == '[') && i + 1 < val.length() && val.charAt(i + 1) == c) {
+				depth++;
+				i++;
+			} else if ((c == '}' || c == ']') && i + 1 < val.length() && val.charAt(i + 1) == c && depth > 0) {
+				depth--;
+				i++;
+			} else if (c == '|' && depth == 0) {
+				res.add(val.substring(start, i));
+				start = i + 1;
+			}
+		}
+		res.add(val.substring(start));
+		return res;
+	}
+
+	// "(, X)", "(X; )", " ()" left after dropped templates
+	private static String removeEmptyParentheses(String text) {
+		String prev;
+		do {
+			prev = text;
+			text = PAREN_LEADING_SEPARATOR.matcher(text).replaceAll("$1");
+			text = PAREN_TRAILING_SEPARATOR.matcher(text).replaceAll("$1");
+			text = EMPTY_PARENTHESES.matcher(text).replaceAll("");
+		} while (!text.equals(prev));
+		return text;
+	}
+
+	private static boolean isLanguageTemplate(String str) {
+		String name = str.split("\\|", 2)[0].trim();
+		return name.startsWith("ipa") || name.startsWith("lang-") || name.startsWith("api-")
+				|| name.equals("api") || name.equals("lang") || name.equals("langx") || name.equals("langue");
 	}
 
 	private static int calculateHeaderLevel(StringBuilder s, int index) {
@@ -862,6 +936,8 @@ public class WikiDatabasePreparation {
 			throws IOException, SQLException {
 		StringBuilder poiShortDescription = new StringBuilder();
 		String[] parts = val.split("\\|");
+		String[] positionalFields = POI_POSITIONAL_FIELDS.get(parts[0].trim().toLowerCase());
+		int positionalIndex = 0;
 		for (int i = 1; i < parts.length; i++) {
 			String field = parts[i].trim();
 			String value = "";
@@ -870,17 +946,29 @@ public class WikiDatabasePreparation {
 				value = appendSqareBracketsIfNeeded(i, parts, field.substring(index + 1, field.length()).trim())
 						.replaceAll("\n", " ").trim();
 				field = field.substring(0, index).trim();
+			} else if (positionalFields != null) {
+				value = appendSqareBracketsIfNeeded(i, parts, field);
+				i += StringUtils.countMatches(value, "|");
+				value = value.replace("'''", "").replaceAll("\n", " ").trim();
+				field = positionalIndex < positionalFields.length ? positionalFields[positionalIndex] : "";
+				positionalIndex++;
 			}
 			if (!value.isEmpty() && !value.contains("{{")) {
 				try {
 					if (field.equalsIgnoreCase(("name")) || field.equalsIgnoreCase("nome")
 							|| field.equalsIgnoreCase("nom") || field.equalsIgnoreCase("שם")
 							|| field.equalsIgnoreCase("نام")) {
-						poiShortDescription.append("'''").append(value).append("'''").append(", ");
+						if (positionalFields == null) {
+							poiShortDescription.append("'''").append(value).append("'''").append(", ");
+						}
 						int l = value.indexOf("[[");
 						int e = value.indexOf("]]");
+						int sp = value.indexOf(' ');
 						if (l >= 0 && e >= 0) {
 							poiFields.put(PoiFieldType.NAME, value.substring(l + 2, e).trim());
+						} else if (value.startsWith("[http") && value.endsWith("]") && sp > 0) {
+							poiFields.put(PoiFieldType.NAME, value.substring(sp + 1, value.length() - 1).trim());
+							poiFields.putIfAbsent(PoiFieldType.WEBSITE, value.substring(1, sp));
 						} else {
 							poiFields.put(PoiFieldType.NAME, value);
 						}
@@ -891,7 +979,8 @@ public class WikiDatabasePreparation {
 					} else if (field.equalsIgnoreCase("intl-area-code")) {
 						poiFields.put(PoiFieldType.AREA_CODE, value);
 					} else if (field.equalsIgnoreCase("address") || field.equalsIgnoreCase("addresse")
-							|| field.equalsIgnoreCase("כתובת") || field.equalsIgnoreCase("نشانی")) {
+							|| field.equalsIgnoreCase("כתובת") || field.equalsIgnoreCase("نشانی")
+							|| field.equalsIgnoreCase("adres")) {
 						poiShortDescription.append(value).append(", ");
 						poiFields.put(PoiFieldType.ADDRESS, value);
 					} else if (field.equalsIgnoreCase("lat") || field.equalsIgnoreCase("latitude")
@@ -904,7 +993,8 @@ public class WikiDatabasePreparation {
 						poiFields.put(PoiFieldType.LON, value);
 					} else if (field.equalsIgnoreCase("content") || field.equalsIgnoreCase("descrizione")
 							|| field.equalsIgnoreCase("description") || field.equalsIgnoreCase("sobre")
-							|| field.equalsIgnoreCase("תיאור") || field.equalsIgnoreCase("متن")) {
+							|| field.equalsIgnoreCase("תיאור") || field.equalsIgnoreCase("متن")
+							|| field.equalsIgnoreCase("opis") || field.equalsIgnoreCase("treść")) {
 						poiShortDescription.append(value).append(" ");
 						poiFields.put(PoiFieldType.DESCRIPTION, value);
 					} else if (field.equalsIgnoreCase("email") || field.equalsIgnoreCase("מייל")
@@ -929,15 +1019,16 @@ public class WikiDatabasePreparation {
 						poiShortDescription.append("☎ " + "tel:").append(value).append(". ");
 					} else if (field.equalsIgnoreCase("price") || field.equalsIgnoreCase("prezzo")
 							|| field.equalsIgnoreCase("מחיר") || field.equalsIgnoreCase("prix")
-							|| field.equalsIgnoreCase("بها")) {
+							|| field.equalsIgnoreCase("بها") || field.equalsIgnoreCase("ceny")) {
 						poiFields.put(PoiFieldType.PRICE, value);
 						poiShortDescription.append(value).append(". ");
 					} else if (field.equalsIgnoreCase("hours") || field.equalsIgnoreCase("שעות")
-							|| field.equalsIgnoreCase("ساعت‌ها")) {
+							|| field.equalsIgnoreCase("ساعت‌ها") || field.equalsIgnoreCase("godziny")) {
 						poiFields.put(PoiFieldType.WORK_HOURS, value);
 						poiShortDescription.append("Working hours: ").append(value).append(". ");
 					} else if (field.equalsIgnoreCase("directions") || field.equalsIgnoreCase("direction")
-							|| field.equalsIgnoreCase("הוראות") || field.equalsIgnoreCase("مسیرها")) {
+							|| field.equalsIgnoreCase("הוראות") || field.equalsIgnoreCase("مسیرها")
+							|| field.equalsIgnoreCase("wskazówki")) {
 						poiFields.put(PoiFieldType.DIRECTIONS, value);
 						poiShortDescription.append(value).append(". ");
 					} else if (field.equalsIgnoreCase("indicazioni")) {
@@ -982,19 +1073,24 @@ public class WikiDatabasePreparation {
 				String key = info[i].substring(0, ind).trim();
 				if (key.equals("type") || key.equals("tipo") || key.equals("group") || key.equals("typ")) {
 					String val = info[i].substring(ind + 1).toLowerCase().trim();
+					// exact match wins over contains: "parking" contains "park"
+					PoiFieldCategory exact = null;
 					for (PoiFieldCategory p : PoiFieldCategory.values()) {
 						for (String s : p.names) {
 							if (val.contains(s)) {
 								res = p;
-								break;
+								exact = val.equals(s) ? p : exact;
 							}
 						}
 						for (String s : p.types) {
 							if (val.contains(s)) {
 								res = p;
-								break;
+								exact = val.equals(s) ? p : exact;
 							}
 						}
+					}
+					if (exact != null && exact != PoiFieldCategory.OTHER) {
+						return exact;
 					}
 					if (res != PoiFieldCategory.OTHER) {
 						return res;
@@ -1067,7 +1163,7 @@ public class WikiDatabasePreparation {
 			return of(WikivoyageTemplates.TWO_PART);
 		} else if (str.startsWith("station") || str.startsWith("rint")) {
 			return of(WikivoyageTemplates.STATION);
-		} else if (str.startsWith("ipa") || str.startsWith("lang-")) {
+		} else if (isLanguageTemplate(str)) {
 			return of(WikivoyageTemplates.TRANSLATION);
 		} else if (str.startsWith("disamb") || str.startsWith("disambiguation") || str.trim().equals("dp")
 				|| str.startsWith("неоднозначность") || str.startsWith("desambiguación")
@@ -1235,6 +1331,7 @@ public class WikiDatabasePreparation {
 			log.info("Create wikidata...");
 			processWikidata(wikidataDB, wikidataFile, osmCoordinates, 0, -1, false);
 			createOSMWikidataTable(wikidataDB, osmCoordinates);
+			AbstractWikiFilesDownloader.removeTimestampFile(wikidataDB.getParent());
 			break;
 		case "create-osm-wikidata":
 			wikidataDB = new File(wikidataSqliteName);
@@ -1289,6 +1386,7 @@ public class WikiDatabasePreparation {
 		}
 		wfd.removeDownloadedPages();
 		createOSMWikidataTable(wikidataDB, osmCoordinates);
+		wfd.saveUpdateTimestamp();
 	}
 
 	protected static void processWikidataRegions(final String sqliteFileName) throws SQLException, IOException {
@@ -1564,6 +1662,8 @@ public class WikiDatabasePreparation {
 		private final SAXParser saxParser;
 		private boolean page = false;
 		private boolean revision = false;
+		private StringBuilder categoryNamespace = null;
+		private String categoryAlias = null;
 		private long namespace = 0;
 		private StringBuilder ctext = null;
 
@@ -1632,6 +1732,9 @@ public class WikiDatabasePreparation {
 		public void startElement(String uri, String localName, String qName, Attributes attributes) {
 			String name = saxParser.isNamespaceAware() ? localName : qName;
 			if (!page) {
+				if (name.equals("namespace") && "14".equals(attributes.getValue("key"))) {
+					categoryNamespace = new StringBuilder();
+				}
 				page = name.equals("page");
 			} else {
 				if (name.equals("title")) {
@@ -1653,6 +1756,9 @@ public class WikiDatabasePreparation {
 
 		@Override
 		public void characters(char[] ch, int start, int length) {
+			if (categoryNamespace != null) {
+				categoryNamespace.append(ch, start, length);
+			}
 			if (page) {
 				if (ctext != null) {
 					ctext.append(ch, start, length);
@@ -1663,6 +1769,10 @@ public class WikiDatabasePreparation {
 		@Override
 		public void endElement(String uri, String localName, String qName) throws SAXException {
 			String name = saxParser.isNamespaceAware() ? localName : qName;
+			if (categoryNamespace != null && name.equals("namespace")) {
+				categoryAlias = categoryNamespace.toString().trim();
+				categoryNamespace = null;
+			}
 			try {
 				if (page) {
 					progIS.update();
@@ -1697,6 +1807,7 @@ public class WikiDatabasePreparation {
 								CustomWikiModel wikiModel = new CustomWikiModel(
 										"https://" + lang + ".wikipedia.org/wiki/${image}",
 										"https://" + lang + ".wikipedia.org/wiki/${title}", imageUrlStorage, true);
+								wikiModel.addCategoryAlias(categoryAlias);
 								String rawWikiText = removeMacroBlocks(ctext, null, new HashMap<>(), null, lang,
 										title.toString(), null, null);
 								plainStr = generateHtmlArticle(rawWikiText, wikiModel);
@@ -1743,7 +1854,20 @@ public class WikiDatabasePreparation {
 	}
 
 	public static String getShortDescr(String rawWikiText, CustomWikiModel wikiModel) throws IOException {
+		String lead = getLeadSection(rawWikiText);
+		String descr = getParagraphsDescr(lead, wikiModel);
+		if (Algorithms.isEmpty(descr) && lead.length() < rawWikiText.length()) {
+			// lead without text (__NOTOC__, image, infobox leftovers): take the first section
+			descr = getParagraphsDescr(rawWikiText, wikiModel);
+			descr = descr == null ? null : descr.replace("div class=\"content\"", "").replace("\n/div\n", "\n").trim();
+		}
+		return descr;
+	}
+
+	private static String getParagraphsDescr(String rawWikiText, CustomWikiModel wikiModel) throws IOException {
 		final PlainTextConverter converter = new PlainTextConverter(false);
+		rawWikiText = BARE_EXTERNAL_LINK.matcher(rawWikiText).replaceAll("");
+		rawWikiText = MAGIC_WORD.matcher(rawWikiText).replaceAll("");
 		// clean up photos links [[.... ]] in the beginning only!
 		rawWikiText = rawWikiText.trim();
 		while (rawWikiText.startsWith("[")) {
@@ -1776,7 +1900,7 @@ public class WikiDatabasePreparation {
 					si = -1;
 				} 
 				int ni = plainStr.indexOf('\n', si + 1);
-				if (ni > OPTIMAL_LONG_DESCR && si > 0) {
+				if ((ni < 0 ? plainStr.length() : ni) > OPTIMAL_LONG_DESCR && si > 0) {
 					break;
 				}
 				si = ni;
@@ -1789,6 +1913,14 @@ public class WikiDatabasePreparation {
 			plainStr = plainStr.replace("()", "");
 		}
 		return plainStr;
+	}
+
+	private static String getLeadSection(String rawWikiText) {
+		String[] parts = SECTION_HEADER.split(rawWikiText, 2);
+		if (parts.length > 1 && !parts[0].trim().isEmpty()) {
+			return parts[0];
+		}
+		return rawWikiText;
 	}
 
 	public static String generateHtmlArticle(String text, CustomWikiModel wikiModel) throws IOException {

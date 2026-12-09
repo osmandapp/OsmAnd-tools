@@ -19,6 +19,7 @@ import java.util.stream.Collectors;
 
 import org.junit.Test;
 
+import net.osmand.data.Amenity;
 import net.osmand.server.utils.WebGpxParser;
 import net.osmand.shared.data.AmenityTagEntriesBuilder.ValueLabel;
 import net.osmand.shared.gpx.GpxUtilities;
@@ -100,9 +101,44 @@ public class AmenityTagsServiceTest {
 		}
 	}
 
+	@Test
+	public void socketGroupHasValuesOfItsTypes() {
+		AmenityTagsService.VisibleTag socket = tag(Map.of("amenity_type", "transportation",
+				"amenity_subtype", "charging_station", "socket:type2", "4", "socket:type2:output", "22 kW",
+				"socket:chademo", "2"), "collapsable_socket");
+		assertEquals("osmand_socket_type2_yes;osmand_socket_chademo_yes", socket.value());
+		assertEquals(List.of("4 × 22 kW", "2"), socket.values());
+		assertNull(tag(Map.of("amenity_type", "service", "amenity_subtype", "boat_rental",
+				"collapsable_boat_rental_type", "boat_kayak_rental_yes;boat_canoe_rental_yes"),
+				"collapsable_boat_rental_type").values());
+	}
+
+	@Test
+	public void groupHasIconOfItsCategory() {
+		assertEquals("bus_yes", tag(Map.of("amenity_type", "transportation", "amenity_subtype", "charging_station",
+				"collapsable_access_bus", "bus_yes"), "collapsable_access_bus").icon());
+	}
+
+	// Lukas-Realschule (node 9422579452); as in Android a rule the parser cannot read is dropped,
+	// a value without any rule it can read is shown as it is
+	@Test
+	public void openingHoursAreRulesOfTheParser() {
+		assertEquals("Mo-Fr 08:00-11:00; PH, SH off", openingHours("Mo-Fr 08:00-11:00; PH,SH off; nach Vereinbarung"));
+		assertEquals("nach Vereinbarung", openingHours("nach Vereinbarung"));
+	}
+
+	private String openingHours(String value) {
+		return service.convertToVisibleTags(Map.of(GpxUtilities.AMENITY_PREFIX + Amenity.OPENING_HOURS, value), "en")
+				.stream().filter(tag -> tag.key().equals(Amenity.OPENING_HOURS)).findFirst().orElseThrow().value();
+	}
+
 	private List<ValueLabel> labels(Map<String, String> tags, String key) {
+		return tag(tags, key).labels();
+	}
+
+	private AmenityTagsService.VisibleTag tag(Map<String, String> tags, String key) {
 		return service.convertToVisibleTags(tags, "en").stream().filter(tag -> tag.key().equals(key)).findFirst()
-				.orElseThrow().labels();
+				.orElseThrow();
 	}
 
 	private Set<String> visibleKeys(Map<String, String> tags) {

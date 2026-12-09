@@ -7,6 +7,8 @@ import net.osmand.shared.data.AmenityTagEntriesBuilder.ValueLabel;
 import net.osmand.shared.data.AmenityTagEntry;
 import net.osmand.shared.osm.PoiCategory;
 import net.osmand.shared.osm.PoiType;
+import net.osmand.shared.util.OpeningHoursParser;
+import net.osmand.shared.util.OpeningHoursParser.OpeningHours;
 import net.osmand.util.Algorithms;
 import org.springframework.stereotype.Service;
 
@@ -113,7 +115,11 @@ public class AmenityTagsService {
 		}
 		List<ValueLabel> labels = types.stream().map(AmenityTagEntriesBuilder::getValueLabel)
 				.collect(Collectors.toList());
-		return new VisibleTag(key, joinPoiTypeKeys(tagEntry), null, null, null, labels);
+		List<String> values = Algorithms.isEmpty(tagEntry.collapsableEntries) ? null : types.stream()
+				.map(type -> tagEntry.getCollapsableEntryValue(type.getKeyName()))
+				.collect(Collectors.toList());
+		String icon = poiTypesService.getSharedPoiTypes().getPoiAdditionalCategoryIconName(tagEntry.key);
+		return new VisibleTag(key, joinPoiTypeKeys(tagEntry), null, null, null, labels, values, icon);
 	}
 
 	private VisibleTag toPlainTag(AmenityTagEntry tagEntry, Set<String> genericRowKeys) {
@@ -124,7 +130,13 @@ public class AmenityTagsService {
 		boolean generic = genericRowKeys.contains(tagEntry.key) && type == null;
 		List<ValueLabel> labels = type != null && !type.isText()
 				? List.of(AmenityTagEntriesBuilder.getValueLabel(type)) : null;
-		return new VisibleTag(tagEntry.key, tagEntry.value, null, null, generic ? Boolean.TRUE : null, labels);
+		String value = Amenity.OPENING_HOURS.equals(tagEntry.key) ? toOpeningHoursRules(tagEntry.value) : tagEntry.value;
+		return new VisibleTag(tagEntry.key, value, null, null, generic ? Boolean.TRUE : null, labels, null, null);
+	}
+
+	private String toOpeningHoursRules(String value) {
+		OpeningHours openingHours = OpeningHoursParser.parseOpenedHours(value);
+		return openingHours != null ? openingHours.toString() : value;
 	}
 
 	private VisibleTag toLocalizedTag(AmenityTagEntry tagEntry) {
@@ -146,13 +158,13 @@ public class AmenityTagsService {
 	}
 
 	public record VisibleTag(String key, String value, String lang, List<LangValue> otherLangs, Boolean generic,
-	                         List<ValueLabel> labels) {
+	                         List<ValueLabel> labels, List<String> values, String icon) {
 		public VisibleTag(String key, String value, String lang) {
-			this(key, value, lang, null, null, null);
+			this(key, value, lang, null, null, null, null, null);
 		}
 
 		public VisibleTag(String key, String value, String lang, List<LangValue> otherLangs) {
-			this(key, value, lang, otherLangs, null, null);
+			this(key, value, lang, otherLangs, null, null, null, null);
 		}
 	}
 

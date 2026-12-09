@@ -1,6 +1,7 @@
 package net.osmand.server.controllers.user;
 
 import jakarta.servlet.http.HttpServletRequest;
+import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.PurchasesDataLoader;
 import net.osmand.server.api.repo.DeviceSubscriptionsRepository;
 import net.osmand.server.api.repo.OrderInfoRepository;
@@ -127,6 +128,7 @@ public class OrderManagementController {
 			@RequestParam String purchaseToken,
 			@RequestParam boolean isSubscription) {
 
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		if (usersRepository.findByEmailIgnoreCase(email) == null) {
 			return ResponseEntity
 					.status(HttpStatus.BAD_REQUEST)
@@ -211,7 +213,7 @@ public class OrderManagementController {
 	@PreAuthorize("hasAnyAuthority(T(net.osmand.server.WebSecurityConfiguration).ROLE_ADMIN, T(net.osmand.server.WebSecurityConfiguration).ROLE_SUPPORT)")
 	@ResponseBody
 	public ResponseEntity<?> createWebLoginLink(Authentication auth, @RequestParam String email) {
-		CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(email.trim());
+		CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(EmailSenderTemplate.trimLowerCaseEmail(email));
 		if (pu == null) {
 			return ResponseEntity.status(HttpStatus.NOT_FOUND).body("OsmAnd Cloud account not found");
 		}
@@ -220,7 +222,7 @@ public class OrderManagementController {
 			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
 					.body("The owner email was not sent, the link was not created");
 		}
-		LOG.info("web-link: created by " + EmailSenderService.shorten(auth.getName()) + " for " + EmailSenderService.shorten(pu.email));
+		LOG.info("web-link: created by " + EmailSenderService.shortenEmail(auth.getName()) + " for " + EmailSenderService.shortenEmail(pu.email));
 		Map<String, Object> res = new LinkedHashMap<>();
 		res.put("url", userdataService.getWebLinkUrl(pu));
 		res.put("validFrom", validFrom);
@@ -277,7 +279,7 @@ public class OrderManagementController {
 		} catch (IllegalArgumentException e) {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
 		}
-		LOG.info("link-user: " + EmailSenderService.shorten(auth.getName()) + " linked " + sku + " / " + orderId + " to user " + userId);
+		LOG.info("link-user: " + EmailSenderService.shortenEmail(auth.getName()) + " linked " + sku + " / " + orderId + " to user " + userId);
 		return ResponseEntity.ok().build();
 	}
 }

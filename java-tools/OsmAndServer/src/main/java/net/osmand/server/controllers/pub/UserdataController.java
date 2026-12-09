@@ -17,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
+import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.repo.*;
 import net.osmand.server.api.services.*;
 import net.osmand.server.api.services.DownloadIndexesService.ServerCommonFile;
@@ -80,6 +81,9 @@ public class UserdataController {
 
 	@Autowired
 	UserdataService userdataService;
+
+	@Autowired
+	CloudMapFilesService cloudMapFilesService;
 
     @Autowired
     DeviceInAppPurchasesRepository iapsRepository;
@@ -165,7 +169,7 @@ public class UserdataController {
 	                                                @RequestParam(name = "deviceid", required = false) String deviceId,
 	                                                @RequestParam(required = false) String orderid,
 	                                                HttpServletRequest request) {
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		CloudUser pu = usersRepository.findByEmailIgnoreCase(email);
 		if (pu == null) {
 			logErrorWithThrow(request, ERROR_CODE_EMAIL_IS_INVALID, "email is not registered");
@@ -194,7 +198,7 @@ public class UserdataController {
                                                @RequestParam(required = false) String userToken,
                                                HttpServletRequest request) {
 		// allow to register only with small case
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		if (!emailSender.isEmail(email)) {
 			logErrorWithThrow(request, ERROR_CODE_EMAIL_IS_INVALID, "email is not valid to be registered");
 		}
@@ -272,7 +276,7 @@ public class UserdataController {
                 LOG.warn("Supporter not found during cloud registration for supporterId: " + userId);
             }
         } else {
-            LOG.info("No supporter context provided during cloud registration for email: " + EmailSenderService.shorten(email));
+            LOG.info("No supporter context provided during cloud registration for email: " + EmailSenderService.shortenEmail(email));
         }
         // --- End Linking Logic ---
 
@@ -305,7 +309,7 @@ public class UserdataController {
 												 @RequestParam(name = "model", required = false) String model,
 												 @RequestParam(name = "lang", required = false) String lang
 	) throws IOException {
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		String accessToken = UUID.randomUUID().toString();
 		return userdataService.registerNewDevice(email, token, deviceId, accessToken, lang, brand, model);
 	}
@@ -330,10 +334,13 @@ public class UserdataController {
 	                                         @RequestParam(name = "type", required = true) String type,
 	                                         @RequestParam(name = "updatetime", required = true) Long updatetime,
 	                                         @RequestParam(name = "deviceid", required = true) int deviceId,
-	                                         @RequestParam(name = "accessToken", required = true) String accessToken) {
+	                                         @RequestParam(name = "accessToken", required = true) String accessToken) throws IOException {
 		CloudUserDevice dev = checkToken(deviceId, accessToken);
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
+		} else if (cloudMapFilesService.isDeletedMapMarker(name, type, updatetime)) {
+			// Acknowledge version cleanup without deleting the synthetic marker.
+			return userdataService.ok();
 		} else {
 			return userdataService.deleteFileVersion(updatetime, dev.userid, name, type, null);
 		}
@@ -371,7 +378,7 @@ public class UserdataController {
 	@GetMapping(value = "/check-file-on-server")
 	public ResponseEntity<String> checkFileOnServer(@RequestParam(name = "name", required = true) String name,
 			@RequestParam(name = "type", required = true) String type) throws IOException {
-		if (userdataService.checkThatObfFileisOnServer(name, type) != null) {
+		if (cloudMapFilesService.isDeletedMapFile(name, type) || userdataService.checkThatObfFileisOnServer(name, type) != null) {
 			return ResponseEntity.ok(gson.toJson(Collections.singletonMap("status", "present")));
 		}
 		return ResponseEntity.ok(gson.toJson(Collections.singletonMap("status", "not-present")));
@@ -446,8 +453,10 @@ public class UserdataController {
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
+		userdataService.updateDeviceSyncTime(dev);
 		Set<String> types = userdataService.parseFileTypes(type);
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types);
+		cloudMapFilesService.prepareFileListForDeletedMaps(res, false);
 		return ResponseEntity.ok(gson.toJson(res));
 	}
 
@@ -501,7 +510,7 @@ public class UserdataController {
 			if (e.getKey().toLowerCase().contains("token")) {
 				v = "***";
 			} else if (e.getKey().toLowerCase().contains("email") || emailSender.isEmail(v)) {
-				v = EmailSenderService.shorten(v); // hide full email from logs
+				v = EmailSenderService.shortenEmail(v); // hide full email from logs
 			}
 			m += ", " + e.getKey() + ":" + v;
 		}
@@ -511,8 +520,8 @@ public class UserdataController {
 
 	@PostMapping(path = {"/auth/confirm-code"})
 	public ResponseEntity<String> confirmCode(@RequestBody MapApiController.UserPasswordPost credentials) {
-		if (emailSender.isEmail(credentials.username)) {
-			String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
+		if (emailSender.isEmail(username)) {
 			String token = credentials.token;
 			return userdataService.confirmCode(username, token);
 		}

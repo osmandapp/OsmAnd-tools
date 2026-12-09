@@ -37,6 +37,7 @@ import net.osmand.osm.edit.Entity.EntityType;
 import net.osmand.osm.edit.OSMSettings.OSMTagKey;
 import net.osmand.osm.edit.Relation.RelationMember;
 import net.osmand.osm.io.OsmBaseStorage;
+import net.osmand.Location;
 import net.osmand.util.Algorithms;
 import net.osmand.util.MapUtils;
 import org.apache.commons.logging.Log;
@@ -68,6 +69,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 
 	private TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
+	private final MultiViaRestrictions multiViaRestrictions = new MultiViaRestrictions(highwayRestrictions);
+	private final Long lastModifiedDate;
 	private TLongObjectHashMap<WayNodeId> basemapRemovedNodes = new TLongObjectHashMap<WayNodeId>();
 	private TLongObjectHashMap<RouteMissingPoints> basemapNodesToReinsert = new TLongObjectHashMap<RouteMissingPoints> ();
 
@@ -76,6 +79,10 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	TLongObjectHashMap<TIntArrayList> pointTypes = new TLongObjectHashMap<TIntArrayList>();
 	TLongObjectHashMap<TIntObjectHashMap<String> >  pointNames = new TLongObjectHashMap<TIntObjectHashMap<String> > ();
 	Map<MapRoutingTypes.MapRouteType, String> names = createTreeMap();
+
+	private TLongObjectHashMap<List<LatLon>> speedCameraTargets = new TLongObjectHashMap<>();
+	private final double SPEED_CAMERA_FORWARD = 45.0;
+	private final double SPEED_CAMERA_BACKWARD = 135.0;
 
 
 
@@ -124,7 +131,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	}
 
-	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings, PropagateToNodes propagateToNodes) {
+	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings,
+			PropagateToNodes propagateToNodes, Long lastModifiedDate) {
+		this.lastModifiedDate = lastModifiedDate;
 		this.renderingTypes = renderingTypes;
 		this.logMapDataWarn = logMapDataWarn;
 		this.settings = settings;
@@ -147,15 +156,27 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			tagsTransformer.handleRelationPropogatedTags((Relation) e, renderingTypes, ctx, EntityConvertApplyType.ROUTING);
 			Map<String, String> tags = renderingTypes.transformTags(e.getTags(), EntityType.RELATION, EntityConvertApplyType.ROUTING);
 			if ("enforcement".equals(tags.get("type")) && "maxspeed".equals(tags.get("enforcement"))) {
-				ctx.loadEntityRelation((Relation) e);
-				Iterator<RelationMember> from = ((Relation) e).getMembers("from").iterator();
+				Relation r = (Relation) e;
+				ctx.loadEntityRelation(r);
+				List<Entity> from = r.getMemberEntities("from");
+				List<Entity> target = r.getMemberEntities("to");
+				target.removeAll(from);
+				if (target.isEmpty()) {
+					target = r.getMemberEntities("device");
+					target.removeAll(from);
+				}
 				// mark as speed cameras
-				while(from.hasNext()) {
-					Entity n = from.next().getEntity();
+				for (Entity n : from) {
 					if (n instanceof Node) {
 						PropagateEntityTags pt = tagsTransformer
 								.getPropogateTagForEntity(new EntityId(EntityType.NODE, n.getId()));
 						pt.putThroughTags.put("highway", "speed_camera");
+						if (!target.isEmpty() && target.get(0) instanceof Node targetNode) {
+							if (!speedCameraTargets.containsKey(n.getId())) {
+								speedCameraTargets.put(n.getId(), new ArrayList<>());
+							}
+                            speedCameraTargets.get(n.getId()).add((targetNode).getLatLon());
+						}
 					}
 				}
 			}
@@ -248,7 +269,20 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					propagateToNodes.propagateTagsToWayNodesNoBorderRule(e);
 				}
 				routeTypes.encodePointTypes(e, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
-				addWayToIndex(e.getId(), e.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes, pointNames, names);
+				addSpeedCameraDirection(e);
+				addWayToIndex(e.getId(), multiViaRestrictions.routingNodes(e), mapRouteInsertStat, routeTree, outTypes,
+						pointTypes, pointNames, names);
+				multiViaRestrictions.registerWayAtJunctions(e);
+				List<Way> viaCopies = multiViaRestrictions.copiesOf(e, tags);
+				if (viaCopies != null) {
+					for (Way c : viaCopies) {
+						if (routeTypes.encodeEntity(c.getTags(), outTypes, names)) {
+							routeTypes.encodePointTypes(c, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
+							addWayToIndex(c.getId(), c.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes,
+									pointNames, names);
+						}
+					}
+				}
 			}
 			if (settings.generateLowLevel) {
 				encoded = routeTypes.encodeBaseEntity(tags, outTypes, names) && e.getNodes().size() >= 2;
@@ -258,6 +292,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					long id = e.getId();
 					List<Node> result = simplifyRouteForBaseSection(source, id);
 					routeTypes.encodePointTypes(e, pointTypes, pointNames, tagsTransformer, renderingTypes, true);
+					addSpeedCameraDirection(e);
 					addWayToIndex(e.getId(), result, basemapRouteInsertStat, baserouteTree, outTypes, pointTypes,
 							pointNames, names);
 					// generalizeWay(e);
@@ -632,6 +667,10 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					Collection<RelationMember> fromL = r.getMembers("from"); //$NON-NLS-1$
 					Collection<RelationMember> toL = r.getMembers("to"); //$NON-NLS-1$
 					Collection<RelationMember> viaL = r.getMembers("via"); //$NON-NLS-1$
+					TLongHashSet absent = completeRestriction(r, ctx, fromL, viaL, toL);
+					if (addMultiViaRestriction(ctx, fromL, viaL, toL, type, absent)) {
+						return;
+					}
 					if (!toL.isEmpty()) {
 						for (RelationMember from : fromL) {
 							if (from.getEntityId().getType() == EntityType.WAY) {
@@ -642,12 +681,12 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 								List<RestrictionInfo> rdList = highwayRestrictions.get(from.getEntityId().getId());
 								for (RelationMember to : toL) {
 									RestrictionInfo rd = new RestrictionInfo();
-									rd.toWay = to.getEntityId().getId();
+									rd.toWay = mapId(to, absent, ctx);
 									rd.type = type;
 									if (!viaL.isEmpty()) {
 										RelationMember via = viaL.iterator().next();
 										if (via.getEntityId().getType() == EntityType.WAY) {
-											rd.viaWay = via.getEntityId().getId();
+											rd.viaWay = mapId(via, absent, ctx);
 										}
 									}
 									rdList.add(rd);
@@ -668,6 +707,86 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
+	/**
+	 * A member way absent from this extract (the relation crosses the region border) keeps its OSM id, so the
+	 * restriction never matches the road stored with the geohash id in the neighbour map. Such a relation is
+	 * completed from Overpass at the date of the extract, when this map writes it: `from` is here, or it is a
+	 * 2+ via relation, whose copies and point M must be the same in every map (road ids and segment indexes are
+	 * shared by all maps: HH routing, client deduplication).
+	 * @return ids of the member ways absent from the extract, see mapId
+	 */
+	private TLongHashSet completeRestriction(Relation r, OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL) {
+		TLongHashSet absent = new TLongHashSet();
+		boolean fromHere = false;
+		for (RelationMember m : r.getMembers()) {
+			if (m.getEntityId().getType() != EntityType.WAY) {
+				continue;
+			}
+			// loadEntityRelation() gives a way absent from the database no nodes
+			boolean noWay = m.getEntity() == null || (m.getEntity() instanceof Way w && w.getNodeIds().isEmpty());
+			if (noWay) {
+				absent.add(m.getEntityId().getId());
+			} else if (fromL.contains(m)) {
+				fromHere = true;
+			}
+		}
+		boolean multiVia = fromL.size() == 1 && toL.size() == 1 && viaL.size() > 1;
+		if ((fromHere || multiVia) && !OverpassFetcher.getInstance().getIncompleteWayIdsForRelation(r).isEmpty()) {
+			OverpassFetcher.getInstance().fetchCompleteGeometryRelation(r, ctx, lastModifiedDate, true);
+		}
+		return absent;
+	}
+
+	private static long mapId(RelationMember m, TLongHashSet absent, OsmDbAccessorContext ctx) {
+		long id = m.getEntityId().getId();
+		return absent.contains(id) && m.getEntity() instanceof Way w ? withMapId(w, ctx).getId() : id;
+	}
+
+	// 2+ via ways: written by MultiViaRestrictions (copies of via ways), false - the usual record is written
+	private boolean addMultiViaRestriction(OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL, byte type, TLongHashSet absent) {
+		if (fromL.size() != 1 || toL.size() != 1 || viaL.size() < 2) {
+			return false;
+		}
+		List<RelationMember> ms = new ArrayList<>(viaL);
+		ms.add(fromL.iterator().next());
+		ms.add(toL.iterator().next());
+		List<Way> ws = new ArrayList<>();
+		for (RelationMember m : ms) {
+			if (!(m.getEntity() instanceof Way)) {
+				return false;
+			}
+			Way w = (Way) m.getEntity();
+			ws.add(absent.contains(w.getId()) ? withMapId(w, ctx) : w);
+		}
+		Way t = ws.remove(ws.size() - 1), f = ws.remove(ws.size() - 1);
+		List<Way> vias = MultiViaRestrictions.orderVias(f, ws);
+		return vias != null && multiViaRestrictions.addRestriction(f, vias, t, type);
+	}
+
+	/**
+	 * A member way absent from the extract keeps its OSM id in the relation, while a map with this way stores it
+	 * with the geohash id: the copy ids and restrictions written here must refer to the same ids as there.
+	 */
+	private static Way withMapId(Way w, OsmDbAccessorContext ctx) {
+		List<Node> nodes = w.getNodes();
+		if (nodes.isEmpty() || nodes.contains(null)) {
+			return w;
+		}
+		long id = w.getId();
+		long mapId = ctx.convertMissingWayId(id, nodes);
+		if (mapId == id) {
+			return w;
+		}
+		Way res = new Way(mapId);
+		for (Node n : nodes) {
+			res.addNode(n);
+		}
+		res.replaceTags(w.getTags());
+		return res;
+	}
+
 	public void createRTreeFiles(String rTreeRouteIndexPackFileName) throws RTreeException {
 		routeTree = new RTree(rTreeRouteIndexPackFileName);
 		if(settings.generateLowLevel) {
@@ -684,6 +803,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	}
 
 	public void writeBinaryRouteIndex(File fl, BinaryMapIndexWriter writer, String regionName, boolean generateLowLevel) throws IOException, SQLException {
+		multiViaRestrictions.finish();
 		closePreparedStatements(mapRouteInsertStat);
 		if (basemapRouteInsertStat != null) {
 			closePreparedStatements(basemapRouteInsertStat);
@@ -1745,6 +1865,52 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			} while (total < dist);
 			return -Math.atan2( x - px, y - py );
 		}
+	}
+
+	private void addSpeedCameraDirection(Way w) {
+		List<Node> nodes = w.getNodes();
+		for (int i = 0; i < nodes.size(); i++) {
+			Node n = nodes.get(i);
+			if (n == null || !speedCameraTargets.containsKey(n.getId()) || !pointTypes.containsKey(n.getId())
+					|| n.getTag("direction") != null || (n.getTag("highway") != null && !"speed_camera".equals(n.getTag("highway")))) {
+				continue;
+			}
+			int segStart = i + 1 < nodes.size() ? i : i - 1;
+			Node a = nodes.get(segStart);
+			Node b = nodes.get(segStart + 1);
+			if (a == null || b == null) {
+				continue;
+			}
+			double wayBearing = getBearing(a.getLatLon(), b.getLatLon());
+			String direction = null;
+			for (LatLon t : speedCameraTargets.get(n.getId())) {
+				double diff = Math.abs(MapUtils.degreesDiff(wayBearing,
+						getBearing(n.getLatLon(), t)));
+				String d;
+				if (diff < SPEED_CAMERA_FORWARD) {
+					d = "forward";
+				} else if (diff > SPEED_CAMERA_BACKWARD) {
+					d = "backward";
+				} else {
+					direction = null; // direction is undefined
+					break;
+				}
+				if (direction != null && !direction.equals(d)) {
+					direction = null;
+					break;
+				}
+				direction = d;
+			}
+			if (!Algorithms.isEmpty(direction)) {
+				routeTypes.addPointType(pointTypes, n.getId(), "direction", direction);
+			}
+		}
+	}
+
+	private static double getBearing(LatLon a, LatLon b) {
+		float[] res = new float[2];
+		Location.distanceBetween(a.getLatitude(), a.getLongitude(), b.getLatitude(), b.getLongitude(), res);
+		return res[1]; // initialBearing
 	}
 
 

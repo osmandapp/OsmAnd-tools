@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -236,7 +237,7 @@ public class SpatialSearchService {
 		}
 	}
 
-	public SpatialResponse searchSpatial(ClassicSearchService.SearchContext ctx, String timeZone, boolean autocomplete,
+	public SpatialResponse searchSpatial(ClassicSearchService.SearchContext ctx, boolean autocomplete,
 	                                     String userSessionKey, String maps) throws IOException {
 		long sTime = System.currentTimeMillis();
 		SpatialResponse response = new SpatialResponse();
@@ -271,7 +272,7 @@ public class SpatialSearchService {
 				sr.location = coord;
 				sr.objectType = ObjectType.LOCATION;
 				sr.localeName = ((float) coord.getLatitude()) + ", " + ((float) coord.getLongitude());
-				response.features.add(searchResultConverter.getFeature(sr, timeZone));
+				response.features.add(searchResultConverter.getFeature(sr));
 			}
 			SpatialPoiSearch poiTypeSearch = getSpatialPoiTypeSearch(ctx.locale(), new LatLon(ctx.lat(), ctx.lon()));
 			// In future multiple spatialTextSearch & multiple osmand regions
@@ -294,6 +295,7 @@ public class SpatialSearchService {
 			};
 			ThreadPoolExecutor executor = executorForKey(autocomplete ? autocompleteExecutors : spatialSearchExecutors,
 					userSessionKey);
+			AtomicReference<SpatialSearchContext> searchContext = new AtomicReference<>();
 			Future<SpatialSearchResults> task = executor.submit(() -> {
 				try {
 					if (cancelled.get()) {
@@ -307,6 +309,7 @@ public class SpatialSearchService {
 					SpatialSearchContext sscontext =
 							new SpatialSearchContext(settings, readers, poiTypeSearch, new LatLon(ctx.lat(), ctx.lon()));
 					sscontext.resultMatcher = matcher;
+					searchContext.set(sscontext);
 					return getSpatialTextSearch().searchAPI(ctx.text(), sscontext);
 				} finally {
 					osmAndMapsService.unlockReaders(lockedReaders);
@@ -329,16 +332,15 @@ public class SpatialSearchService {
 					if (r.isPoiCategory()) {
 						SpatialPoiType type = r.getPoiCategory(poiTypeSearch);
 						if (type != null) {
-							f = getSpatialPoiTypeFeature(r, type, poiTypeSearch, ctx.locale());
+							f = getSpatialPoiTypeFeature(r, type, searchContext.get(), ctx.locale());
 						}
 					} else if (!objs.isEmpty()) {
 						LatLon l = r.getLatLon() == null ? new LatLon(ctx.lat(), ctx.lon()) : r.getLatLon();
-						f = getSpatialFeature(l, objs, ctx.locale(), timeZone, dominatedCity, r);
+						f = getSpatialFeature(l, objs, ctx.locale(), dominatedCity, r, searchContext.get());
 					}
 					if (f != null) {
 						f.prop(SearchResultConverter.PoiTypeField.MATCHED_OBJECTS.getFieldName(),
-								matchedObjects(objs, ctx.locale(), timeZone, dominatedCity, r.getViewBBox31(),
-										amenityFeatureCache));
+								matchedObjects(objs, ctx.locale(), dominatedCity, r.getViewBBox31(), amenityFeatureCache));
 						f.prop(SearchResultConverter.PoiTypeField.VISIBLE_LEVEL.getFieldName(), r.visibleLevel());
 						f.prop(SearchResultConverter.PoiTypeField.COMPARE_KEY.getFieldName(), SpatialSearchResult.compareKeyString(r));
 						response.features.add(f);
@@ -391,16 +393,19 @@ public class SpatialSearchService {
 		return info;
 	}
 
-	private Feature getSpatialPoiTypeFeature(SpatialSearchResult r, SpatialPoiType type, SpatialPoiSearch poiTypeSearch,
-	                                         String locale) {
+	private Feature getSpatialPoiTypeFeature(SpatialSearchResult r, SpatialPoiType type,
+	                                         SpatialSearchContext ssCtx, String locale) {
 		Feature feature = new Feature(Geometry.point(new LatLon(0, 0)))
 				.prop(SearchResultConverter.PoiTypeField.TYPE.getFieldName(), ObjectType.POI_TYPE);
-		Map<String, String> tags = getSpatialPoiTypeFields(type, locale);
+		Map<String, String> tags = getSpatialPoiTypeFields(type.getLocalType(ssCtx), locale);
 		for (Map.Entry<String, String> entry : tags.entrySet()) {
 			feature.prop(entry.getKey(), entry.getValue());
 		}
 		String name = tags.get(SearchResultConverter.PoiTypeField.NAME.getFieldName());
-		String altName = r.getPoiCategoryMatchedName(poiTypeSearch);
+		String altName = type.getAltName(ssCtx, locale);
+		if (altName == null) {
+			altName = r.getPoiCategoryMatchedName(ssCtx.poiSearch);
+		}
 		if (altName != null && !altName.equalsIgnoreCase(name)) {
 			feature.prop(SearchResultConverter.PoiTypeField.ALT_NAME.getFieldName(), altName);
 		}
@@ -456,9 +461,8 @@ public class SpatialSearchService {
 		return searchResultConverter.buildPoiSearchResult(amenity, locale, "");
 	}
 
-	private List<Map<String, Object>> matchedObjects(List<MapObject> objs, String locale, String timeZone,
-	                                                 String dominatedCity, int[] bbox31,
-	                                                 Map<MapObject, Feature> amenityFeatureCache) {
+	private List<Map<String, Object>> matchedObjects(List<MapObject> objs, String locale, String dominatedCity,
+	                                                 int[] bbox31, Map<MapObject, Feature> amenityFeatureCache) {
 		List<Map<String, Object>> matched = new ArrayList<>();
 		for (MapObject o : objs) {
 			if (o.getLocation() == null) {
@@ -471,7 +475,7 @@ public class SpatialSearchService {
 			m.put("lon", roundCoord(o.getLocation().getLongitude()));
 			if (o instanceof Amenity amenity) {
 				Feature feature = amenityFeatureCache.computeIfAbsent(amenity,
-						k -> searchResultConverter.getPoiFeature(searchResultConverter.buildPoiSearchResult((Amenity) k, locale, dominatedCity), timeZone));
+						k -> searchResultConverter.getPoiFeature(searchResultConverter.buildPoiSearchResult((Amenity) k, locale, dominatedCity)));
 				m.putAll(feature.properties);
 			} else if (o instanceof City city) {
 				m.put(SearchResultConverter.PoiTypeField.CITY_TYPE.getFieldName(), city.getType().name());
@@ -493,8 +497,8 @@ public class SpatialSearchService {
 		return Math.round(value * 1000000d) / 1000000d;
 	}
 
-	private Feature getSpatialFeature(LatLon loc, List<MapObject> objs, String locale, String timeZone,
-	                                  String dominatedCity, SpatialSearchResult ssr) {
+	private Feature getSpatialFeature(LatLon loc, List<MapObject> objs, String locale, String dominatedCity,
+	                                  SpatialSearchResult ssr, SpatialSearchContext ssCtx) {
 		String extraNameMatch = ssr.getExtraNameMatch();
 
 		MapObject obj = objs.isEmpty() ? null : objs.get(0);
@@ -507,13 +511,13 @@ public class SpatialSearchService {
 			if (Algorithms.isNotEmpty(extraNameMatch)) {
 				result.localeName += " (" + extraNameMatch + ")"; // ref
 			}
-			return searchResultConverter.getFeature(result, timeZone);
+			return searchResultConverter.getFeature(result);
 		}
 		SearchResult result = new SearchResult();
 
 		if (spatialTextSearchAPI
-				.convertSpatialSearchResult(ssr, result, getSpatialPoiTypeSearch(), loc, locale, false) != null) {
-			return searchResultConverter.getFeature(result, timeZone); // non-Amenity objects
+				.convertSpatialSearchResult(ssr, result, ssCtx, loc, locale, false) != null) {
+			return searchResultConverter.getFeature(result); // non-Amenity objects
 		}
 
 		return null;

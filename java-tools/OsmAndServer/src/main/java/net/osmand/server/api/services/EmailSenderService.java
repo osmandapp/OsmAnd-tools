@@ -2,13 +2,14 @@ package net.osmand.server.api.services;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.DateFormat;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.format.FormatStyle;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
-import java.util.TimeZone;
 
 import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.PurchasesDataLoader;
@@ -58,9 +59,14 @@ public class EmailSenderService {
 
 	@Nullable
 	public String getLatestUserLang(int userid) {
+		return getLatestUserLang(devicesRepository.findByUserid(userid));
+	}
+
+	@Nullable
+	public static String getLatestUserLang(List<CloudUserDevicesRepository.CloudUserDevice> devices) {
 		String lang = null;
 		Date latest = null;
-		for (CloudUserDevicesRepository.CloudUserDevice device : devicesRepository.findByUserid(userid)) {
+		for (CloudUserDevicesRepository.CloudUserDevice device : devices) {
 			if (Algorithms.isEmpty(device.lang)) {
 				continue;
 			}
@@ -85,14 +91,36 @@ public class EmailSenderService {
 
     private static final Log LOGGER = LogFactory.getLog(EmailSenderService.class);
 
+	private static EmailSenderTemplate notificationEmail() {
+		return new EmailSenderTemplate().bypassSendgridUnsubscribes();
+	}
+
     public void sendOsmAndCloudPromoEmail(String email, String promo) {
-		boolean ok = new EmailSenderTemplate()
+		boolean ok = notificationEmail()
 				.load("cloud/promo")
 				.set("PROMO", promo)
 				.to(email)
 				.send()
 				.isSuccess();
-	    LOGGER.info("sendOsmAndCloudPromoEmail to: " + shorten(email) + " (" + ok + ")");
+	    LOGGER.info("sendOsmAndCloudPromoEmail to: " + shortenEmail(email) + " (" + ok + ")");
+	}
+
+	public boolean sendCloudInactiveEmail(String email, String lang, String category, LocalDate deletionDate) {
+		boolean ok;
+		try {
+			ok = notificationEmail()
+					.load("cloud/inactive/" + category, lang)
+					.setDate("DELETION_DATE", deletionDate, FormatStyle.LONG)
+					.to(email)
+					.send()
+					.isSuccess();
+		} catch (Exception e) {
+			LOGGER.error("Failed to send Cloud inactive email: " + e.getMessage(), e);
+			ok = false;
+		}
+		LOGGER.info("sendCloudInactiveEmail " + category + " to: " + shortenEmail(email)
+				+ " (" + ok + ") [" + lang + "]");
+		return ok;
 	}
     
 	public enum CloudAccountAction {
@@ -153,7 +181,7 @@ public class EmailSenderService {
 					.to(requester.email)
 					.send()
 					.isSuccess();
-			LOGGER.info("sendShareFileAccessEmail approved=" + approved + " to: " + shorten(requester.email) + " (" + ok + ")");
+			LOGGER.info("sendShareFileAccessEmail approved=" + approved + " to: " + shortenEmail(requester.email) + " (" + ok + ")");
 		} catch (Exception e) {
 			LOGGER.error("Failed to send share access email: " + e.getMessage(), e);
 		}
@@ -176,7 +204,7 @@ public class EmailSenderService {
 					.to(owner.email)
 					.send()
 					.isSuccess();
-			LOGGER.info("sendShareFileRequestEmail to: " + shorten(owner.email) + " (" + ok + ")");
+			LOGGER.info("sendShareFileRequestEmail to: " + shortenEmail(owner.email) + " (" + ok + ")");
 		} catch (Exception e) {
 			LOGGER.error("Failed to send share request email: " + e.getMessage(), e);
 		}
@@ -193,7 +221,7 @@ public class EmailSenderService {
 		if (userFile != null && userFile.filesize > 0) {
 			meta = meta + " · " + Algorithms.formatFileSize(userFile.filesize);
 		}
-		return new EmailSenderTemplate()
+		return notificationEmail()
 				.load(template, lang)
 				.set("FILE_NAME", htmlText(name))
 				.set("FILE_NAME_PLAIN", plainText(name))
@@ -270,11 +298,11 @@ public class EmailSenderService {
 		} else {
 			return;
 		}
-		EmailSenderTemplate sender = new EmailSenderTemplate()
+		EmailSenderTemplate sender = notificationEmail()
 				.load("cloud/purchase/receipt", lang)
 				.set("EMAIL", htmlText(email))
 				.set("ORDER_ID", htmlText(orderId))
-				.set("ORDER_DATE", htmlText(formatReceiptDate(orderDate, lang)))
+				.setDate("ORDER_DATE", utcDate(orderDate), FormatStyle.MEDIUM)
 				.set("ORDER_TOTAL", orderTotal == null ? "&mdash;" : htmlText(orderTotal))
 				.set("PRODUCT_NAME", htmlText(productName))
 				.set("PRODUCT_SHORT", htmlText(productShort(productName)))
@@ -282,25 +310,25 @@ public class EmailSenderService {
 				.set("RECEIPT_PLAN_COUNT", planCount);
 		String productIcon = productIcon(productName);
 		if (productIcon != null) {
-			sender.set("PRODUCT_ICON", "@PRODUCT_ICON_IMG@")
-					.set("PRODUCT_ICON_FILE", productIcon);
+			sender.set("CARD_ICON", "@ICON_IMG@")
+					.set("ICON_FILE", productIcon);
 		}
 		if (renewalDate != null) {
-			sender.set("RENEWAL_ROW", "@RENEWAL_ROW_T@")
+			sender.set("RENEWAL_ROW", "@RECEIPT_RENEWAL_ROW@")
 					.set("RENEWAL_LABEL", renewalLabel)
-					.set("RENEWAL_DATE", htmlText(formatReceiptDate(renewalDate, lang)));
+					.setDate("RENEWAL_DATE", utcDate(renewalDate), FormatStyle.MEDIUM);
 			if (renews) {
-				sender.set("FOOTER_MANAGE", "@FOOTER_MANAGE_T@");
+				sender.set("FOOTER_MANAGE", "@MANAGE_SUBSCRIPTION_LINK@");
 			}
 		}
 		boolean ok = sender.to(email).send().isSuccess();
-		LOGGER.info("sendPurchaseReceiptEmail order " + orderId + " to: " + shorten(email) + " (" + ok + ") [" + lang + "]");
+		LOGGER.info("sendPurchaseReceiptEmail order " + orderId + " to: " + shortenEmail(email) + " (" + ok + ") [" + lang + "]");
 	}
     
     public boolean sendOsmAndCloudWebLinkEmail(String email, String lang, String cancelUrl) {
 	    boolean ok;
 	    try {
-		    ok = new EmailSenderTemplate()
+		    ok = notificationEmail()
 				    .load("cloud/account/web-link", lang)
 				    .set("CANCEL_URL", cancelUrl)
 				    .set("WEB_LINK_VALID_FROM_HOURS", String.valueOf(UserdataService.WEB_LINK_VALID_FROM_HOURS))
@@ -312,13 +340,13 @@ public class EmailSenderService {
 		    LOGGER.error("Failed to send web link email: " + e.getMessage(), e);
 		    ok = false;
 	    }
-	    LOGGER.info("sendOsmAndCloudWebLinkEmail to: " + shorten(email) + " (" + ok + ") [" + lang + "]");
+	    LOGGER.info("sendOsmAndCloudWebLinkEmail to: " + shortenEmail(email) + " (" + ok + ") [" + lang + "]");
 	    return ok;
 	}
 
 	public void sendPurchaseLinkedEmail(String email, String lang, String productName, boolean subscription) {
 		String kind = subscription ? "_SUBSCRIPTION@" : "_PURCHASE@";
-		boolean ok = new EmailSenderTemplate()
+		boolean ok = notificationEmail()
 				.load("cloud/purchase/linked", lang)
 				.set("LINKED_PREHEADER", "@LINKED_PREHEADER" + kind)
 				.set("LINKED_INTRO", "@LINKED_INTRO" + kind)
@@ -329,7 +357,7 @@ public class EmailSenderService {
 				.to(email)
 				.send()
 				.isSuccess();
-		LOGGER.info("sendPurchaseLinkedEmail to: " + shorten(email) + " (" + ok + ") [" + lang + "]");
+		LOGGER.info("sendPurchaseLinkedEmail to: " + shortenEmail(email) + " (" + ok + ") [" + lang + "]");
 	}
 
 	private static String productShort(String productName) {
@@ -345,19 +373,16 @@ public class EmailSenderService {
 		};
 	}
 
-	private static String formatReceiptDate(Date date, String lang) {
-		Locale locale = Locale.forLanguageTag(EmailSenderTemplate.safeLang(lang).replace('_', '-'));
-		DateFormat format = DateFormat.getDateInstance(DateFormat.MEDIUM, locale);
-		format.setTimeZone(TimeZone.getTimeZone("UTC"));
-		return format.format(date);
+	private static LocalDate utcDate(Date date) {
+		return date.toInstant().atZone(ZoneOffset.UTC).toLocalDate();
 	}
 
 	public boolean sendOsmAndCloudAccountEmail(String email, String token, String lang, CloudAccountAction action,
 			String newEmail) {
 		if (token == null && action != CloudAccountAction.EMAIL_CHANGED) {
-			throw new IllegalArgumentException("Token is required for " + action.name() + " email:" + shorten(email));
+			throw new IllegalArgumentException("Token is required for " + action.name() + " email:" + shortenEmail(email));
 		}
-		EmailSenderTemplate sender = new EmailSenderTemplate()
+		EmailSenderTemplate sender = notificationEmail()
 				.load(action.template, lang)
 				.set("TOKEN", token == null ? "" : token)
 				.set("CODE_TTL_HOURS", String.valueOf(UserdataService.EMAIL_TOKEN_EXPIRATION_HOURS));
@@ -365,30 +390,30 @@ public class EmailSenderService {
 			sender.set("NEW_EMAIL", htmlText(newEmail));
 		}
 		boolean ok = sender.to(email).send().isSuccess();
-		LOGGER.info("sendOsmAndCloudAccountEmail " + action.name() + " to: " + shorten(email)
+		LOGGER.info("sendOsmAndCloudAccountEmail " + action.name() + " to: " + shortenEmail(email)
 				+ " (" + ok + ") [" + lang + "]");
 		return ok;
 	}
     
     public boolean sendPromocodesEmails(String mailTo, String templateId, String promocodes) {
-	    boolean ok = new EmailSenderTemplate()
+	    boolean ok = notificationEmail()
 			    .load(templateId) // should be "promocode/ios" or "promocode/anroid"
 			    .to(Arrays.asList(mailTo.split(",")))
 			    .set("PROMOCODE", promocodes)
 			    .send()
 			    .isSuccess();
-	    LOGGER.info("sendPromocodesEmails to: " + shorten(mailTo) + " (" + ok + ")");
+	    LOGGER.info("sendPromocodesEmails to: " + shortenEmail(mailTo) + " (" + ok + ")");
 		return ok;
     }
 
 	public void sendOsmAndSpecialGiftEmail(String email) {
-		boolean ok = new EmailSenderTemplate()
-				.load("birthday/XV")
+		boolean ok = notificationEmail()
+				.load("cloud/xv")
 				.to(email)
 				.send()
 				.isSuccess();
 
-		LOGGER.info("sendOsmAndSpecialGiftEmail to: " + shorten(email) + " (" + ok + ")");
+		LOGGER.info("sendOsmAndSpecialGiftEmail to: " + shortenEmail(email) + " (" + ok + ")");
 	}
 
 	public boolean isEmail(String comment) {
@@ -422,7 +447,7 @@ public class EmailSenderService {
 	}
 
 	// hide full email from logs
-	public static String shorten(String full) {
-		return full == null ? null : full.replaceFirst(".....", "....."); // osmand@t-online.de -> .....d@t-online.de
+	public static String shortenEmail(String full) {
+		return full == null ? null : full.replaceFirst("....", "...."); // osmand@t-online.de -> ....nd@t-online.de
 	}
  }
