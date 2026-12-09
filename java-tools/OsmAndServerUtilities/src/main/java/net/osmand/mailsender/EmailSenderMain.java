@@ -181,7 +181,6 @@ public class EmailSenderMain {
 
 		LOGGER.info(String.format("Got bounced emails with reasons: inserted %d of %d emails",
 				sumBatch(batch), bouncedEmailReason.size()));
-		replaceSpamOrMissingReason(conn, bouncedEmailReason);
 	}
 
 	private static void updateUnsubscribed(Connection conn) {
@@ -266,10 +265,8 @@ public class EmailSenderMain {
         BlockedUser[] users = gson.fromJson(response, BlockedUser[].class);
         int batchSize = 0;
         int updated = 0;
-        Map<String, String> emailReason = new LinkedHashMap<>();
         for (BlockedUser user : users) {
-            String reason = user.getReason() != null ? user.getReason() : blockGroup;
-            emailReason.put(user.getEmail(), reason);
+            String reason = SENDGRID_SPAM_REPORTS.equals(blockGroup) || user.getReason() == null ? blockGroup : user.getReason();
             ps.setString(1, user.getEmail());
             ps.setString(2, reason);
             ps.setTimestamp(3, new Timestamp(System.currentTimeMillis()));
@@ -284,22 +281,7 @@ public class EmailSenderMain {
         updated += sumBatch(batch);
         ps.close();
         LOGGER.info(String.format("Updated blocked %s from sendgrid: %d blocked sendgrid, %d updated in db.", blockGroup, users.length, updated));
-        replaceSpamOrMissingReason(conn, emailReason);
         return users.length;
-    }
-
-    private static void replaceSpamOrMissingReason(Connection conn, Map<String, String> emailReason) throws SQLException {
-        PreparedStatement ps = conn.prepareStatement(
-                "UPDATE email_blocked SET reason=? WHERE email=? AND (reason IS NULL OR reason=?)");
-        for (Map.Entry<String, String> entry : emailReason.entrySet()) {
-            ps.setString(1, entry.getValue());
-            ps.setString(2, entry.getKey());
-            ps.setString(3, SENDGRID_SPAM_REPORTS);
-            ps.addBatch();
-        }
-        int replaced = sumBatch(ps.executeBatch());
-        ps.close();
-        LOGGER.info(String.format("Replaced missing or spam report reasons: %d in db.", replaced));
     }
 
 	private static int sumBatch(int[] batch) {
