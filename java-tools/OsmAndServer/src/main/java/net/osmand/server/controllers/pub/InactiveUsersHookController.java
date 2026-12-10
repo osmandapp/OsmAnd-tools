@@ -35,6 +35,7 @@ import net.osmand.server.api.operation.impl.NotifyInactiveUsersOperation.NextSte
 public class InactiveUsersHookController {
 
 	private static final String TOKEN_HEADER = "X-INACTIVE-USERS-HOOK-TOKEN";
+	private static final String NGINX_BUFFERING_HEADER = "X-Accel-Buffering";
 	private static final String JOB_NAME = "inactive-users-hook";
 	private static final long PROGRESS_INTERVAL_MS = 20_000;
 	private static final Pattern ID_LIST = Pattern.compile("\\d+(,\\d+)*");
@@ -56,6 +57,7 @@ public class InactiveUsersHookController {
 			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
 			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
+		response.setHeader(NGINX_BUFFERING_HEADER, "no");
 		if (token.isBlank() || !token.equals(key)) {
 			reply(response, HttpStatus.UNAUTHORIZED, "FAILED invalid or non-existing key/token");
 			return;
