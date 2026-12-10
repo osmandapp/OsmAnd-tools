@@ -37,15 +37,16 @@ public class WikiTemplateLeftoversTest {
 	public void citationUrlWithAmpersandIsNumbered() throws IOException, SQLException {
 		String html = html("es", "En 2022, tenía 926 habitantes.<ref>{{Cita web |url=https://www.ine.es/nomen2/"
 				+ "inicio_a.do?accion=busqueda&numPag=0 |título=Nomenclátor}}</ref> Fin.");
-		assertTrue(html, html.contains("habitantes.<a class=\"external autonumber\""));
-		assertTrue(html, html.contains(">[1]</a>"));
+		assertTrue(html, html.contains("habitantes.<a class=\"external autonumber\" href=\"https://www.ine.es/nomen2/"
+				+ "inicio_a.do?accion=busqueda&#38;numPag=0\" rel=\"nofollow\">[1]</a> Fin."));
 		assertFalse(html, html.contains(">https://www.ine.es"));
 	}
 
 	@Test
 	public void labelledLinkWithAmpersandKeepsLabel() throws IOException, SQLException {
 		String html = html("en", "See [https://ned.ipac.caltech.edu/byname?objname=IC+310&hconst=73 NED entry].");
-		assertTrue(html, html.contains(">NED entry</a>"));
+		assertTrue(html, html.contains("<a class=\"external text\" href=\"https://ned.ipac.caltech.edu/byname?"
+				+ "objname=IC+310&#38;hconst=73\" rel=\"nofollow\">NED entry</a>"));
 	}
 
 	@Test
