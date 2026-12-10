@@ -58,8 +58,8 @@ public class NotifyInactiveUsersOperationTest {
 	private static final String FILE_NAME = "favorites.gpx";
 	private static final String FILE_TYPE = "FAVOURITES";
 
-	private static final Params REAL_RUN = new Params(false, false, null);
-	private static final Params TEST_RUN = new Params(true, false, null);
+	private static final Params REAL_RUN = new Params(false, false, null, 0);
+	private static final Params TEST_RUN = new Params(true, false, null, 0);
 
 	private final LocalDate today = LocalDate.now(ZoneOffset.UTC);
 	private LocalDate runDay;

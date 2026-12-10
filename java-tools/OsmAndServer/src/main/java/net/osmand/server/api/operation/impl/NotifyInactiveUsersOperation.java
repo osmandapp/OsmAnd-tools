@@ -42,12 +42,13 @@ import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
 @AdminOperation(name = "notify-inactive-users")
 public class NotifyInactiveUsersOperation extends AbstractParallelOperation<NotifyInactiveUsersOperation.Params> {
 
-	public record Params(Boolean testRun, Boolean deleteUndelivered, Integer threads) {
+	public record Params(Boolean testRun, Boolean deleteUndelivered, Integer threads, Integer mailDelay) {
 	}
 
 	public static final String PARAM_TEST_RUN = "testRun";
 	public static final String PARAM_DELETE_UNDELIVERED = "deleteUndelivered";
 	public static final String PARAM_THREADS = "threads";
+	public static final String PARAM_MAIL_DELAY = "mailDelay";
 
 	public record NextStep(String step, LocalDate date) {
 		public boolean isDue() {
@@ -59,6 +60,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 
 	private static final int UNDELIVERED_RETRY_MONTHS = 6;
 	private static final int MAILS_PER_CYCLE = Step.MAIL_3.mail;
+	private static final int DEFAULT_MAIL_DELAY_SECONDS = 1;
 
 	// SQLSTATE class of a lost DB connection, for example 08001 (cannot connect) or 08006 (connection failed).
 	private static final String SQL_STATE_CONNECTION_CLASS = "08";
@@ -96,6 +98,8 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	private final EmailSenderService emailSender;
 	private final ShareFileService shareFileService;
 	private final EmailRegistryService emailRegistry;
+	private final Object mailLock = new Object();
+	private long lastMailTime;
 
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 	                                    UserdataService userdataService, CloudUserDevicesRepository devicesRepository,
@@ -164,6 +168,11 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		return params.testRun() == null || params.testRun();
 	}
 
+	private static long mailDelayMs(Params params) {
+		int seconds = params.mailDelay() == null ? DEFAULT_MAIL_DELAY_SECONDS : Math.max(0, params.mailDelay());
+		return seconds * 1000L;
+	}
+
 	private boolean doStep(Cycle cycle, Step step, LocalDate today, Params params, OperationContext ctx,
 	                       Result result) {
 		boolean test = isTest(params);
@@ -187,9 +196,10 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 					() -> collectUser(userId, cleanupUsers.get(userId), cycle.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getUndeliveredEmails() : Set.of();
+			long mailDelayMs = mailDelayMs(params);
 			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), ctx,
-					cleanupUser -> catchUserError(cleanupUser.userid(), result,
-							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, result)));
+					cleanupUser -> catchUserError(cleanupUser.userid(), result, () -> checkListedUser(cleanupUser,
+							step, deletionDate, blocked, mailDelayMs, test, ctx, result)));
 		}
 		if (test || ctx.isCancelled()) {
 			return false;
@@ -247,7 +257,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	}
 
 	private void checkListedUser(CleanupUser cleanupUser, Step step, LocalDate deletionDate, Set<String> blocked,
-	                             boolean test, Result result) {
+	                             long mailDelayMs, boolean test, OperationContext ctx, Result result) {
 		InactiveUser inactive = recheck(cleanupUser, test, result);
 		if (inactive == null) {
 			return;
@@ -259,12 +269,16 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		} else if (test) {
 			result.mail.add(cleanupUser.category(), cleanupUser.userid());
 		} else {
-			sendMail(cleanupUser, inactive, step, deletionDate, result);
+			sendMail(cleanupUser, inactive, step, deletionDate, mailDelayMs, ctx, result);
 		}
 	}
 
 	private void sendMail(CleanupUser cleanupUser, InactiveUser inactive, Step step, LocalDate deletionDate,
-	                      Result result) {
+	                      long mailDelayMs, OperationContext ctx, Result result) {
+		waitMailDelay(mailDelayMs);
+		if (ctx.isCancelled()) {
+			return;
+		}
 		if (!emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), cleanupUser.category(),
 				deletionDate)) {
 			result.notMailed.add(cleanupUser.category(), cleanupUser.userid());
@@ -272,6 +286,20 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		}
 		cleanupRepository.markMailSent(cleanupUser.userid(), step.mail);
 		result.mail.add(cleanupUser.category(), cleanupUser.userid());
+	}
+
+	private void waitMailDelay(long mailDelayMs) {
+		synchronized (mailLock) {
+			long wait = lastMailTime + mailDelayMs - System.currentTimeMillis();
+			if (wait > 0) {
+				try {
+					Thread.sleep(wait);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+			lastMailTime = System.currentTimeMillis();
+		}
 	}
 
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
