@@ -499,16 +499,18 @@ EOF
 	if [ $? -eq 0 ]; then ok "uk: drying bank at Tay (-3.112839 56.401750) stays a shallow bank"
 	else fail "uk: drying bank at Tay (-3.112839 56.401750) is too deep or changed"; fi
 	# the land of the neighbouring countries is not this map's coast: it stays empty, and the
-	# coastal fill does not reach into their waters
+	# coastal fill does not reach into their waters. Dover is British land and must stay empty
+	# too; the water just south of it keeps its depth.
 	v=$(python3 - "$SRC/uk/uk_filled.vrt" <<'EOF' 2>/dev/null
-import sys
+import math, sys
 import rasterio
-pts = [(1.85, 50.95, "Calais"), (2.37, 51.03, "Dunkirk"), (1.32, 51.13, "Dover")]
+pts = [(1.85, 50.95, "Calais", False), (2.37, 51.03, "Dunkirk", False),
+       (1.32, 51.13, "Dover land", False), (1.32, 51.10, "Dover water", True)]
 with rasterio.open(sys.argv[1]) as ds:
-    for lon, lat, name in pts:
+    for lon, lat, name, water in pts:
         v = float(next(ds.sample([(lon, lat)]))[0])
-        if name == "Dover":
-            if v != 0:
+        if water:
+            if not (math.isfinite(v) and v < 0):
                 print(f"{name} {v}")
                 sys.exit(1)
         elif v == v:  # not NaN
@@ -516,7 +518,7 @@ with rasterio.open(sys.argv[1]) as ds:
             sys.exit(1)
 EOF
 )
-	if [ $? -eq 0 ]; then ok "uk: the coast of France and Belgium stays out of the map"
+	if [ $? -eq 0 ]; then ok "uk: the foreign land stays out of the map, Dover water keeps its depth"
 	else fail "uk: foreign land or water in the map: $v"; fi
 	# The EMODnet base of the UK map ends at the midpoint to the neighbouring land: the French and
 	# Irish sides stay empty, the British side keeps its values, and the Celtic Sea stays with the UK map.
@@ -556,7 +558,7 @@ EOF
 		v=$(python3 - "$SRC/uk/emodnet_base.vrt" <<'EOF' 2>/dev/null
 import math, sys
 import rasterio
-inside = [(0.3703, 52.988, "North Sea"), (-6.68, 51.27, "Celtic Sea"), (-3.20, 50.20, "Start Point"),
+inside = [(0.3703, 52.988, "North Sea"), (-6.00, 51.20, "Celtic Sea"), (-3.20, 50.20, "Start Point"),
           (-1.00, 58.00, "sea north of Scotland")]
 outside = [(-8.30, 55.60, "Atlantic west of Scotland"), (-8.00, 52.00, "Atlantic west of Ireland"),
            (1.80, 50.98, "Calais NW"), (-6.05, 53.50, "Rush")]

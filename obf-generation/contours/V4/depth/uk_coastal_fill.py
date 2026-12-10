@@ -16,6 +16,9 @@ waters (the corridor is measured from the coast of this map only).
     uk_coastal_fill.py SRC OUT_DIR --land LAND [--exclude IRELAND.poly] [--exclude-raster ireland.vrt]
                        [--land-mask land_mask.tif] [--foreign NEIGHBOUR.poly ...]
                        [--limit 6000] [--tile 4096] [--margin 500] [-j N]
+
+The land polygons are clipped to the source grid once; the clip is refreshed when the source
+file or the grid bounds change.
 """
 
 import argparse
@@ -63,6 +66,50 @@ def create_land_mask(path, land_path, layer, bounds, width, height):
                    outputBounds=(bounds.left, bounds.bottom, bounds.right, bounds.top),
                    width=width, height=height,
                    creationOptions=["COMPRESS=DEFLATE", "TILED=YES", "BIGTIFF=IF_SAFER"])
+
+
+def land_clip_signature(land, layer, bounds):
+    """The inputs of the clipped land layer: the source file and the grid bounds."""
+    st = os.stat(land)
+    grid = "|".join(f"{v:.8f}" for v in (bounds.left, bounds.bottom, bounds.right, bounds.top))
+    return f"{os.path.abspath(land)}|{st.st_size}|{st.st_mtime_ns}|{layer or ''}|{grid}"
+
+
+def refresh_land_clip(path, land, layer, bounds):
+    """Clip the land again when the source or the grid changed; return True when rewritten."""
+    sig_path = path + ".sig"
+    current = land_clip_signature(land, layer, bounds) if os.path.exists(land) else None
+    if current and os.path.exists(path) and os.path.exists(sig_path):
+        with open(sig_path, encoding="utf-8") as f:
+            if f.read().strip() == current:
+                return False
+    if current is None:
+        if os.path.exists(path):
+            return False
+        sys.exit(f"{land}: no land polygons to clip and {path} does not exist")
+    print(f"clipping land to the source grid: {path} ...", flush=True)
+    tmp = path + ".tmp.gpkg"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    clip_cmd = [
+        "ogr2ogr", "-q", "-f", "GPKG",
+        "-spat", repr(bounds.left), repr(bounds.bottom), repr(bounds.right), repr(bounds.top),
+        "-clipsrc", repr(bounds.left), repr(bounds.bottom), repr(bounds.right), repr(bounds.top),
+        "-nlt", "MULTIPOLYGON", tmp, land, "-nln", "land",
+    ]
+    if layer:
+        clip_cmd.append(layer)
+    try:
+        subprocess.run(clip_cmd, check=True)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    tmp_sig = sig_path + ".tmp"
+    with open(tmp_sig, "w", encoding="utf-8") as f:
+        f.write(current + "\n")
+    os.replace(tmp_sig, sig_path)
+    return True
 
 
 def solve_component(unknown, known, values):
@@ -245,10 +292,10 @@ def process_tiles(src, tile_dir, land, land_layer, width, height,
     return written, filled
 
 
-def input_signature(src, exclude, exclude_raster, land, foreign, limit, tile, margin, name):
+def input_signature(src, exclude, exclude_raster, land, foreign, limit, tile, margin, name, clip=None):
     """A hash of the inputs of the fill: the tiles of another run must not be reused."""
     parts = [name, str(limit), str(tile), str(margin)]
-    for path in [src, exclude, exclude_raster, land] + list(foreign or []):
+    for path in [src, exclude, exclude_raster, land, clip] + list(foreign or []):
         if not path:
             parts.append("-")
             continue
@@ -293,20 +340,18 @@ def main():
 
     os.makedirs(args.out_dir, exist_ok=True)
     # the worldwide land polygons are huge; clip them once, the per-tile rasterization
-    # of the clipped layer takes milliseconds instead of minutes
-    land_path = args.land_clip or os.path.join(args.out_dir, "land_clip.gpkg")
+    # of the clipped layer takes milliseconds instead of minutes. The clip of the default
+    # path is managed here and follows the source grid; an explicitly given external layer
+    # is used as is when it exists.
+    default_clip = os.path.join(args.out_dir, "land_clip.gpkg")
+    land_path = args.land_clip or default_clip
     land_layer = "land"
-    if not os.path.exists(land_path):
-        print(f"clipping land to the source grid: {land_path} ...", flush=True)
-        clip_cmd = [
-            "ogr2ogr", "-q", "-f", "GPKG",
-            "-spat", repr(bounds.left), repr(bounds.bottom), repr(bounds.right), repr(bounds.top),
-            "-clipsrc", repr(bounds.left), repr(bounds.bottom), repr(bounds.right), repr(bounds.top),
-            "-nlt", "MULTIPOLYGON", land_path, args.land, "-nln", "land",
-        ]
-        if args.land_layer:
-            clip_cmd.append(args.land_layer)
-        subprocess.run(clip_cmd, check=True)
+    managed = os.path.abspath(land_path) == os.path.abspath(default_clip)
+    refreshed = False
+    if managed or not os.path.exists(land_path):
+        refreshed = refresh_land_clip(land_path, args.land, args.land_layer, bounds)
+    if refreshed and args.land_mask and os.path.exists(args.land_mask):
+        os.remove(args.land_mask)
     if args.land_mask and not os.path.exists(args.land_mask):
         create_land_mask(args.land_mask, land_path, land_layer, bounds, width, height)
     exclude_shapes = poly_shapes(args.exclude) if args.exclude else None
@@ -327,7 +372,7 @@ def main():
     # raster must not keep them. The signature of the inputs is stored next to them.
     signature = os.path.join(args.out_dir, f"{args.name}_fill_signature.txt")
     current = input_signature(args.src, args.exclude, args.exclude_raster, args.land, args.foreign,
-                               args.limit, args.tile, args.margin, args.name)
+                               args.limit, args.tile, args.margin, args.name, land_path)
     previous = ""
     if os.path.exists(signature):
         with open(signature) as f:

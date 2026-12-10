@@ -18,7 +18,8 @@
 #   denmark      Danmarks Dybdemodel 50 m 2024, one GeoTIFF (depths positive, mean sea level) ~0.13 GB; not in the
 #                published regions: 50 m against EMODnet's 115 m is a small gain
 #   france       SHOM coastal DTMs 5-20 m, chart datum (PBMA), 11 zones as GeoTIFF; then EMODnet only in holes
-#                enclosed by SHOM and a Laplace fill to the coast in src/france/fill; needs emodnet and mask
+#                enclosed by SHOM and a Laplace fill to the coast in src/france/fill; needs emodnet and mask,
+#                and runs after uk because its fill is cut by the final uk_filled.vrt
 #   uk           UKHO ADMIRALTY seabed surveys: BAG or CSV point delivery, whichever is finer per survey, becomes a
 #                0.0002 degree GeoTIFF; with env UKHO_TOKEN (the Bearer token of a signed-in seabed.admiralty.co.uk
 #                session) the surveys of the index are downloaded, zips put into DIR/src/uk/incoming by hand are
@@ -309,64 +310,6 @@ if want denmark; then
 	if [ $DRY -eq 1 ]; then echo "$U" | report denmark
 	else fetch "$U" "$SRC/denmark/ddm_50m.dybde.tiff"; fi
 fi
-if want france; then
-	echo "== france"
-	B=https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup
-	# GROUP/PACKAGE of the SHOM coastal DTMs in chart datum (PBMA); the package names in their ISO metadata are
-	# sometimes wrong, these are the ones the download service lists
-	FR="MNT_COTIER_DETROIT_PDC_20m_TANDEM_PACK_DL/MNT_COTIER_DETROIT_PAS-DE-CALAIS_TANDEM_PBMA
-MNT_COTIER_MORBIHAN_TANDEM_20m_PBMA_4326_PACK_DL/MNT_COTIER_MORBIHAN_TANDEM_PBMA
-MNT_COTIER_GIRONDE_AMONT_20m_PACK_DL/MNT_COTIER_ESTUAIRE_GIRONDE_AMONT_HOMONIM_PBMA
-MNT_COTIER_GIRONDE_AVAL_20m_PACK_DL/MNT_COTIER_ESTUAIRE_GIRONDE_AVAL_HOMONIM_PBMA
-MNT_COTIER_ILE_DE_RE_5m_PBMA_PACK_DL/MNT_COTIER_ILE_DE_RE_HOMONIM_PBMA
-MNT_COTIER_PORT_SM_PAPI_SM_5m_PACK_DL/MNT_COTIER_PORT_SAINT-MALO_PAPI_PBMA
-MNT_COTIER_PORT_BSM_TANDEM_10m_PBMA_4326_PACK_DL/MNT_COTIER_PORT_BSM_TANDEM_PBMA
-MNT_COTIER_BAIE_SJL_TANDEM_20m_PACK_DL/MNT_COTIER_BAIE_SAINT_JEAN_DE_LUZ_TANDEM_PBMA
-MNT_COTIER_PERTUIS_HOMONIM_20m_PBMA_4326_PACK_DL/MNT_COTIER_PERTUIS_HOMONIM_PBMA
-MNT_COTIER_ARCACHON_HOMONIM_20m_PACK_DL/MNT_COTIER_ARCACHON_HOMONIM_PBMA
-MNT_COTIER_GNB_PAPI_SM_20m_PACK_DL/MNT_COTIER_GOLFE_NORMAND_BRETON_PAPI_PBMA"
-	if [ $DRY -eq 1 ]; then for gp in $FR; do echo "$B/${gp%%/*}/prepackage/${gp#*/}/file/${gp#*/}.7z"; done | report france
-	else
-		mkdir -p "$SRC/france"
-		for gp in $FR; do
-			pkg=${gp#*/}; tif="$SRC/france/$pkg.tif"
-			if [ -f "$tif" ]; then echo "ok $pkg.tif"; continue; fi
-			fetch "$B/${gp%%/*}/prepackage/$pkg/file/$pkg.7z" "$SRC/france/$pkg.7z"
-			# the ESRI ASCII grid: exact 0.0002 degree cells, but no CRS in the file (WGS84 per the metadata)
-			rm -rf "$SRC/france/$pkg.x"; mkdir -p "$SRC/france/$pkg.x"
-			if command -v 7z >/dev/null; then 7z x -bd -y -o"$SRC/france/$pkg.x" "$SRC/france/$pkg.7z" '*.asc' -r >/dev/null
-			else bsdtar -xf "$SRC/france/$pkg.7z" -C "$SRC/france/$pkg.x" --include '*.asc'; fi
-			asc=$(find "$SRC/france/$pkg.x" -name '*.asc' | head -1)
-			[ -n "$asc" ] || { echo "FAILED france: no .asc in $pkg.7z" >&2; exit 1; }
-			gdal_translate -q -a_srs EPSG:4326 -co COMPRESS=DEFLATE -co PREDICTOR=3 -co TILED=YES "$asc" "$tif.tmp.tif" \
-				&& mv "$tif.tmp.tif" "$tif" && rm -rf "$SRC/france/$pkg.x" "$SRC/france/$pkg.7z" && echo "ok $pkg.tif"
-		done
-		gdalbuildvrt -q -overwrite -resolution highest "$SRC/france/france.vrt" "$SRC"/france/*.tif
-		# EMODnet closes only holes enclosed by SHOM; the coastal strip is interpolated without an EMODnet band
-		FRANCE_COASTAL_FILL=${FRANCE_COASTAL_FILL:-6000}
-		POLY_DIR=${POLY_DIR:-/home/xmd5a/git/OsmAnd-misc/osm-planet/polygons/europe}
-		FRANCE_FOREIGN_POLYS=${FRANCE_FOREIGN_POLYS:-"$POLY_DIR/west-europe/belgium.poly $POLY_DIR/west-europe/netherlands.poly $POLY_DIR/south-europe/spain.poly"}
-		emodnet="$SRC/emodnet/emodnet_2024.vrt"
-		land="$OUT/mask/land_polygons.gpkg"
-		[ -f "$land" ] || land=$(find "$OUT/mask" -name 'land_polygons.shp' -print -quit 2>/dev/null)
-		for need in "$emodnet" $FRANCE_FOREIGN_POLYS; do
-			[ -e "$need" ] || { echo "FAILED france: $need not found (EMODnet and the neighbour polygons are required)" >&2; exit 1; }
-		done
-		[ -n "$land" ] || { echo "FAILED france: no land polygons in $OUT/mask (run --mask first)" >&2; exit 1; }
-		foreign_args=()
-		for p in $FRANCE_FOREIGN_POLYS; do foreign_args+=(--foreign "$p"); done
-		# great-britain.poly is deliberately not used: its Channel boundary also covers parts of the French coast.
-		# Mask the actual UK raster instead; build_depth_region.sh also cuts its polygons out of the depth areas.
-		exclude_args=()
-		if [ -f "$SRC/uk/uk_filled.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk_filled.vrt")
-		elif [ -f "$SRC/uk/uk.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk.vrt"); fi
-		python3 "$HERE/france_emodnet_fill.py" "$SRC/france/france.vrt" "$emodnet" "$SRC/france/fill" \
-			--land "$land" "${foreign_args[@]}" -j "$JOBS"
-		python3 "$HERE/uk_coastal_fill.py" "$SRC/france/fill/france_with_emodnet.vrt" "$SRC/france/fill" \
-			--land "$land" --land-clip "$SRC/france/fill/land_clip.gpkg" "${foreign_args[@]}" "${exclude_args[@]}" \
-			--limit "$FRANCE_COASTAL_FILL" --name france_filled -j "$JOBS"
-	fi
-fi
 if want uk; then
 	echo "== uk"
 	# UKHO ADMIRALTY seabed surveys. Both deliveries are used: the CSV point set when its spacing is at least as fine
@@ -380,8 +323,8 @@ if want uk; then
 	IRELAND_POLY=${IRELAND_POLY:-/home/xmd5a/git/OsmAnd-misc/osm-planet/polygons/europe/west-europe/ireland.poly}
 	# the neighbouring countries whose land lies in the UK grid: it is not the coast of this map,
 	# so it stays NaN and the coastal fill does not reach into their waters
-	POLY_DIR=${POLY_DIR:-/home/xmd5a/git/OsmAnd-misc/osm-planet/polygons/europe/west-europe}
-	UK_FOREIGN_POLYS=${UK_FOREIGN_POLYS:-"$POLY_DIR/france.poly $POLY_DIR/belgium.poly $POLY_DIR/netherlands.poly $POLY_DIR/ireland.poly"}
+	UK_POLY_DIR=${UK_POLY_DIR:-${POLY_DIR:-/home/xmd5a/git/OsmAnd-misc/osm-planet/polygons/europe/west-europe}}
+	UK_FOREIGN_POLYS=${UK_FOREIGN_POLYS:-"$UK_POLY_DIR/france.poly $UK_POLY_DIR/belgium.poly $UK_POLY_DIR/netherlands.poly $UK_POLY_DIR/ireland.poly"}
 	if [ $DRY -eq 1 ]; then
 		echo "uk           UKHO Seabed Mapping Service surveys (BAG or CSV points), then the EMODnet underlay, uk.vrt and the coastal fill"
 	else
@@ -432,6 +375,66 @@ if want uk; then
 			--emodnet "$emodnet" --bbox -8.7 49.8 2.0 60.9 \
 			--allowed "$SRC/uk/uk_home_water.gpkg" \
 			--out "$SRC/uk/emodnet_base.tif" --region "$SRC/uk/uk_emodnet_region.gpkg"
+	fi
+fi
+# France is cut by the UK fill, so it must run after the UK: a full UK download changes
+# uk_filled.vrt, and the French fill has to use the final raster.
+if want france; then
+	echo "== france"
+	B=https://services.data.shom.fr/INSPIRE/telechargement/prepackageGroup
+	# GROUP/PACKAGE of the SHOM coastal DTMs in chart datum (PBMA); the package names in their ISO metadata are
+	# sometimes wrong, these are the ones the download service lists
+	FR="MNT_COTIER_DETROIT_PDC_20m_TANDEM_PACK_DL/MNT_COTIER_DETROIT_PAS-DE-CALAIS_TANDEM_PBMA
+MNT_COTIER_MORBIHAN_TANDEM_20m_PBMA_4326_PACK_DL/MNT_COTIER_MORBIHAN_TANDEM_PBMA
+MNT_COTIER_GIRONDE_AMONT_20m_PACK_DL/MNT_COTIER_ESTUAIRE_GIRONDE_AMONT_HOMONIM_PBMA
+MNT_COTIER_GIRONDE_AVAL_20m_PACK_DL/MNT_COTIER_ESTUAIRE_GIRONDE_AVAL_HOMONIM_PBMA
+MNT_COTIER_ILE_DE_RE_5m_PBMA_PACK_DL/MNT_COTIER_ILE_DE_RE_HOMONIM_PBMA
+MNT_COTIER_PORT_SM_PAPI_SM_5m_PACK_DL/MNT_COTIER_PORT_SAINT-MALO_PAPI_PBMA
+MNT_COTIER_PORT_BSM_TANDEM_10m_PBMA_4326_PACK_DL/MNT_COTIER_PORT_BSM_TANDEM_PBMA
+MNT_COTIER_BAIE_SJL_TANDEM_20m_PACK_DL/MNT_COTIER_BAIE_SAINT_JEAN_DE_LUZ_TANDEM_PBMA
+MNT_COTIER_PERTUIS_HOMONIM_20m_PBMA_4326_PACK_DL/MNT_COTIER_PERTUIS_HOMONIM_PBMA
+MNT_COTIER_ARCACHON_HOMONIM_20m_PACK_DL/MNT_COTIER_ARCACHON_HOMONIM_PBMA
+MNT_COTIER_GNB_PAPI_SM_20m_PACK_DL/MNT_COTIER_GOLFE_NORMAND_BRETON_PAPI_PBMA"
+	if [ $DRY -eq 1 ]; then for gp in $FR; do echo "$B/${gp%%/*}/prepackage/${gp#*/}/file/${gp#*/}.7z"; done | report france
+	else
+		mkdir -p "$SRC/france"
+		for gp in $FR; do
+			pkg=${gp#*/}; tif="$SRC/france/$pkg.tif"
+			if [ -f "$tif" ]; then echo "ok $pkg.tif"; continue; fi
+			fetch "$B/${gp%%/*}/prepackage/$pkg/file/$pkg.7z" "$SRC/france/$pkg.7z"
+			# the ESRI ASCII grid: exact 0.0002 degree cells, but no CRS in the file (WGS84 per the metadata)
+			rm -rf "$SRC/france/$pkg.x"; mkdir -p "$SRC/france/$pkg.x"
+			if command -v 7z >/dev/null; then 7z x -bd -y -o"$SRC/france/$pkg.x" "$SRC/france/$pkg.7z" '*.asc' -r >/dev/null
+			else bsdtar -xf "$SRC/france/$pkg.7z" -C "$SRC/france/$pkg.x" --include '*.asc'; fi
+			asc=$(find "$SRC/france/$pkg.x" -name '*.asc' | head -1)
+			[ -n "$asc" ] || { echo "FAILED france: no .asc in $pkg.7z" >&2; exit 1; }
+			gdal_translate -q -a_srs EPSG:4326 -co COMPRESS=DEFLATE -co PREDICTOR=3 -co TILED=YES "$asc" "$tif.tmp.tif" \
+				&& mv "$tif.tmp.tif" "$tif" && rm -rf "$SRC/france/$pkg.x" "$SRC/france/$pkg.7z" && echo "ok $pkg.tif"
+		done
+		gdalbuildvrt -q -overwrite -resolution highest "$SRC/france/france.vrt" "$SRC"/france/*.tif
+		# EMODnet closes only holes enclosed by SHOM; the coastal strip is interpolated without an EMODnet band
+		FRANCE_COASTAL_FILL=${FRANCE_COASTAL_FILL:-6000}
+		FRANCE_POLY_DIR=${FRANCE_POLY_DIR:-/home/xmd5a/git/OsmAnd-misc/osm-planet/polygons/europe}
+		FRANCE_FOREIGN_POLYS=${FRANCE_FOREIGN_POLYS:-"$FRANCE_POLY_DIR/west-europe/belgium.poly $FRANCE_POLY_DIR/west-europe/netherlands.poly $FRANCE_POLY_DIR/south-europe/spain.poly"}
+		emodnet="$SRC/emodnet/emodnet_2024.vrt"
+		land="$OUT/mask/land_polygons.gpkg"
+		[ -f "$land" ] || land=$(find "$OUT/mask" -name 'land_polygons.shp' -print -quit 2>/dev/null)
+		for need in "$emodnet" $FRANCE_FOREIGN_POLYS; do
+			[ -e "$need" ] || { echo "FAILED france: $need not found (EMODnet and the neighbour polygons are required)" >&2; exit 1; }
+		done
+		[ -n "$land" ] || { echo "FAILED france: no land polygons in $OUT/mask (run --mask first)" >&2; exit 1; }
+		foreign_args=()
+		for p in $FRANCE_FOREIGN_POLYS; do foreign_args+=(--foreign "$p"); done
+		# great-britain.poly is deliberately not used: its Channel boundary also covers parts of the French coast.
+		# Mask the actual UK raster instead; build_depth_region.sh also cuts its polygons out of the depth areas.
+		exclude_args=()
+		if [ -f "$SRC/uk/uk_filled.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk_filled.vrt")
+		elif [ -f "$SRC/uk/uk.vrt" ]; then exclude_args=(--exclude-raster "$SRC/uk/uk.vrt"); fi
+		python3 "$HERE/france_emodnet_fill.py" "$SRC/france/france.vrt" "$emodnet" "$SRC/france/fill" \
+			--land "$land" "${foreign_args[@]}" -j "$JOBS"
+		python3 "$HERE/uk_coastal_fill.py" "$SRC/france/fill/france_with_emodnet.vrt" "$SRC/france/fill" \
+			--land "$land" --land-clip "$SRC/france/fill/land_clip.gpkg" "${foreign_args[@]}" "${exclude_args[@]}" \
+			--limit "$FRANCE_COASTAL_FILL" --name france_filled -j "$JOBS"
 	fi
 fi
 if want nz; then
