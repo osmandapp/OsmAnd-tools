@@ -3,6 +3,7 @@ package net.osmand.purchases;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Period;
 import java.util.Currency;
 import java.util.HashMap;
 import java.util.Map;
@@ -14,9 +15,11 @@ import org.apache.commons.logging.Log;
 import com.google.api.client.util.DateTime;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
+import com.google.api.services.androidpublisher.model.BasePlan;
 import com.google.api.services.androidpublisher.model.Money;
 import com.google.api.services.androidpublisher.model.OfferDetails;
 import com.google.api.services.androidpublisher.model.RegionalSubscriptionOfferPhaseConfig;
+import com.google.api.services.androidpublisher.model.Subscription;
 import com.google.api.services.androidpublisher.model.SubscriptionOffer;
 import com.google.api.services.androidpublisher.model.SubscriptionOfferPhase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseLineItem;
@@ -32,6 +35,7 @@ public class GoogleIAPHelper {
 
 	private final AndroidPublisher publisher;
 	private final Map<String, SubscriptionOffer> offers = new HashMap<>();
+	private final Map<String, Subscription> products = new HashMap<>();
 
 	public GoogleIAPHelper(AndroidPublisher publisher) {
 		this.publisher = publisher;
@@ -44,7 +48,11 @@ public class GoogleIAPHelper {
 	@Nullable
 	public SubscriptionPurchase getSubscriptionPurchase(SubscriptionPurchaseV2 subscription, String sku) {
 		SubscriptionPurchaseLineItem item = getLineItem(subscription, sku);
-		return item != null ? toSubscriptionPurchase(subscription, item, getOffer(sku, item)) : null;
+		if (item == null) {
+			return null;
+		}
+		SubscriptionOffer offer = getOffer(sku, item);
+		return toSubscriptionPurchase(subscription, item, offer, offer != null ? getBillingPeriod(sku, offer.getBasePlanId()) : null);
 	}
 
 	@Nullable
@@ -55,7 +63,7 @@ public class GoogleIAPHelper {
 
 	// API v1 fields from API v2: https://developer.android.com/google/play/billing/play-developer-apis-deprecations
 	static SubscriptionPurchase toSubscriptionPurchase(SubscriptionPurchaseV2 subscription, SubscriptionPurchaseLineItem item,
-	                                                   SubscriptionOffer offer) {
+	                                                   SubscriptionOffer offer, String billingPeriod) {
 		AutoRenewingPlan plan = item.getAutoRenewingPlan();
 		Money price = plan != null ? plan.getRecurringPrice() : null;
 		return new SubscriptionPurchase()
@@ -66,7 +74,7 @@ public class GoogleIAPHelper {
 				.setPaymentState(getPaymentState(subscription.getSubscriptionState(), item))
 				.setPriceAmountMicros(price != null ? toMicros(price) : null)
 				.setPriceCurrencyCode(price != null ? price.getCurrencyCode() : null)
-				.setIntroductoryPriceInfo(getIntroductoryPriceInfo(offer, subscription.getRegionCode(), price));
+				.setIntroductoryPriceInfo(getIntroductoryPriceInfo(offer, subscription.getRegionCode(), price, billingPeriod));
 	}
 
 	@Nullable
@@ -81,9 +89,9 @@ public class GoogleIAPHelper {
 		return null;
 	}
 
-	// the intro price is the first paid phase of the offer: its own price or the base price with the discount
+	// the intro price is the first paid phase of the offer: its own price or the base price prorated over the phase with the discount
 	@Nullable
-	static IntroductoryPriceInfo getIntroductoryPriceInfo(SubscriptionOffer offer, String regionCode, Money basePrice) {
+	static IntroductoryPriceInfo getIntroductoryPriceInfo(SubscriptionOffer offer, String regionCode, Money basePrice, String billingPeriod) {
 		if (offer == null || offer.getPhases() == null || basePrice == null) {
 			return null;
 		}
@@ -97,10 +105,14 @@ public class GoogleIAPHelper {
 			if (config.getPrice() != null) {
 				price = toDecimal(config.getPrice());
 				currency = config.getPrice().getCurrencyCode();
-			} else if (config.getRelativeDiscount() != null) {
-				price = toDecimal(basePrice).multiply(BigDecimal.ONE.subtract(BigDecimal.valueOf(config.getRelativeDiscount())));
-			} else if (config.getAbsoluteDiscount() != null) {
-				price = toDecimal(basePrice).subtract(toDecimal(config.getAbsoluteDiscount()));
+			} else if (config.getRelativeDiscount() != null || config.getAbsoluteDiscount() != null) {
+				BigDecimal proratedPrice = prorate(toDecimal(basePrice), phase.getDuration(), billingPeriod);
+				if (proratedPrice == null) {
+					return null;
+				}
+				price = config.getRelativeDiscount() != null
+						? proratedPrice.multiply(BigDecimal.ONE.subtract(BigDecimal.valueOf(config.getRelativeDiscount())))
+						: proratedPrice.subtract(toDecimal(config.getAbsoluteDiscount()));
 			} else {
 				return null;
 			}
@@ -131,6 +143,33 @@ public class GoogleIAPHelper {
 			offers.put(key, offer);
 		}
 		return offers.get(key);
+	}
+
+	@Nullable
+	private String getBillingPeriod(String sku, String basePlanId) {
+		if (!products.containsKey(sku)) {
+			Subscription product = null;
+			try {
+				product = publisher.monetization().subscriptions().get(getPackageName(sku), sku).execute();
+			} catch (IOException e) {
+				LOGGER.error(String.format("Error retrieving Google subscription %s: %s", sku, e.getMessage()), e);
+			}
+			products.put(sku, product);
+		}
+		Subscription product = products.get(sku);
+		if (product != null && product.getBasePlans() != null) {
+			for (BasePlan plan : product.getBasePlans()) {
+				if (Algorithms.objectEquals(plan.getBasePlanId(), basePlanId)) {
+					if (plan.getAutoRenewingBasePlanType() != null) {
+						return plan.getAutoRenewingBasePlanType().getBillingPeriodDuration();
+					}
+					if (plan.getInstallmentsBasePlanType() != null) {
+						return plan.getInstallmentsBasePlanType().getBillingPeriodDuration();
+					}
+				}
+			}
+		}
+		return null;
 	}
 
 	// API v1 paymentState: 0 payment pending, 1 payment received, 2 free trial, 3 deferred plan change
@@ -182,6 +221,28 @@ public class GoogleIAPHelper {
 		} catch (IllegalArgumentException e) {
 			return 2;
 		}
+	}
+
+	// Google does not say how days and weeks are prorated against months and years
+	@Nullable
+	private static BigDecimal prorate(BigDecimal basePrice, String phaseDuration, String billingPeriod) {
+		if (phaseDuration == null || billingPeriod == null) {
+			return null;
+		}
+		Period phase = Period.parse(phaseDuration);
+		Period billing = Period.parse(billingPeriod);
+		long phaseUnits;
+		long billingUnits;
+		if (phase.getDays() == 0 && billing.getDays() == 0) {
+			phaseUnits = phase.toTotalMonths();
+			billingUnits = billing.toTotalMonths();
+		} else if (phase.toTotalMonths() == 0 && billing.toTotalMonths() == 0) {
+			phaseUnits = phase.getDays();
+			billingUnits = billing.getDays();
+		} else {
+			return null;
+		}
+		return basePrice.multiply(BigDecimal.valueOf(phaseUnits)).divide(BigDecimal.valueOf(billingUnits), 10, RoundingMode.HALF_UP);
 	}
 
 	private static long toMicros(Money money) {
