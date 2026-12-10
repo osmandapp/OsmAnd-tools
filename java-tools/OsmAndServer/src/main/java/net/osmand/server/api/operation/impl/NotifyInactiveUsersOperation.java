@@ -96,6 +96,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	private final EmailSenderService emailSender;
 	private final ShareFileService shareFileService;
 	private final EmailRegistryService emailRegistry;
+	private final Object mailLock = new Object();
 
 	public NotifyInactiveUsersOperation(CloudUsersRepository usersRepository, CloudUserFilesRepository filesRepository,
 	                                    UserdataService userdataService, CloudUserDevicesRepository devicesRepository,
@@ -189,7 +190,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getUndeliveredEmails() : Set.of();
 			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), ctx,
 					cleanupUser -> catchUserError(cleanupUser.userid(), result,
-							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, result)));
+							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, ctx, result)));
 		}
 		if (test || ctx.isCancelled()) {
 			return false;
@@ -247,7 +248,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	}
 
 	private void checkListedUser(CleanupUser cleanupUser, Step step, LocalDate deletionDate, Set<String> blocked,
-	                             boolean test, Result result) {
+	                             boolean test, OperationContext ctx, Result result) {
 		InactiveUser inactive = recheck(cleanupUser, test, result);
 		if (inactive == null) {
 			return;
@@ -259,14 +260,21 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		} else if (test) {
 			result.mail.add(cleanupUser.category(), cleanupUser.userid());
 		} else {
-			sendMail(cleanupUser, inactive, step, deletionDate, result);
+			sendMail(cleanupUser, inactive, step, deletionDate, ctx, result);
 		}
 	}
 
 	private void sendMail(CleanupUser cleanupUser, InactiveUser inactive, Step step, LocalDate deletionDate,
-	                      Result result) {
-		if (!emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), cleanupUser.category(),
-				deletionDate)) {
+	                      OperationContext ctx, Result result) {
+		boolean sent;
+		synchronized (mailLock) {
+			if (ctx.isCancelled()) {
+				return;
+			}
+			sent = emailSender.sendCloudInactiveEmail(inactive.user().email, inactive.lang(), cleanupUser.category(),
+					deletionDate);
+		}
+		if (!sent) {
 			result.notMailed.add(cleanupUser.category(), cleanupUser.userid());
 			return;
 		}
