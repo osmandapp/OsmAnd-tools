@@ -81,7 +81,7 @@ public class IssuesController {
 
 	private static final Log LOGGER = LogFactory.getLog(IssuesController.class);
 
-	SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'");
+	private final SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
 	private static final String ISSUES_FOLDER = "servers/github_issues/issues";
 	private static final String CATEGORIES_FILE = "categories.parquet";
@@ -92,7 +92,7 @@ public class IssuesController {
 	private static final int MAX_CONTEXT_BYTES = 1_000_000;
 
 	private volatile List<IssueDto> issuesCache;
-	private volatile long lastCacheRefresh = 0;
+	private long lastCacheRefresh = 0;
 
 	private final HttpClient httpClient = HttpClient.newHttpClient();
 	private final ObjectMapper objectMapper = new ObjectMapper();
@@ -224,7 +224,7 @@ public class IssuesController {
 		return ResponseEntity.ok().headers(headers).body(new FileSystemResource(file));
 	}
 
-	private void refreshCache() throws IOException {
+	private synchronized void refreshCache() throws IOException {
 		if (issuesCache != null && (System.currentTimeMillis() - lastCacheRefresh) < CACHE_TTL_MS) {
 			return;
 		}
@@ -264,7 +264,7 @@ public class IssuesController {
 			}
 		}
 
-		issuesCache = mergedIssues;
+		issuesCache = List.copyOf(mergedIssues);
 		lastCacheRefresh = System.currentTimeMillis();
 	}
 
@@ -293,9 +293,14 @@ public class IssuesController {
 			@RequestParam(required = false, defaultValue = "desc") String sortOrder) {
 		try {
 			refreshCache();
-			List<IssueDto> filteredIssues = filterAndSortIssues(issuesCache, q, fields, includeExtended, state, repo,
-					project_statuses, exclude_project_statuses, archived, sortBy, sortOrder);
-			return ResponseEntity.ok(filteredIssues.stream().limit(limit).collect(Collectors.toList()));
+			Comparator<IssueDto> comp = issueComparator(sortBy, sortOrder);
+			List<IssueDto> results = filterIssues(issuesCache, q, fields, includeExtended, state, repo,
+					project_statuses, exclude_project_statuses, archived)
+					// 3. Initial sort of all issues
+					.sorted(comp)
+					.limit(limit)
+					.collect(Collectors.toList());
+			return ResponseEntity.ok(results);
 		} catch (IOException e) {
 			e.printStackTrace();
 			return ResponseEntity.status(500).build();
@@ -737,15 +742,9 @@ public class IssuesController {
 		return list;
 	}
 
-	/**
-	 * Filters and sorts a list of issues based on search criteria.
-	 */
-	private List<IssueDto> filterAndSortIssues(List<IssueDto> allIssues, String query, List<String> fields,
-			boolean includeExtended, String state, List<String> repos, List<String> project_statuses,
-			List<String> exclude_project_statuses, Boolean archived, String sortBy, String sortOrder) {
-
-		// 1. Create Sorter
+	private Comparator<IssueDto> issueComparator(String sortBy, String sortOrder) {
 		Function<IssueDto, Date> keyExtractor;
+		// 1. Create Sorter
 		switch (sortBy.toLowerCase()) {
 		case "created":
 			keyExtractor = issue -> issue.createdAt;
@@ -761,14 +760,13 @@ public class IssuesController {
 
 		Comparator<IssueDto> comparator = Comparator.comparing(keyExtractor,
 				Comparator.nullsLast(Comparator.naturalOrder()));
-		if ("desc".equalsIgnoreCase(sortOrder)) {
-			comparator = comparator.reversed();
-		}
+		return "desc".equalsIgnoreCase(sortOrder) ? comparator.reversed() : comparator;
+	}
 
-		// 2. Initial sort of all issues
-		allIssues.sort(comparator);
-
-		// 3. Apply filters sequentially
+	private Stream<IssueDto> filterIssues(List<IssueDto> allIssues, String query, List<String> fields,
+	                                      boolean includeExtended, String state, List<String> repos, List<String> project_statuses,
+	                                      List<String> exclude_project_statuses, Boolean archived) {
+		// 2. Apply filters sequentially
 		final List<IssueDto> repoFilteredIssues;
 		if (repos != null && !repos.isEmpty() && !repos.contains("all")) {
 			Set<String> repoSet = new HashSet<>(repos);
@@ -818,7 +816,7 @@ public class IssuesController {
 		}
 
 		if (query == null || query.trim().isEmpty()) {
-			return statusFilteredIssues;
+			return statusFilteredIssues.stream();
 		}
 
 		// 4. Parse search query for inclusion and exclusion terms
@@ -856,7 +854,7 @@ public class IssuesController {
 				}).collect(Collectors.toList());
 
 		if (includedQuotedTerms.isEmpty() && includedRegularTerms.isEmpty() && excludedTerms.isEmpty()) {
-			return statusFilteredIssues;
+			return statusFilteredIssues.stream();
 		}
 
 		return statusFilteredIssues.stream().filter(issue -> {
@@ -911,6 +909,6 @@ public class IssuesController {
 			}
 
 			return true;
-		}).collect(Collectors.toList());
+		});
 	}
 }
