@@ -30,7 +30,7 @@ public class GoogleIAPHelperTest {
 
 	private static SubscriptionPurchase map(String name, String sku) throws IOException {
 		SubscriptionPurchaseV2 subscription = read(name, SubscriptionPurchaseV2.class);
-		return GoogleIAPHelper.toSubscriptionPurchase(subscription, GoogleIAPHelper.getLineItem(subscription, sku), null);
+		return GoogleIAPHelper.toSubscriptionPurchase(subscription, GoogleIAPHelper.getLineItem(subscription, sku), null, null);
 	}
 
 	private static Money money(String currency, long units, int nanos) {
@@ -109,33 +109,33 @@ public class GoogleIAPHelperTest {
 		SubscriptionOffer offer = read("offer-introprice.json", SubscriptionOffer.class);
 		SubscriptionPurchaseV2 subscription = read("intro-price.json", SubscriptionPurchaseV2.class);
 		SubscriptionPurchaseLineItem item = GoogleIAPHelper.getLineItem(subscription, "osmand_maps_annual_free_v1");
-		IntroductoryPriceInfo fr = GoogleIAPHelper.toSubscriptionPurchase(subscription, item, offer).getIntroductoryPriceInfo();
+		IntroductoryPriceInfo fr = GoogleIAPHelper.toSubscriptionPurchase(subscription, item, offer, "P1Y").getIntroductoryPriceInfo();
 		assertEquals("14.99 with 50% off, rounded half up", Long.valueOf(7500000L), fr.getIntroductoryPriceAmountMicros());
 		assertEquals("EUR", fr.getIntroductoryPriceCurrencyCode());
 		assertEquals(Integer.valueOf(1), fr.getIntroductoryPriceCycles());
 		assertEquals("P12M", fr.getIntroductoryPricePeriod());
-		IntroductoryPriceInfo it = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "IT", money("EUR", 9, 990000000));
+		IntroductoryPriceInfo it = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "IT", money("EUR", 9, 990000000), "P1Y");
 		assertEquals("9.99 with 50% off, rounded half up", Long.valueOf(5000000L), it.getIntroductoryPriceAmountMicros());
 	}
 
 	@Test
 	public void introPriceIsRoundedToCurrencyDigits() throws IOException {
 		SubscriptionOffer offer = read("offer-introprice.json", SubscriptionOffer.class);
-		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "FR", money("JPY", 1499, 0));
+		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "FR", money("JPY", 1499, 0), "P1Y");
 		assertEquals("yen has no fraction digits", Long.valueOf(750000000L), info.getIntroductoryPriceAmountMicros());
 	}
 
 	@Test
 	public void unknownCurrencyHasTwoFractionDigits() throws IOException {
 		SubscriptionOffer offer = read("offer-introprice.json", SubscriptionOffer.class);
-		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "FR", money("XYZ", 9, 990000000));
+		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "FR", money("XYZ", 9, 990000000), "P1Y");
 		assertEquals(Long.valueOf(5000000L), info.getIntroductoryPriceAmountMicros());
 	}
 
 	@Test
 	public void regionWithoutConfigHasNoIntroPrice() throws IOException {
 		SubscriptionOffer offer = read("offer-introprice.json", SubscriptionOffer.class);
-		assertNull(GoogleIAPHelper.getIntroductoryPriceInfo(offer, "US", money("USD", 5, 990000000)));
+		assertNull(GoogleIAPHelper.getIntroductoryPriceInfo(offer, "US", money("USD", 5, 990000000), "P1Y"));
 	}
 
 	// offers below are built from the API schema, OsmAnd offers use relativeDiscount only
@@ -147,7 +147,7 @@ public class GoogleIAPHelperTest {
 	public void introPriceFromPhasePrice() throws IOException {
 		SubscriptionOffer offer = offer("{\"duration\":\"P1M\",\"recurrenceCount\":3,\"regionalConfigs\":[{\"regionCode\":\"DE\","
 				+ "\"price\":{\"currencyCode\":\"EUR\",\"units\":\"1\",\"nanos\":990000000}}]}");
-		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "DE", money("EUR", 5, 990000000));
+		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "DE", money("EUR", 5, 990000000), "P1Y");
 		assertEquals(Long.valueOf(1990000L), info.getIntroductoryPriceAmountMicros());
 		assertEquals(Integer.valueOf(3), info.getIntroductoryPriceCycles());
 		assertEquals("P1M", info.getIntroductoryPricePeriod());
@@ -157,7 +157,7 @@ public class GoogleIAPHelperTest {
 	public void introPriceFromAbsoluteDiscount() throws IOException {
 		SubscriptionOffer offer = offer("{\"duration\":\"P1Y\",\"recurrenceCount\":1,\"regionalConfigs\":[{\"regionCode\":\"DE\","
 				+ "\"absoluteDiscount\":{\"currencyCode\":\"EUR\",\"units\":\"2\"}}]}");
-		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "DE", money("EUR", 9, 990000000));
+		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer, "DE", money("EUR", 9, 990000000), "P1Y");
 		assertEquals(Long.valueOf(7990000L), info.getIntroductoryPriceAmountMicros());
 	}
 
@@ -165,10 +165,29 @@ public class GoogleIAPHelperTest {
 	public void freePhaseIsNotIntroPrice() throws IOException {
 		String free = "{\"duration\":\"P7D\",\"recurrenceCount\":1,\"regionalConfigs\":[{\"regionCode\":\"DE\",\"free\":{}}]}";
 		String discount = "{\"duration\":\"P1Y\",\"recurrenceCount\":1,\"regionalConfigs\":[{\"regionCode\":\"DE\",\"relativeDiscount\":0.5}]}";
-		assertNull(GoogleIAPHelper.getIntroductoryPriceInfo(offer(free), "DE", money("EUR", 9, 990000000)));
-		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer(free + "," + discount), "DE", money("EUR", 9, 990000000));
+		assertNull(GoogleIAPHelper.getIntroductoryPriceInfo(offer(free), "DE", money("EUR", 9, 990000000), "P1Y"));
+		IntroductoryPriceInfo info = GoogleIAPHelper.getIntroductoryPriceInfo(offer(free + "," + discount), "DE", money("EUR", 9, 990000000), "P1Y");
 		assertEquals("P1Y", info.getIntroductoryPricePeriod());
 		assertEquals(Long.valueOf(5000000L), info.getIntroductoryPriceAmountMicros());
+	}
+
+	// $12 a year with a 3-month phase, as in the Google offer reference
+	@Test
+	public void discountIsProratedOverPhase() throws IOException {
+		String quarter = "{\"duration\":\"P3M\",\"recurrenceCount\":1,\"regionalConfigs\":[{\"regionCode\":\"US\",";
+		SubscriptionOffer relative = offer(quarter + "\"relativeDiscount\":0.5}]}");
+		SubscriptionOffer absolute = offer(quarter + "\"absoluteDiscount\":{\"currencyCode\":\"USD\",\"units\":\"1\"}}]}");
+		assertEquals(Long.valueOf(1500000L), GoogleIAPHelper.getIntroductoryPriceInfo(relative, "US", money("USD", 12, 0), "P1Y")
+				.getIntroductoryPriceAmountMicros());
+		assertEquals(Long.valueOf(2000000L), GoogleIAPHelper.getIntroductoryPriceInfo(absolute, "US", money("USD", 12, 0), "P1Y")
+				.getIntroductoryPriceAmountMicros());
+	}
+
+	@Test
+	public void unknownProrationHasNoIntroPrice() throws IOException {
+		SubscriptionOffer weeks = offer("{\"duration\":\"P1W\",\"recurrenceCount\":4,\"regionalConfigs\":[{\"regionCode\":\"US\",\"relativeDiscount\":0.5}]}");
+		assertNull(GoogleIAPHelper.getIntroductoryPriceInfo(weeks, "US", money("USD", 5, 990000000), "P1M"));
+		assertNull("the base plan is not loaded", GoogleIAPHelper.getIntroductoryPriceInfo(weeks, "US", money("USD", 5, 990000000), null));
 	}
 
 	// no such OsmAnd subscriptions: the free trial follows the Google example, the others the API schema
@@ -189,5 +208,16 @@ public class GoogleIAPHelperTest {
 		SubscriptionPurchase p = map("paused.json", "osmand_pro_monthly_free_v1");
 		assertEquals(Integer.valueOf(1), p.getPaymentState());
 		assertTrue(p.getAutoRenewing());
+	}
+
+	@Test
+	public void prepaid() throws IOException {
+		SubscriptionPurchase p = map("prepaid.json", "osmand_pro_annual_free_v1");
+		assertNull(p.getPriceAmountMicros());
+		assertNull(p.getPriceCurrencyCode());
+		assertFalse(p.getAutoRenewing());
+		assertNull(p.getIntroductoryPriceInfo());
+		assertEquals(Integer.valueOf(1), p.getPaymentState());
+		assertEquals(Long.valueOf(1827655200000L), p.getExpiryTimeMillis());
 	}
 }

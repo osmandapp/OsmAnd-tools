@@ -195,9 +195,10 @@ public class UpdateSubscription {
 						+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, "
 						+ " price = ?, pricecurrency = ?, valid = ?, kind = ?, prevvalidpurchasetoken = null " + " WHERE orderid = ? and sku = ?";
 		} else {
-			// Google API v2 has no developer payload, the intro price is kept as written at the first check after the purchase
+			// Google API v2 has no developer payload and no price for a prepaid plan, so the stored price and the first intro price are kept
 			updQuery = "UPDATE supporters_device_sub SET "
-					+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, paymentstate = ?, price = ?, pricecurrency = ?, "
+					+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, paymentstate = ?, "
+					+ " price = COALESCE(?, price), pricecurrency = COALESCE(?, pricecurrency), "
 					+ " introprice = COALESCE(introprice, ?), intropricecurrency = COALESCE(intropricecurrency, ?), "
 					+ " introcycles = COALESCE(introcycles, ?), introcyclename = COALESCE(introcyclename, ?), "
 					+ " valid = ?, kind = ?, prevvalidpurchasetoken = null " + " WHERE orderid = ? and sku = ?";
@@ -978,8 +979,13 @@ public class UpdateSubscription {
 			} else {
 				updStat.setInt(ind++, subscription.getPaymentState());
 			}
-			updStat.setInt(ind++, (int) (subscription.getPriceAmountMicros() / 1000l));
-			updStat.setString(ind++, subscription.getPriceCurrencyCode());
+			if (subscription.getPriceAmountMicros() == null) {
+				updStat.setNull(ind++, Types.INTEGER);
+				updStat.setNull(ind++, Types.VARCHAR);
+			} else {
+				updStat.setInt(ind++, (int) (subscription.getPriceAmountMicros() / 1000l));
+				updStat.setString(ind++, subscription.getPriceCurrencyCode());
+			}
 			IntroductoryPriceInfo info = subscription.getIntroductoryPriceInfo();
 			if (info != null) {
 				updStat.setInt(ind++, (int) (info.getIntroductoryPriceAmountMicros() / 1000l));
