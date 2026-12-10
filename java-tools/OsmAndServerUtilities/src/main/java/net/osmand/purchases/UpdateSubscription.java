@@ -12,13 +12,18 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Period;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Date;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import org.apache.commons.logging.Log;
 import org.json.JSONException;
@@ -37,9 +42,17 @@ import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.jackson2.JacksonFactory;
 import com.google.api.client.util.store.FileDataStoreFactory;
 import com.google.api.services.androidpublisher.AndroidPublisher;
+import com.google.api.services.androidpublisher.model.BasePlan;
 import com.google.api.services.androidpublisher.model.ExternalAccountIdentifiers;
 import com.google.api.services.androidpublisher.model.InAppProduct;
 import com.google.api.services.androidpublisher.model.InappproductsListResponse;
+import com.google.api.services.androidpublisher.model.ListSubscriptionOffersResponse;
+import com.google.api.services.androidpublisher.model.ListSubscriptionsResponse;
+import com.google.api.services.androidpublisher.model.OtherRegionsSubscriptionOfferPhaseConfig;
+import com.google.api.services.androidpublisher.model.RegionalSubscriptionOfferPhaseConfig;
+import com.google.api.services.androidpublisher.model.Subscription;
+import com.google.api.services.androidpublisher.model.SubscriptionOffer;
+import com.google.api.services.androidpublisher.model.SubscriptionOfferPhase;
 import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 
@@ -700,6 +713,7 @@ public class UpdateSubscription {
 			throw new IllegalArgumentException("-testv2 needs -androidclientsecret");
 		}
 		GoogleIAPHelper googleIAPHelper = new GoogleIAPHelper(publisher);
+		Set<String> skusWithOtherPhaseDuration = printGooglePlansAndOffers();
 		Map<String, String> states = new LinkedHashMap<>();
 		states.put("active, auto-renewing", "valid = true and autorenewing = true and paymentstate = 1 and expiretime > now()");
 		states.put("free trial", "paymentstate = 2 and expiretime > now() - interval '60 days'");
@@ -713,6 +727,9 @@ public class UpdateSubscription {
 		states.put("paused", "paymentstate = 1 and autorenewing = true and expiretime < now() and expiretime > now() - interval '60 days'");
 		states.put("gone", "kind = 'gone'");
 		states.put("invalid", "kind = 'invalid'");
+		for (String sku : skusWithOtherPhaseDuration) {
+			states.put("intro price, offer phase differs from the base plan: " + sku, "introprice is not null and sku = '" + sku + "'");
+		}
 		boolean autoCommit = conn.getAutoCommit();
 		// the driver reads rows by fetch size only outside autocommit, otherwise it loads the whole result
 		conn.setAutoCommit(false);
@@ -743,6 +760,95 @@ public class UpdateSubscription {
 		} finally {
 			conn.setAutoCommit(autoCommit);
 		}
+	}
+
+	// base plans and offers of both apps: prepaid plans, and discounted offer phases that differ from the billing period
+	private Set<String> printGooglePlansAndOffers() {
+		Set<String> skusWithOtherPhaseDuration = new TreeSet<>();
+		for (String packageName : new String[] {GOOGLE_PACKAGE_NAME_FREE, GOOGLE_PACKAGE_NAME}) {
+			Map<String, String> billingPeriods = new HashMap<>();
+			try {
+				String pageToken = null;
+				do {
+					ListSubscriptionsResponse page = publisher.monetization().subscriptions().list(packageName).setPageToken(pageToken).execute();
+					if (page.getSubscriptions() != null) {
+						for (Subscription product : page.getSubscriptions()) {
+							for (BasePlan plan : product.getBasePlans() != null ? product.getBasePlans() : new ArrayList<BasePlan>()) {
+								String type = "unknown type";
+								String period = null;
+								if (plan.getAutoRenewingBasePlanType() != null) {
+									type = "auto-renewing";
+									period = plan.getAutoRenewingBasePlanType().getBillingPeriodDuration();
+								} else if (plan.getPrepaidBasePlanType() != null) {
+									type = "PREPAID";
+									period = plan.getPrepaidBasePlanType().getBillingPeriodDuration();
+								} else if (plan.getInstallmentsBasePlanType() != null) {
+									type = "INSTALLMENTS";
+									period = plan.getInstallmentsBasePlanType().getBillingPeriodDuration();
+								}
+								billingPeriods.put(product.getProductId() + "/" + plan.getBasePlanId(), period);
+								System.out.println(String.format("Google base plan %s %s/%s: %s %s %s", packageName, product.getProductId(),
+										plan.getBasePlanId(), type, period, plan.getState()));
+							}
+						}
+					}
+					pageToken = page.getNextPageToken();
+				} while (pageToken != null);
+				do {
+					ListSubscriptionOffersResponse page = publisher.monetization().subscriptions().basePlans().offers()
+							.list(packageName, "-", "-").setPageToken(pageToken).execute();
+					if (page.getSubscriptionOffers() != null) {
+						for (SubscriptionOffer offer : page.getSubscriptionOffers()) {
+							String period = billingPeriods.get(offer.getProductId() + "/" + offer.getBasePlanId());
+							for (SubscriptionOfferPhase phase : offer.getPhases() != null ? offer.getPhases() : new ArrayList<SubscriptionOfferPhase>()) {
+								Map<String, Integer> kinds = getPhaseKinds(phase);
+								boolean discount = kinds.keySet().stream().anyMatch(k -> k.contains("Discount"));
+								boolean samePeriod = isSameDuration(phase.getDuration(), period);
+								if (discount && !samePeriod) {
+									skusWithOtherPhaseDuration.add(offer.getProductId());
+								}
+								System.out.println(String.format("Google offer %s %s/%s/%s %s: phase %s x%s on base plan %s %s%s", packageName,
+										offer.getProductId(), offer.getBasePlanId(), offer.getOfferId(), offer.getState(), phase.getDuration(),
+										phase.getRecurrenceCount(), period, kinds, discount && !samePeriod ? "   <-- phase differs from the base plan" : ""));
+							}
+						}
+					}
+					pageToken = page.getNextPageToken();
+				} while (pageToken != null);
+			} catch (IOException e) {
+				System.out.println(String.format("Google plans and offers of %s error: %s", packageName, e.getMessage()));
+			}
+		}
+		return skusWithOtherPhaseDuration;
+	}
+
+	private static Map<String, Integer> getPhaseKinds(SubscriptionOfferPhase phase) {
+		Map<String, Integer> kinds = new TreeMap<>();
+		if (phase.getRegionalConfigs() != null) {
+			for (RegionalSubscriptionOfferPhaseConfig config : phase.getRegionalConfigs()) {
+				String kind = config.getFree() != null ? "free" : config.getPrice() != null ? "price"
+						: config.getRelativeDiscount() != null ? "relativeDiscount " + config.getRelativeDiscount()
+						: config.getAbsoluteDiscount() != null ? "absoluteDiscount" : "none";
+				kinds.merge(kind, 1, Integer::sum);
+			}
+		}
+		OtherRegionsSubscriptionOfferPhaseConfig other = phase.getOtherRegionsConfig();
+		if (other != null) {
+			String kind = other.getFree() != null ? "free" : other.getOtherRegionsPrices() != null ? "price"
+					: other.getRelativeDiscount() != null ? "relativeDiscount " + other.getRelativeDiscount()
+					: other.getAbsoluteDiscounts() != null ? "absoluteDiscount" : "none";
+			kinds.merge("other regions " + kind, 1, Integer::sum);
+		}
+		return kinds;
+	}
+
+	private static boolean isSameDuration(String a, String b) {
+		if (a == null || b == null) {
+			return false;
+		}
+		Period pa = Period.parse(a);
+		Period pb = Period.parse(b);
+		return pa.toTotalMonths() == pb.toTotalMonths() && pa.getDays() == pb.getDays();
 	}
 
 	private void printGoogleApiV2Purchase(GoogleIAPHelper googleIAPHelper, String state, ResultSet rs) throws SQLException {
