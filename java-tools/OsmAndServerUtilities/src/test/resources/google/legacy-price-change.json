@@ -1,0 +1,24 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "acknowledgementState": "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+  "latestOrderId": "GPA.0000-0000-0000-00008..7",
+  "lineItems": [ {
+    "autoRenewingPlan": {
+      "autoRenewEnabled": true,
+      "priceChangeDetails": {
+        "newPrice": { "currencyCode": "BRL", "nanos": 990000000, "units": "24" },
+        "priceChangeMode": "PRICE_INCREASE",
+        "priceChangeState": "APPLIED"
+      },
+      "recurringPrice": { "currencyCode": "BRL", "nanos": 990000000, "units": "24" }
+    },
+    "expiryTime": "2027-01-01T10:00:00.456Z",
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00008..7",
+    "offerDetails": { "basePlanId": "p1y" },
+    "offerPhase": { "basePrice": { } },
+    "productId": "osm_live_subscription_annual_full_v2"
+  } ],
+  "regionCode": "BR",
+  "startTime": "2026-12-01T10:00:05.123Z",
+  "subscriptionState": "SUBSCRIPTION_STATE_ACTIVE"
+}

@@ -330,7 +330,7 @@ public class UpdateInAppPurchase {
         }
     }
 
-    private static String getHiddenOrderId(String orderId) {
+    static String getHiddenOrderId(String orderId) {
         return orderId != null ? (orderId.substring(0, Math.min(orderId.length(), 18)) + "...") : null;
     }
 
