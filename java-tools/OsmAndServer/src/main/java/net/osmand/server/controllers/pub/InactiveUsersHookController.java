@@ -54,7 +54,6 @@ public class InactiveUsersHookController {
 	@PostMapping(path = "/internal/notify-inactive-users/run")
 	public void run(@RequestHeader(value = TOKEN_HEADER, required = false) String key,
 			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_THREADS, required = false) Integer threads,
-			@RequestParam(value = NotifyInactiveUsersOperation.PARAM_MAIL_DELAY, required = false) Integer mailDelay,
 			HttpServletResponse response) throws IOException, InterruptedException {
 		response.setContentType(MediaType.TEXT_PLAIN_VALUE + ";charset=UTF-8");
 		if (token.isBlank() || !token.equals(key)) {
@@ -68,7 +67,7 @@ public class InactiveUsersHookController {
 		}
 		RunItem run;
 		try {
-			run = operationService.startRun(hookJob().id(), new RunRequest(runParams(threads, mailDelay)));
+			run = operationService.startRun(hookJob().id(), new RunRequest(runParams(threads)));
 		} catch (IllegalStateException e) {
 			String running = operationService.getRunningRun()
 					.map(r -> r.operationName() + " (run " + r.id() + ")").orElse("another operation");
@@ -117,15 +116,12 @@ public class InactiveUsersHookController {
 		return mapper.writeValueAsString(result);
 	}
 
-	private static Map<String, Object> runParams(Integer threads, Integer mailDelay) {
+	private static Map<String, Object> runParams(Integer threads) {
 		Map<String, Object> params = new HashMap<>();
 		params.put(NotifyInactiveUsersOperation.PARAM_TEST_RUN, false);
 		params.put(NotifyInactiveUsersOperation.PARAM_DELETE_UNDELIVERED, false);
 		if (threads != null) {
 			params.put(NotifyInactiveUsersOperation.PARAM_THREADS, threads);
-		}
-		if (mailDelay != null) {
-			params.put(NotifyInactiveUsersOperation.PARAM_MAIL_DELAY, mailDelay);
 		}
 		return params;
 	}
