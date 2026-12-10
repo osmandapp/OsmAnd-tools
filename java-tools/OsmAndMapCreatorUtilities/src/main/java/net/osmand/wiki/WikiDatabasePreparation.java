@@ -1258,6 +1258,7 @@ public class WikiDatabasePreparation {
 		String resultDB = "";
 		String wikipediaSqliteName = "";
 		String wikidataSqliteName = "";
+		String mappingDB = "";
 
 		for (String arg : args) {
 			String val = arg.substring(arg.indexOf("=") + 1);
@@ -1272,6 +1273,8 @@ public class WikiDatabasePreparation {
 				testArticleID = Long.parseLong(val);
 			} else if (arg.startsWith("--result_db=")) {
 				resultDB = val;
+			} else if (arg.startsWith("--mapping_db=")) {
+				mappingDB = val;
 			}
 		}
 
@@ -1350,10 +1353,14 @@ public class WikiDatabasePreparation {
 			break;
 		case "process-wikipedia":
 			log.info("Processing wikipedia...");
-			processWikipedia(wikipediaFolder, wikipediaSqliteName, lang, 0);
+			processWikipedia(wikipediaFolder, wikipediaSqliteName, mappingDB, lang, 0);
+			break;
+		case "merge-wikipedia":
+			// wiki_part_<lang>.sqlite written by process-wikipedia --mapping_db= in parallel, one per language
+			mergeWikipedia(wikipediaFolder, resultDB);
 			break;
 		case "test-wikipedia":
-			processWikipedia(wikipediaFolder, wikipediaSqliteName, lang, testArticleID);
+			processWikipedia(wikipediaFolder, wikipediaSqliteName, mappingDB, lang, testArticleID);
 			break;
 		case "test-wikidata":
 			wikidataDB = new File(wikidataSqliteName + ".test");
@@ -1611,17 +1618,42 @@ public class WikiDatabasePreparation {
 		}
 	}
 
-	public static void processWikipedia(final String wikipediaFolder, final String wikipediaSqliteFileName, String lang,
-			long testArticleId) throws ParserConfigurationException, SAXException, IOException, SQLException {
+	public static void processWikipedia(final String wikipediaFolder, final String wikipediaSqliteFileName,
+			String mappingDB, String lang, long testArticleId)
+			throws ParserConfigurationException, SAXException, IOException, SQLException {
 		File wikipediaSqlite = new File(wikipediaSqliteFileName);
 		String wikiFile = wikipediaFolder + lang + WIKI_ARTICLES_GZ;
 		SAXParser sx = SAXParserFactory.newInstance().newSAXParser();
 		FileProgressImplementation progress = new FileProgressImplementation("Read wikipedia file", new File(wikiFile));
 		InputStream streamFile = progress.openFileInputStream();
 		InputSource is = getInputSource(streamFile);
-		final WikipediaHandler handler = new WikipediaHandler(sx, progress, lang, wikipediaSqlite, testArticleId);
+		final WikipediaHandler handler = new WikipediaHandler(sx, progress, lang, wikipediaSqlite, mappingDB,
+				testArticleId);
 		sx.parse(is, handler);
 		handler.finish();
+	}
+
+	private static void mergeWikipedia(String folder, String resultDB) throws SQLException {
+		File[] parts = new File(folder).listFiles((dir, name) -> name.startsWith("wiki_part_") && name.endsWith(".sqlite"));
+		if (resultDB.isEmpty() || parts == null || parts.length == 0) {
+			throw new RuntimeException("--result_db= is not set or --dir= has no wiki_part_*.sqlite");
+		}
+		Connection conn = DBDialect.SQLITE.getDatabaseConnection(resultDB, log);
+		Statement st = conn.createStatement();
+		st.execute(
+				"CREATE TABLE IF NOT EXISTS wiki_content(id long, title text, lang text, shortDescription text, redirect text, zipContent blob)");
+		for (File part : parts) {
+			log.info("Merge " + part.getName());
+			st.execute("ATTACH DATABASE '" + part.getAbsolutePath() + "' AS part");
+			st.execute("DELETE FROM wiki_content WHERE lang IN (SELECT DISTINCT lang FROM part.wiki_content)");
+			st.execute("INSERT INTO wiki_content(id, title, lang, shortDescription, redirect, zipContent) "
+					+ "SELECT id, title, lang, shortDescription, redirect, zipContent FROM part.wiki_content");
+			st.execute("DETACH DATABASE part");
+		}
+		st.execute("CREATE INDEX IF NOT EXISTS id_wiki_content ON wiki_content(id)");
+		st.execute("CREATE INDEX IF NOT EXISTS lang_title_wiki_content ON wiki_content (lang, title)");
+		st.close();
+		conn.close();
 	}
 
 	public static void processWikidata(File wikidataSqlite, final String wikidataFile,
@@ -1686,11 +1718,15 @@ public class WikiDatabasePreparation {
 		private long cid;
 
 		WikipediaHandler(SAXParser saxParser, FileProgressImplementation progIS, String lang, File wikipediaSqlite,
-				long testArticleId) throws SQLException {
+				String mappingDB, long testArticleId) throws SQLException {
 			this.lang = lang;
 			this.saxParser = saxParser;
 			this.progIS = progIS;
 			conn = dialect.getDatabaseConnection(wikipediaSqlite.getAbsolutePath(), log);
+			if (mappingDB != null && !mappingDB.isEmpty()) {
+				// wiki_mapping is read from a shared database, so that languages can run in parallel into own files
+				conn.createStatement().execute("ATTACH DATABASE '" + mappingDB + "' AS mapping");
+			}
 			log.info("Prepare wiki_content table");
 			conn.createStatement().execute(
 					"CREATE TABLE IF NOT EXISTS wiki_content(id long, title text, lang text, shortDescription text, redirect text, zipContent blob)");

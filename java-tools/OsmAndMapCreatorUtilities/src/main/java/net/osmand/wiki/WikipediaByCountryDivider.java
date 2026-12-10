@@ -10,9 +10,14 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -47,6 +52,7 @@ public class WikipediaByCountryDivider {
 		String database = "";
 		String wikiRankingDB = "";
 		String sqliteFileName;
+		int threads = 4;
 		
 		
 		String[] testLatLon = null; 
@@ -74,7 +80,9 @@ public class WikipediaByCountryDivider {
 				in.wikiRankingDB = val;
 			} else if (arg.startsWith("--country=")) {
                 in.country = val.toLowerCase();
-            }
+            } else if (arg.startsWith("--threads=")) {
+				in.threads = Integer.parseInt(val);
+			}
 		}
 
 		if (in.mode.isEmpty()) {
@@ -144,6 +152,10 @@ public class WikipediaByCountryDivider {
 			query = "SELECT DISTINCT regionName FROM wiki_region";
 		}
 		ResultSet rs = conn.createStatement().executeQuery(query);
+		// osm.gz files are written one by one from the database, obf files are generated in parallel
+		ExecutorService obfPool = Executors.newFixedThreadPool(Math.max(1, args.threads));
+		List<Future<?>> obfTasks = new ArrayList<>();
+		try {
 		while (rs.next()) {
 			String lcRegionName = rs.getString(1);
 			if(lcRegionName == null) {
@@ -185,7 +197,16 @@ public class WikipediaByCountryDivider {
 				generateOsmFile(conn, rs.getString(1), preferredLang, wikiRankingConn, osmGz, args);
 			}
 			obfFile.delete();
-			generateObf(osmGz, obfFile);
+			obfTasks.add(obfPool.submit(() -> {
+				generateObf(osmGz, obfFile);
+				return null;
+			}));
+		}
+		for (Future<?> task : obfTasks) {
+			task.get();
+		}
+		} finally {
+			obfPool.shutdownNow();
 		}
 		conn.close();
 		if (wikiRankingConn != null) {
@@ -358,9 +379,10 @@ public class WikipediaByCountryDivider {
 	}
 
 	private static void generateObf(File osmGz, File obf) throws IOException, SQLException, InterruptedException, XmlPullParserException {
-		// reduce memory footprint for single thread generation
-		// Remove it if it is called in multithread
-//		RTree.clearCache();
+		// own working dir per region: the temporary databases of IndexCreator have fixed names
+		File workDir = new File(obf.getParentFile(), obf.getName() + ".work");
+		Algorithms.removeAllFiles(workDir);
+		workDir.mkdirs();
 		IndexCreatorSettings settings = new IndexCreatorSettings();
 		settings.indexMap = false;
 		settings.indexAddress = false;
@@ -370,12 +392,15 @@ public class WikipediaByCountryDivider {
 		settings.poiZipLongStrings = true;
 		settings.wikiQrankFilter = true;
 		
-		IndexCreator creator = new IndexCreator(obf.getParentFile(), settings); //$NON-NLS-1$
-		new File(obf.getParentFile(), IndexCreator.TEMP_NODES_DB).delete();
+		IndexCreator creator = new IndexCreator(workDir, settings); //$NON-NLS-1$
 		creator.setMapFileName(obf.getName());
 		creator.generateIndexes(osmGz,
 				new ConsoleProgressImplementation(1), null, MapZooms.getDefault(),
 				new MapRenderingTypesEncoder(obf.getName()), log);
+		if (!new File(workDir, obf.getName()).renameTo(obf)) {
+			throw new IOException("Failed to move " + obf.getName() + " out of " + workDir);
+		}
+		Algorithms.removeAllFiles(workDir);
 
 
 	}
