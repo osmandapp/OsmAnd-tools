@@ -180,6 +180,9 @@ done
 JOBS=$(depth_cpu_clamp "$JOBS")
 SHORE_JOBS=$(depth_cpu_clamp "$SHORE_JOBS")
 depth_cpu_apply
+# The map creator is called from temporary working folders. Resolve it once here, before any
+# branch changes the directory; New-zealand_contours merges its sections inside the case below.
+if [ -n "$MAP_CREATOR" ]; then MAP_CREATOR=$(cd "$MAP_CREATOR" && pwd); fi
 if [ -n "$DATA" ]; then
 	EMODNET="$DATA/src/emodnet/emodnet_2024.vrt"; GEBCO="$DATA/src/gebco/gebco_2026.vrt"
 	GEBCO_TIERS="0.3:6-9 0.05:10-12 0.02:13-"; OVERVIEW_Z5_8="0.02:5-8"
@@ -637,7 +640,6 @@ if [ $KEEP -eq 1 ]; then
 	[ -n "$missing" ] || { echo "== ${BUILT[*]} exist, kept (no -k to rebuild)"; exit 0; }
 fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
-if [ -n "$MAP_CREATOR" ]; then MAP_CREATOR=$(cd "$MAP_CREATOR" && pwd); fi
 TMP="${DEPTH_TMP:-$DATA/tmp}/$NAME.tmp"; rm -rf "$TMP"; mkdir -p "$TMP"
 # a Python segfault inside GDAL prints the Python stack
 export PYTHONFAULTHANDLER=1
