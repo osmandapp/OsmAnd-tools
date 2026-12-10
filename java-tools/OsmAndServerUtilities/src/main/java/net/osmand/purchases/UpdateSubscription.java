@@ -37,8 +37,7 @@ import com.google.api.client.util.store.FileDataStoreFactory;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.InAppProduct;
 import com.google.api.services.androidpublisher.model.InappproductsListResponse;
-import com.google.api.services.androidpublisher.model.IntroductoryPriceInfo;
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
+import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 
 import net.osmand.PlatformUtil;
@@ -48,6 +47,7 @@ import net.osmand.purchases.HuaweiIAPHelper.HuaweiJsonResponseException;
 import net.osmand.purchases.HuaweiIAPHelper.HuaweiSubscription;
 import net.osmand.purchases.ReceiptValidationHelper.InAppReceipt;
 import net.osmand.purchases.ReceiptValidationHelper.ReceiptResult;
+import net.osmand.purchases.SubscriptionPurchase.IntroductoryPriceInfo;
 import net.osmand.util.Algorithms;
 
 import static net.osmand.purchases.FastSpringHelper.FastSpringSubscription;
@@ -191,10 +191,12 @@ public class UpdateSubscription {
 						+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, "
 						+ " price = ?, pricecurrency = ?, valid = ?, kind = ?, prevvalidpurchasetoken = null " + " WHERE orderid = ? and sku = ?";
 		} else {
+			// Google API v2 has no developer payload and no price for a prepaid plan, so the stored price and the first intro price are kept
 			updQuery = "UPDATE supporters_device_sub SET "
-					+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, "
-					+ " paymentstate = ?, payload = ?, "
-					+ " price = ?, pricecurrency = ?, introprice = ?, intropricecurrency = ?, introcycles = ? , introcyclename = ?, "
+					+ " checktime = ?, starttime = ?, expiretime = ?, autorenewing = ?, paymentstate = ?, "
+					+ " price = COALESCE(?, price), pricecurrency = COALESCE(?, pricecurrency), "
+					+ " introprice = COALESCE(introprice, ?), intropricecurrency = COALESCE(intropricecurrency, ?), "
+					+ " introcycles = COALESCE(introcycles, ?), introcyclename = COALESCE(introcyclename, ?), "
 					+ " valid = ?, kind = ?, prevvalidpurchasetoken = null " + " WHERE orderid = ? and sku = ?";
 		}
 	}
@@ -265,7 +267,7 @@ public class UpdateSubscription {
 
 		HuaweiIAPHelper huaweiIAPHelper = null;
 		AmazonIAPHelper amazonIAPHelper = null;
-		AndroidPublisher.Purchases purchases = publisher != null ? publisher.purchases() : null;
+		GoogleIAPHelper googleIAPHelper = publisher != null ? new GoogleIAPHelper(publisher) : null;
 		ReceiptValidationHelper receiptValidationHelper = SubscriptionType.IOS == subType ? new ReceiptValidationHelper() : null;
 		while (rs.next()) {
 			String purchaseToken = rs.getString("purchaseToken");
@@ -333,7 +335,7 @@ public class UpdateSubscription {
 					sub = processAmazonSubscription(amazonIAPHelper, purchaseToken, sku, orderId,
 							regTime, startTime, expireTime, currentTime, autoRenewing, pms);
 				} else if (subType == SubscriptionType.ANDROID) {
-					sub = processAndroidSubscription(purchases, purchaseToken, sku, orderId,
+					sub = processAndroidSubscription(googleIAPHelper, purchaseToken, sku, orderId,
 							regTime, startTime, expireTime, currentTime, autoRenewing, pms);
 				} else if (subType == SubscriptionType.FASTSPRING) {
 					sub = processFastSpringSubscription(sku, orderId, startTime, expireTime, currentTime, autoRenewing, pms);
@@ -615,19 +617,21 @@ public class UpdateSubscription {
 		return subscriptionPurchase;
 	}
 
-	private SubscriptionPurchase processAndroidSubscription(AndroidPublisher.Purchases purchases, String purchaseToken, String sku, String orderId,
+	private SubscriptionPurchase processAndroidSubscription(GoogleIAPHelper googleIAPHelper, String purchaseToken, String sku, String orderId,
 			Timestamp regTime, Timestamp startTime, Timestamp expireTime, long currentTime, Boolean autoRenewing, UpdateParams pms) throws SQLException, SubscriptionUpdateException {
 		SubscriptionPurchase subscription = null;
 		String reason = "";
 		String kind = null;
+		boolean invalid = false;
 		try {
-			if (sku.startsWith("osm_free") || sku.contains("_free_")) {
-				subscription = purchases.subscriptions().get(GOOGLE_PACKAGE_NAME_FREE, sku, purchaseToken).execute();
-			} else {
-				subscription = purchases.subscriptions().get(GOOGLE_PACKAGE_NAME, sku, purchaseToken).execute();
-			}
+			SubscriptionPurchaseV2 googleSubscription = googleIAPHelper.getSubscription(sku, purchaseToken);
 			if (pms.verbose) {
-				System.out.println("Result: " + subscription.toPrettyString());
+				System.out.println("Result: " + googleSubscription.toPrettyString());
+			}
+			subscription = googleIAPHelper.getSubscriptionPurchase(googleSubscription, sku);
+			if (subscription == null) {
+				reason = " subscription is invalid - possibly fraud, the sku is missing in the Google subscription";
+				invalid = true;
 			}
 		} catch (IOException e) {
 			int errorCode = 0;
@@ -641,9 +645,7 @@ public class UpdateSubscription {
 			} else if (errorCode == 400 || (errorCode != 0 && !purchaseToken.contains(".AO"))) {
 				// a request that got no response from Google says nothing about the token
 				reason = String.format(" subscription is invalid - possibly fraud %s, %s (%s)", orderId, purchaseToken, e.getMessage());
-				if (regTime != null && currentTime - regTime.getTime() > MAX_WAITING_TIME_TO_MAKE_INVALID) {
-					kind = INVALID_STATE;
-				}
+				invalid = true;
 			} else if (errorCode == 410) {
 				kind = "gone";
 				reason = " user doesn't exist (" + e.getMessage() + ") ";
@@ -651,11 +653,17 @@ public class UpdateSubscription {
 				reason = " unknown reason (should be checked and fixed)! " + e.getMessage();
 			}
 		}
+		if (invalid && regTime != null && currentTime - regTime.getTime() > MAX_WAITING_TIME_TO_MAKE_INVALID) {
+			kind = INVALID_STATE;
+		}
 		if (subscription != null) {
-			String appStoreOrderId = simplifyOrderId(subscription.getOrderId());
-			if (!Algorithms.objectEquals(appStoreOrderId, orderId)) {
-				throw new IllegalStateException(
-						String.format("Order id '%s' != '%s' don't match", orderId, appStoreOrderId));
+			// absent until the first payment
+			if (subscription.getOrderId() != null) {
+				String appStoreOrderId = simplifyOrderId(subscription.getOrderId());
+				if (!Algorithms.objectEquals(appStoreOrderId, orderId)) {
+					throw new IllegalStateException(
+							String.format("Order id '%s' != '%s' don't match", orderId, appStoreOrderId));
+				}
 			}
 			updateSubscriptionDb(orderId, sku, startTime, expireTime, currentTime, subscription, pms);
 		} else if (kind != null) {
@@ -693,7 +701,7 @@ public class UpdateSubscription {
 			} else {
 				subscription = fsSub.toSubscriptionPurchase();
 				if (pms.verbose) {
-					LOGGER.info("Result: " + subscription.toPrettyString());
+					LOGGER.info("Result: " + subscription);
 				}
 			}
 		} catch (Exception e) {
@@ -811,9 +819,13 @@ public class UpdateSubscription {
 			} else {
 				updStat.setInt(ind++, subscription.getPaymentState());
 			}
-			updStat.setString(ind++, subscription.getDeveloperPayload());
-			updStat.setInt(ind++, (int) (subscription.getPriceAmountMicros() / 1000l));
-			updStat.setString(ind++, subscription.getPriceCurrencyCode());
+			if (subscription.getPriceAmountMicros() == null) {
+				updStat.setNull(ind++, Types.INTEGER);
+				updStat.setNull(ind++, Types.VARCHAR);
+			} else {
+				updStat.setInt(ind++, (int) (subscription.getPriceAmountMicros() / 1000l));
+				updStat.setString(ind++, subscription.getPriceCurrencyCode());
+			}
 			IntroductoryPriceInfo info = subscription.getIntroductoryPriceInfo();
 			if (info != null) {
 				updStat.setInt(ind++, (int) (info.getIntroductoryPriceAmountMicros() / 1000l));
@@ -912,13 +924,7 @@ public class UpdateSubscription {
 						" Period=" + p.getSubscriptionPeriod() + " Status=" + p.getStatus());
 			}
 			if(subscriptionId.length() > 0 && purchaseToken.length() > 0) {
-				AndroidPublisher.Purchases purchases = publisher.purchases();
-				SubscriptionPurchase subscription = purchases.subscriptions().get(GOOGLE_PACKAGE_NAME_FREE, subscriptionId, purchaseToken).execute();
-				System.out.println(subscription.getUnknownKeys());
-				System.out.println(subscription.getAutoRenewing());
-				System.out.println(subscription.getKind());
-				System.out.println(new Date(subscription.getExpiryTimeMillis()));
-				System.out.println(new Date(subscription.getStartTimeMillis()));
+				System.out.println(new GoogleIAPHelper(publisher).getSubscription(subscriptionId, purchaseToken).toPrettyString());
 			}
 		} catch (IOException e) {
 			e.printStackTrace();

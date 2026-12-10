@@ -1,6 +1,5 @@
 package net.osmand.purchases;
 
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import org.apache.commons.logging.Log;

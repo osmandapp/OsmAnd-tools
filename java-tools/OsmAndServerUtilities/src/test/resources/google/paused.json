@@ -1,0 +1,16 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "startTime": "2026-11-20T08:30:10.000Z",
+  "regionCode": "ES",
+  "subscriptionState": "SUBSCRIPTION_STATE_PAUSED",
+  "pausedStateContext": { "autoResumeTime": "2027-01-20T08:30:00.000Z" },
+  "lineItems": [ {
+    "productId": "osmand_pro_monthly_free_v1",
+    "expiryTime": "2026-12-20T08:30:00.000Z",
+    "autoRenewingPlan": {
+      "autoRenewEnabled": true,
+      "recurringPrice": { "currencyCode": "EUR", "nanos": 990000000, "units": "5" }
+    },
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00011..1"
+  } ]
+}

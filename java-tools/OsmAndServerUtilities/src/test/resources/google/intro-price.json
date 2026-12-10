@@ -1,0 +1,20 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "acknowledgementState": "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+  "externalAccountIdentifiers": { "obfuscatedExternalAccountId": "100007 200007" },
+  "latestOrderId": "GPA.0000-0000-0000-00007",
+  "lineItems": [ {
+    "autoRenewingPlan": {
+      "autoRenewEnabled": true,
+      "recurringPrice": { "currencyCode": "EUR", "nanos": 990000000, "units": "14" }
+    },
+    "expiryTime": "2027-11-26T07:22:04.741Z",
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00007",
+    "offerDetails": { "basePlanId": "p1y", "offerId": "introprice" },
+    "offerPhase": { "introductoryPrice": { } },
+    "productId": "osmand_maps_annual_free_v1"
+  } ],
+  "regionCode": "FR",
+  "startTime": "2026-11-26T07:23:19.191Z",
+  "subscriptionState": "SUBSCRIPTION_STATE_ACTIVE"
+}

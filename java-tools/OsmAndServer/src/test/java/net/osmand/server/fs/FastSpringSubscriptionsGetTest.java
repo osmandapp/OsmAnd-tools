@@ -13,10 +13,9 @@ import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.junit.MockitoJUnitRunner;
 
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
-
 import net.osmand.purchases.FastSpringHelper;
 import net.osmand.purchases.FastSpringHelper.FastSpringSubscription;
+import net.osmand.purchases.SubscriptionPurchase;
 import net.osmand.server.api.repo.DeviceSubscriptionsRepository;
 import net.osmand.server.api.repo.DeviceSubscriptionsRepository.SupporterDeviceSubscription;
 import net.osmand.server.api.services.UserSubscriptionService;
