@@ -190,4 +190,15 @@ public class GoogleIAPHelperTest {
 		assertEquals(Integer.valueOf(1), p.getPaymentState());
 		assertTrue(p.getAutoRenewing());
 	}
+
+	@Test
+	public void prepaid() throws IOException {
+		SubscriptionPurchase p = map("prepaid.json", "osmand_pro_annual_free_v1");
+		assertNull(p.getPriceAmountMicros());
+		assertNull(p.getPriceCurrencyCode());
+		assertFalse(p.getAutoRenewing());
+		assertNull(p.getIntroductoryPriceInfo());
+		assertEquals(Integer.valueOf(1), p.getPaymentState());
+		assertEquals(Long.valueOf(1827655200000L), p.getExpiryTimeMillis());
+	}
 }

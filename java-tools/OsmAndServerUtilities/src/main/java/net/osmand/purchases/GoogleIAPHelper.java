@@ -62,7 +62,7 @@ public class GoogleIAPHelper {
 				.setOrderId(item.getLatestSuccessfulOrderId())
 				.setStartTimeMillis(parseTime(subscription.getStartTime()))
 				.setExpiryTimeMillis(parseTime(item.getExpiryTime()))
-				.setAutoRenewing(plan != null ? Boolean.TRUE.equals(plan.getAutoRenewEnabled()) : null)
+				.setAutoRenewing(plan != null && Boolean.TRUE.equals(plan.getAutoRenewEnabled()))
 				.setPaymentState(getPaymentState(subscription.getSubscriptionState(), item))
 				.setPriceAmountMicros(price != null ? toMicros(price) : null)
 				.setPriceCurrencyCode(price != null ? price.getCurrencyCode() : null)
