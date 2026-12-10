@@ -467,8 +467,18 @@ public class SearchController {
 
 	@PostMapping(path = {"/get-poi-photos"}, produces = "application/json")
 	@ResponseBody
-	public ResponseEntity<String> getPoiPhotos(@RequestBody Map<String, String> tags) {
-		WikiHelper.WikiTagData wikiTagData = WikiHelper.INSTANCE.extractWikiTagData(tags);
+	public ResponseEntity<String> getPoiPhotos(@RequestBody Map<String, String> tags,
+	                                           @RequestHeader(value = "Accept-Language", required = false) String acceptLanguage) {
+		List<String> langs = new ArrayList<>();
+		if (!Algorithms.isEmpty(acceptLanguage)) {
+			try {
+				for (Locale.LanguageRange range : Locale.LanguageRange.parse(acceptLanguage)) {
+					langs.add(range.getRange());
+				}
+			} catch (IllegalArgumentException ignored) {
+			}
+		}
+		WikiHelper.WikiTagData wikiTagData = WikiHelper.INSTANCE.extractWikiTagData(tags, langs);
 
 		String wikidataId = wikiTagData.getWikidataId();
 		String wikiCategory = wikiTagData.getWikiCategory();
