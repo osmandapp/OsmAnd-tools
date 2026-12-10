@@ -34,6 +34,21 @@ public class WikiTemplateLeftoversTest {
 	}
 
 	@Test
+	public void citationUrlWithAmpersandIsNumbered() throws IOException, SQLException {
+		String html = html("es", "En 2022, tenía 926 habitantes.<ref>{{Cita web |url=https://www.ine.es/nomen2/"
+				+ "inicio_a.do?accion=busqueda&numPag=0 |título=Nomenclátor}}</ref> Fin.");
+		assertTrue(html, html.contains("habitantes.<a class=\"external autonumber\""));
+		assertTrue(html, html.contains(">[1]</a>"));
+		assertFalse(html, html.contains(">https://www.ine.es"));
+	}
+
+	@Test
+	public void labelledLinkWithAmpersandKeepsLabel() throws IOException, SQLException {
+		String html = html("en", "See [https://ned.ipac.caltech.edu/byname?objname=IC+310&hconst=73 NED entry].");
+		assertTrue(html, html.contains(">NED entry</a>"));
+	}
+
+	@Test
 	public void formatnumOfNestedTemplateLeavesNoBraces() throws IOException, SQLException {
 		String html = html("sv", "År 2020 hade Orival {{formatnum:{{Stat/Frankrike/Kommuner/WD|Befolkning}}}} invånare. "
 				+ "Det finns {{formatnum:1700}} studenter.");
