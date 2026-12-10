@@ -26,6 +26,7 @@ public class EmailSenderMain {
 
     private final static Logger LOGGER = Logger.getLogger(EmailSenderMain.class.getName());
     private static final int LIMIT_SENDGRID_API = 500; // probably paging is needed use "offset": ..
+    public static final String SENDGRID_SPAM_REPORTS = "suppression/spam_reports";
     private static SendGrid sendGridClient;
 
     private static class EmailParams {
@@ -43,6 +44,7 @@ public class EmailSenderMain {
 		String giveawaySeries;
 		boolean updateBlockList = false;
 		boolean bypassSendgridUnsubscribes = false;
+		boolean bypassSendgridSpamReports = false;
 		String unsubscribeFileName = null;
 		String userIdsFileName = null;
 		String userIds = null;
@@ -77,6 +79,8 @@ public class EmailSenderMain {
                 p.updateBlockList = true;
             } else if (arg.equals("--bypass-sendgrid-unsubscribes")) {
                 p.bypassSendgridUnsubscribes = true;
+            } else if (arg.equals("--bypass-sendgrid-spam-reports")) {
+                p.bypassSendgridSpamReports = true;
             } else if (arg.startsWith("--unsubscribe-from=")) {
 	            p.unsubscribeFileName = val;
             } else if (arg.startsWith("--user-ids-from=")) {
@@ -229,7 +233,7 @@ public class EmailSenderMain {
 
     private static void updateBlockList(Connection conn)  {
         String[] blockList = new String[] {"suppression/blocks", "suppression/bounces",
-                "suppression/spam_reports", "suppression/invalid_emails"};
+                SENDGRID_SPAM_REPORTS, "suppression/invalid_emails"};
         for (String blockGroup : blockList) {
         	int offset = 0;
         	boolean repeat = true;
@@ -262,8 +266,9 @@ public class EmailSenderMain {
         int batchSize = 0;
         int updated = 0;
         for (BlockedUser user : users) {
+            String reason = SENDGRID_SPAM_REPORTS.equals(blockGroup) || user.getReason() == null ? blockGroup : user.getReason();
             ps.setString(1, user.getEmail());
-            ps.setString(2, user.getReason());
+            ps.setString(2, reason);
             ps.setTimestamp(3, new Timestamp(System.currentTimeMillis()));
             ps.setString(4, user.getEmail());
             ps.addBatch();
@@ -458,6 +463,9 @@ public class EmailSenderMain {
 		if (p.bypassSendgridUnsubscribes && !p.runMode.equals("send_to_test_email_group")) {
 			throw new RuntimeException("--bypass-sendgrid-unsubscribes works only in test sending mode.");
 		}
+		if (p.bypassSendgridSpamReports && !p.runMode.equals("send_to_test_email_group")) {
+			throw new RuntimeException("--bypass-sendgrid-spam-reports works only in test sending mode.");
+		}
 	}
 
     private static Set<String> getUnsubscribedAndBlocked(Connection conn, String topic) throws SQLException {
@@ -518,6 +526,10 @@ public class EmailSenderMain {
 
 		if (p.bypassSendgridUnsubscribes) {
 			sender.bypassSendgridUnsubscribes();
+		}
+
+		if (p.bypassSendgridSpamReports) {
+			sender.bypassSendgridSpamReports();
 		}
 
 		if ("giveaway".equals(p.topic)) {
