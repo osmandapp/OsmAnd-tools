@@ -434,11 +434,16 @@ if [ -f "$FRFILL/france_filled.vrt" ] && [ -f "$SRC/uk/uk_filled.vrt" ]; then
 	v=$(python3 - "$SRC/uk/uk_filled.vrt" "$FRFILL/france_filled.vrt" <<'EOF' 2>/dev/null
 import math, sys
 import rasterio
-pts = [(1.32, 51.13), (1.32, 51.10)]
+# Dover land is NaN in both maps; the UK water south of it keeps its depth and France is cut
+pts = [(1.32, 51.13, "land"), (1.32, 51.10, "water")]
 with rasterio.open(sys.argv[1]) as uk, rasterio.open(sys.argv[2]) as france:
-    values = [(float(next(uk.sample([pt]))[0]), float(next(france.sample([pt]))[0])) for pt in pts]
-print("; ".join(f"UK={a:g}, France={b:g}" for a, b in values))
-sys.exit(0 if all(math.isfinite(a) and math.isnan(b) for a, b in values) else 1)
+    values = [(float(next(uk.sample([(lon, lat)]))[0]),
+               float(next(france.sample([(lon, lat)]))[0]), kind)
+              for lon, lat, kind in pts]
+print("; ".join(f"UK={a:g}, France={b:g} ({kind})" for a, b, kind in values))
+ok = all((math.isfinite(a) and math.isnan(b)) if kind == "water"
+         else (math.isnan(a) and math.isnan(b)) for a, b, kind in values)
+sys.exit(0 if ok else 1)
 EOF
 )
 	if [ $? -eq 0 ]; then ok "france: UK land and water at Dover are masked out ($v)"
