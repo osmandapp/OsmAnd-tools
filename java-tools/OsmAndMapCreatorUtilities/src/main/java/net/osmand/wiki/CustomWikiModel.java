@@ -155,6 +155,8 @@ public class CustomWikiModel extends WikiModel {
 	@Override
     public void appendExternalLink(String uriSchemeName, String link,
             String linkName, boolean withoutSquareBrackets) {
+        // [url] without a label comes with the unescaped url as its label: & would not match &#38; below
+        String rawLink = link;
         link = Utils.escapeXml(link, true, false, false);
         if (!uriSchemeName.equals("http") && !uriSchemeName.equals("https") 
         		&& !uriSchemeName.equals("ftp")) {
@@ -178,7 +180,7 @@ public class CustomWikiModel extends WikiModel {
             String trimmedText = linkName.trim();
             if (trimmedText.length() > 0) {
                 pushNode(aTagNode);
-                if (linkName.equals(link)
+                if (linkName.equals(link) || linkName.equals(rawLink)
                 // protocol-relative URLs also get auto-numbered if there is no
                 // real
                 // alias
