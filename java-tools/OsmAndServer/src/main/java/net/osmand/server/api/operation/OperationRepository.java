@@ -25,6 +25,9 @@ import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import static net.osmand.server.utils.SqliteRetry.retryWhileLocked;
+import static net.osmand.server.utils.SqliteRetry.update;
+
 @Repository
 public class OperationRepository {
 
@@ -62,15 +65,15 @@ public class OperationRepository {
 	}
 
 	public void markAllOperationsInvalid() {
-		jdbc.update("UPDATE operation SET valid = 0, updated_time = CURRENT_TIMESTAMP");
+		update(jdbc, "UPDATE operation SET valid = 0, updated_time = CURRENT_TIMESTAMP");
 	}
 
 	public void deleteOrphanOperations() {
-		jdbc.update("DELETE FROM operation WHERE valid = 0 AND class_name NOT IN (SELECT class_name FROM job)");
+		update(jdbc, "DELETE FROM operation WHERE valid = 0 AND class_name NOT IN (SELECT class_name FROM job)");
 	}
 
 	public void upsertOperation(String className, String name, String paramsJson, String resultType) {
-		jdbc.update("INSERT INTO operation(class_name, name, params_json, result_type, valid, updated_time) " +
+		update(jdbc, "INSERT INTO operation(class_name, name, params_json, result_type, valid, updated_time) " +
 				"VALUES (?, ?, ?, ?, 1, CURRENT_TIMESTAMP) " +
 				"ON CONFLICT(class_name) DO UPDATE SET name = excluded.name, " +
 				"params_json = excluded.params_json, result_type = excluded.result_type, valid = 1, " +
@@ -95,22 +98,22 @@ public class OperationRepository {
 	}
 
 	public JobItem createJob(String className, String name, String description, String labels, String paramsJson) {
-		long id = jdbc.queryForObject("INSERT INTO job(class_name, name, description, labels, params_json, " +
-				"created_time, updated_time) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
-				Long.class, className, name, description, labels, paramsJson);
+		long id = retryWhileLocked(() -> jdbc.queryForObject("INSERT INTO job(class_name, name, description, labels, " +
+				"params_json, created_time, updated_time) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) " +
+				"RETURNING id", Long.class, className, name, description, labels, paramsJson));
 		return getJob(id).orElseThrow();
 	}
 
 	public JobItem updateJob(long id, String className, String name, String description, String labels, String paramsJson) {
-		jdbc.update("UPDATE job SET class_name = ?, name = ?, description = ?, labels = ?, params_json = ?, " +
+		update(jdbc, "UPDATE job SET class_name = ?, name = ?, description = ?, labels = ?, params_json = ?, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				className, name, description, labels, paramsJson, id);
 		return getJob(id).orElseThrow();
 	}
 
 	public void deleteJob(long id) {
-		jdbc.update("DELETE FROM run WHERE job_id = ?", id);
-		jdbc.update("DELETE FROM job WHERE id = ?", id);
+		update(jdbc, "DELETE FROM run WHERE job_id = ?", id);
+		update(jdbc, "DELETE FROM job WHERE id = ?", id);
 	}
 
 	public List<RunItem> getRuns(Long jobId) {
@@ -125,58 +128,63 @@ public class OperationRepository {
 		return jdbc.query(RUN_SELECT + " WHERE r.id = ?", runMapper, id).stream().findFirst();
 	}
 
+	public Optional<RunItem> getLastRun(long jobId) {
+		return jdbc.query(RUN_SELECT + " WHERE r.job_id = ? ORDER BY r.created_time DESC LIMIT 1", runMapper, jobId)
+				.stream().findFirst();
+	}
+
 	public long insertRun(long jobId, String paramsJson) {
-		return jdbc.queryForObject("INSERT INTO run(job_id, status, params_json, elapsed_ms, created_time, " +
-				"updated_time) VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) RETURNING id",
-				Long.class, jobId, paramsJson);
+		return retryWhileLocked(() -> jdbc.queryForObject("INSERT INTO run(job_id, status, params_json, elapsed_ms, " +
+				"created_time, updated_time) VALUES (?, 'PENDING', ?, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) " +
+				"RETURNING id", Long.class, jobId, paramsJson));
 	}
 
 	public void markRunning(long runId) {
-		jdbc.update("UPDATE run SET status = 'RUNNING', started_time = CURRENT_TIMESTAMP, " +
+		update(jdbc, "UPDATE run SET status = 'RUNNING', started_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE id = ?", runId);
 	}
 
 	public void markSuccess(long runId, String resultJson, long elapsedMs) {
-		jdbc.update("UPDATE run SET status = 'SUCCESS', result_json = ?, elapsed_ms = ?, " +
+		update(jdbc, "UPDATE run SET status = 'SUCCESS', result_json = ?, elapsed_ms = ?, " +
 				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				compress(resultJson), elapsedMs, runId);
 	}
 
 	public void markFailed(long runId, String resultJson, String errorText, long elapsedMs) {
-		jdbc.update("UPDATE run SET status = 'FAILED', result_json = ?, error_text = ?, elapsed_ms = ?, " +
+		update(jdbc, "UPDATE run SET status = 'FAILED', result_json = ?, error_text = ?, elapsed_ms = ?, " +
 				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				compress(resultJson), errorText, elapsedMs, runId);
 	}
 
 	public void markCancelled(long runId, long elapsedMs) {
-		jdbc.update("UPDATE run SET status = 'CANCELLED', elapsed_ms = ?, finished_time = CURRENT_TIMESTAMP, " +
+		update(jdbc, "UPDATE run SET status = 'CANCELLED', elapsed_ms = ?, finished_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE id = ?", elapsedMs, runId);
 	}
 
 	public void markCancelled(long runId, String resultJson, long elapsedMs) {
-		jdbc.update("UPDATE run SET status = 'CANCELLED', result_json = ?, elapsed_ms = ?, " +
+		update(jdbc, "UPDATE run SET status = 'CANCELLED', result_json = ?, elapsed_ms = ?, " +
 				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				compress(resultJson), elapsedMs, runId);
 	}
 
 	public void saveProgressResult(long runId, String resultJson, long elapsedMs) {
-		jdbc.update("UPDATE run SET result_json = ?, elapsed_ms = ?, updated_time = CURRENT_TIMESTAMP " +
+		update(jdbc, "UPDATE run SET result_json = ?, elapsed_ms = ?, updated_time = CURRENT_TIMESTAMP " +
 				"WHERE id = ? AND status = 'RUNNING'", compress(resultJson), elapsedMs, runId);
 	}
 
 	public void failInterruptedRuns() {
-		jdbc.update("UPDATE run SET status = 'FAILED', error_text = 'Interrupted by a server restart', " +
+		update(jdbc, "UPDATE run SET status = 'FAILED', error_text = 'Interrupted by a server restart', " +
 				"finished_time = CURRENT_TIMESTAMP, updated_time = CURRENT_TIMESTAMP " +
 				"WHERE status IN ('PENDING', 'RUNNING')");
 	}
 
 	public void requestCancel(long runId) {
-		jdbc.update("UPDATE run SET status = 'CANCELLED', finished_time = COALESCE(finished_time, CURRENT_TIMESTAMP), " +
+		update(jdbc, "UPDATE run SET status = 'CANCELLED', finished_time = COALESCE(finished_time, CURRENT_TIMESTAMP), " +
 				"updated_time = CURRENT_TIMESTAMP WHERE id = ? AND status IN ('PENDING', 'RUNNING')", runId);
 	}
 
 	public void deleteRun(long runId) {
-		jdbc.update("DELETE FROM run WHERE id = ?", runId);
+		update(jdbc, "DELETE FROM run WHERE id = ?", runId);
 	}
 
 	private static final RowMapper<OperationItem> OPERATION_MAPPER = (rs, n) -> new OperationItem(

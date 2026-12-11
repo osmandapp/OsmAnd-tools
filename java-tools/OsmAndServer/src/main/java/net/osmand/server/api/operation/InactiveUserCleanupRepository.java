@@ -13,6 +13,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import static net.osmand.server.utils.SqliteRetry.retryWhileLocked;
+import static net.osmand.server.utils.SqliteRetry.update;
+
 /**
  * State for notify-inactive-users: the cycles with their deletion dates and every user taken into a cycle.
  */
@@ -56,27 +59,27 @@ public class InactiveUserCleanupRepository {
 	}
 
 	public synchronized void addToList(int userId, String category, int cycleId) {
-		jdbc.update("INSERT OR REPLACE INTO inactive_cleanup_user(userid, category, status, cycle_id) " +
+		update(jdbc, "INSERT OR REPLACE INTO inactive_cleanup_user(userid, category, status, cycle_id) " +
 				"VALUES (?, ?, ?, ?)", userId, category, STATUS_NOTIFIED, cycleId);
 	}
 
 	public synchronized void markMailSent(int userId, int mail) {
-		jdbc.update("UPDATE inactive_cleanup_user SET mails_sent = mails_sent + 1, last_mail = ?, " +
+		update(jdbc, "UPDATE inactive_cleanup_user SET mails_sent = mails_sent + 1, last_mail = ?, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", mail, userId);
 	}
 
 	public synchronized void markUndelivered(int userId) {
-		jdbc.update("UPDATE inactive_cleanup_user SET status = ?, undelivered_time = CURRENT_TIMESTAMP, " +
+		update(jdbc, "UPDATE inactive_cleanup_user SET status = ?, undelivered_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_UNDELIVERED, userId);
 	}
 
 	public synchronized void markDeleted(int userId) {
-		jdbc.update("UPDATE inactive_cleanup_user SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
+		update(jdbc, "UPDATE inactive_cleanup_user SET status = ?, deleted_time = CURRENT_TIMESTAMP, " +
 				"updated_time = CURRENT_TIMESTAMP WHERE userid = ?", STATUS_DELETED, userId);
 	}
 
 	public synchronized void delete(int userId) {
-		jdbc.update("DELETE FROM inactive_cleanup_user WHERE userid = ?", userId);
+		update(jdbc, "DELETE FROM inactive_cleanup_user WHERE userid = ?", userId);
 	}
 
 	public synchronized Optional<Cycle> findOpenCycle() {
@@ -85,18 +88,18 @@ public class InactiveUserCleanupRepository {
 	}
 
 	public synchronized Cycle createCycle(LocalDate deletionDate, String nextStep) {
-		int id = jdbc.queryForObject("INSERT INTO inactive_user_cycle(deletion_date, next_step) VALUES (?, ?) " +
-				"RETURNING id", Integer.class, deletionDate.toString(), nextStep);
+		int id = retryWhileLocked(() -> jdbc.queryForObject("INSERT INTO inactive_user_cycle(deletion_date, next_step) " +
+				"VALUES (?, ?) RETURNING id", Integer.class, deletionDate.toString(), nextStep));
 		return new Cycle(id, deletionDate, nextStep);
 	}
 
 	public synchronized void setNextStep(int cycleId, String nextStep) {
-		jdbc.update("UPDATE inactive_user_cycle SET next_step = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
+		update(jdbc, "UPDATE inactive_user_cycle SET next_step = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				nextStep, cycleId);
 	}
 
 	public synchronized void setDeletionDate(int cycleId, LocalDate deletionDate) {
-		jdbc.update("UPDATE inactive_user_cycle SET deletion_date = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
+		update(jdbc, "UPDATE inactive_user_cycle SET deletion_date = ?, updated_time = CURRENT_TIMESTAMP WHERE id = ?",
 				deletionDate.toString(), cycleId);
 	}
 

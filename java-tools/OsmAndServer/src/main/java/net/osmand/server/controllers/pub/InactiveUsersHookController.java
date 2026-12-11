@@ -4,9 +4,8 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.regex.Pattern;
+import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletResponse;
 
@@ -38,7 +37,6 @@ public class InactiveUsersHookController {
 	private static final String NGINX_BUFFERING_HEADER = "X-Accel-Buffering";
 	private static final String JOB_NAME = "inactive-users-hook";
 	private static final long PROGRESS_INTERVAL_MS = 20_000;
-	private static final Pattern ID_LIST = Pattern.compile("\\d+(,\\d+)*");
 
 	@Autowired
 	private OperationService operationService;
@@ -64,7 +62,13 @@ public class InactiveUsersHookController {
 		}
 		NextStep next = operation.nextStep();
 		if (!next.isDue()) {
-			reply(response, HttpStatus.OK, "SUCCESS nothing today, next step " + next.step() + " on " + next.date());
+			OutputStream out = response.getOutputStream();
+			Optional<RunItem> last = lastHookRun();
+			if (last.isPresent()) {
+				print(out, "Last run " + last.get().id() + " on " + last.get().createdTime().toLocalDate() + ":");
+				printResult(out, last.get());
+			}
+			print(out, "SUCCESS nothing today, next step " + next.step() + " on " + next.date());
 			return;
 		}
 		RunItem run;
@@ -94,14 +98,22 @@ public class InactiveUsersHookController {
 			print(out, "FAILED run " + run.id() + " was deleted");
 			return;
 		}
-		String summary = done.resultJson() == null ? null : summary(done.resultJson());
-		if (summary != null) {
-			print(out, summary);
+		printResult(out, done);
+	}
+
+	private void printResult(OutputStream out, RunItem run) throws IOException {
+		if (run.resultJson() != null) {
+			print(out, summary(run.resultJson()));
 		}
-		if (done.errorText() != null) {
-			print(out, done.errorText().lines().findFirst().orElse(""));
+		if (run.errorText() != null) {
+			print(out, run.errorText().lines().findFirst().orElse(""));
 		}
-		print(out, done.status() + " run " + done.id());
+		print(out, run.status() + " run " + run.id());
+	}
+
+	private Optional<RunItem> lastHookRun() {
+		return findHookJob(NotifyInactiveUsersOperation.class.getName())
+				.flatMap(job -> operationService.getLastRun(job.id()));
 	}
 
 	private String progress(long runId) {
@@ -113,8 +125,7 @@ public class InactiveUsersHookController {
 
 	private String summary(String resultJson) throws JsonProcessingException {
 		Map<String, Object> result = mapper.readValue(resultJson, new TypeReference<>() {});
-		result.values().removeIf(value -> value instanceof List<?>
-				|| value instanceof String s && ID_LIST.matcher(s).matches());
+		result.values().removeIf(value -> !(value instanceof Number || value instanceof Boolean));
 		return mapper.writeValueAsString(result);
 	}
 
@@ -140,10 +151,14 @@ public class InactiveUsersHookController {
 
 	private synchronized JobItem hookJob() {
 		String className = NotifyInactiveUsersOperation.class.getName();
-		return operationService.getJobs().stream()
-				.filter(job -> className.equals(job.className()) && JOB_NAME.equals(job.name()))
-				.findFirst()
+		return findHookJob(className)
 				.orElseGet(() -> operationService.createJob(new JobRequest(className, JOB_NAME,
 						"Started daily by the Jenkins webhook", JOB_NAME, Map.of())));
+	}
+
+	private Optional<JobItem> findHookJob(String className) {
+		return operationService.getJobs().stream()
+				.filter(job -> className.equals(job.className()) && JOB_NAME.equals(job.name()))
+				.findFirst();
 	}
 }
