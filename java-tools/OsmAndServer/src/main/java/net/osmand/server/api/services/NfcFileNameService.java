@@ -78,6 +78,17 @@ public class NfcFileNameService {
 		return getStoredName(userid, trackName, type).equals(trackName);
 	}
 
+	/** The .info of the track; null if it is the .info of the track's other form, which still has rows. */
+	@Nullable
+	public String getTrackInfoName(int userid, String trackName, String storedTrackName, String type) {
+		String infoName = getStoredName(userid, trackName + INFO_EXT, type);
+		String infoTrackName = UserdataService.removeInfoExt(infoName);
+		if (!infoTrackName.equals(storedTrackName) && filesRepository.existsByUseridAndNameAndType(userid, infoTrackName, type)) {
+			return null;
+		}
+		return infoName;
+	}
+
 	/** A non-NFC name is resolved and stored under the lock, so a parallel rename cannot add a second form. */
 	public <T> T upload(CloudUserDevice dev, boolean normalizeName, String name, String type, InternalZipFile zipfile,
 			UploadWriter<T> writer) throws IOException {

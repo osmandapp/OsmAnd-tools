@@ -1129,9 +1129,11 @@ public class UserdataService {
 			allVersions.put(file.id, file);
 		}
 		// GPX analysis is stored as a separate companion file and must not survive the source GPX.
-		if (FILE_TYPE_GPX.equals(fileType) && !fileName.endsWith(INFO_EXT)) {
+		String infoName = FILE_TYPE_GPX.equals(fileType) && !fileName.endsWith(INFO_EXT)
+				? nfcFileNameService.getTrackInfoName(userid, fileName, storedName, fileType) : null;
+		if (infoName != null) {
 			List<UserFile> infoVersions = filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(
-					userid, nfcFileNameService.getStoredName(userid, fileName + INFO_EXT, fileType), fileType);
+					userid, infoName, fileType);
 			for (UserFile file : infoVersions) {
 				allVersions.put(file.id, file);
 			}
