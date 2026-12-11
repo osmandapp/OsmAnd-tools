@@ -83,6 +83,8 @@ public class UpdateSubscription {
 	private static final long MAX_WAITING_TIME_TO_EXPIRE = 15 * DAY;
 	private static final long MAX_WAITING_TIME_TO_RENEW = 60 * DAY;
 	private static final long MAX_WAITING_TIME_TO_MAKE_INVALID = 3 * DAY;
+	// Google API v2 gives some subscriptions started before 2020 a start time years later than API v1
+	private static final Timestamp KEEP_STORED_START_TIME_BEFORE = Timestamp.valueOf("2020-01-01 00:00:00");
 
 	// a renewing subscription waits for payment up to 60 days: Google account hold (https://developer.android.com/google/play/billing/lifecycle/subscriptions),
 	// Apple billing retry (https://developer.apple.com/documentation/storekit/reducing-involuntary-subscriber-churn)
@@ -664,6 +666,9 @@ public class UpdateSubscription {
 					throw new IllegalStateException(
 							String.format("Order id '%s' != '%s' don't match", orderId, appStoreOrderId));
 				}
+			}
+			if (startTime != null && startTime.before(KEEP_STORED_START_TIME_BEFORE)) {
+				subscription.setStartTimeMillis(startTime.getTime());
 			}
 			updateSubscriptionDb(orderId, sku, startTime, expireTime, currentTime, subscription, pms);
 		} else if (kind != null) {
