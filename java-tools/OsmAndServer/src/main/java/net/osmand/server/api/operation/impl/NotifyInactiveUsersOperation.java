@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.springframework.stereotype.Component;
@@ -175,6 +176,7 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		}
 		result.steps.add(step.name());
 		result.deletionDate = deletionDate;
+		ctx.setProgress(0, 0, step + " preparing");
 		if (step == Step.COLLECT) {
 			Map<Integer, CleanupUser> cleanupUsers = new HashMap<>();
 			for (CleanupUser cleanupUser : cleanupRepository.findAll()) {
@@ -184,11 +186,14 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 					cleanupUsers.put(cleanupUser.userid(), cleanupUser);
 				}
 			}
-			forEachWithProgress(params, allUserIds(ctx), ctx, userId -> catchUserError(userId, result,
-					() -> collectUser(userId, cleanupUsers.get(userId), cycle.id(), test, result)));
+			forEachWithProgress(params, allUserIds(ctx), step + " %d/%d users · %d listed", result.listed::size, ctx,
+					userId -> catchUserError(userId, result,
+							() -> collectUser(userId, cleanupUsers.get(userId), cycle.id(), test, result)));
 		} else {
 			Set<String> blocked = step == Step.DELETE ? emailRegistry.getUndeliveredEmails() : Set.of();
-			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), ctx,
+			String progressFormat = step + " %d/%d listed users · %d " + (step.isMail() ? "emailed" : "deleted");
+			UserLists found = step.isMail() ? result.mail : result.delete;
+			forEachWithProgress(params, cleanupRepository.findListed(cycle.id()), progressFormat, found::size, ctx,
 					cleanupUser -> catchUserError(cleanupUser.userid(), result,
 							() -> checkListedUser(cleanupUser, step, deletionDate, blocked, test, ctx, result)));
 		}
@@ -203,13 +208,15 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 		return true;
 	}
 
-	private <T> void forEachWithProgress(Params params, List<T> items, OperationContext ctx, Consumer<T> action) {
+	private <T> void forEachWithProgress(Params params, List<T> items, String progressFormat, IntSupplier found,
+	                                     OperationContext ctx, Consumer<T> action) {
 		int total = items.size();
 		AtomicInteger done = new AtomicInteger();
-		ctx.setProgress(0, total);
+		ctx.setProgress(0, total, String.format(progressFormat, 0, total, found.getAsInt()));
 		forEach(clampThreads(params.threads()), items, ctx, item -> {
 			action.accept(item);
-			ctx.setProgress(done.incrementAndGet(), total);
+			int d = done.incrementAndGet();
+			ctx.setProgress(d, total, String.format(progressFormat, d, total, found.getAsInt()));
 		});
 	}
 
@@ -285,7 +292,8 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 	private void deleteUndelivered(Params params, OperationContext ctx, Result result) {
 		boolean test = isTest(params);
 		result.steps.add("DELETE_UNDELIVERED");
-		forEachWithProgress(params, cleanupRepository.findUndelivered(), ctx, cleanupUser ->
+		forEachWithProgress(params, cleanupRepository.findUndelivered(),
+				"DELETE_UNDELIVERED %d/%d undelivered users · %d deleted", result.delete::size, ctx, cleanupUser ->
 				catchUserError(cleanupUser.userid(), result, () -> {
 					InactiveUser inactive = recheck(cleanupUser, test, result);
 					if (inactive != null) {
