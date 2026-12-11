@@ -262,7 +262,14 @@ if [ -n "$DATA" ]; then
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$uk/emodnet_base.vrt" ] && [ -f "$uk/uk_filled.vrt" ]; then
-			coverage uk "--shrink 0" "$uk/emodnet_base.vrt" "$uk/uk_filled.vrt"
+			# the cells of the filled grid stop short of the intertidal zone (EMODnet holds the
+			# drying banks as land heights there), and the Europe shore fill then paints its coarse
+			# 0-2 m band over the detailed map (the Solway, 11.12.2026). The region contour is the
+			# area of the detailed data itself, gaps between the data and the shore included; that
+			# is what it is written for (depth_emodnet_base.py --region).
+			uk_src=("$uk/emodnet_base.vrt" "$uk/uk_filled.vrt")
+			[ -f "$uk/uk_emodnet_region.gpkg" ] && uk_src+=("$uk/uk_emodnet_region.gpkg")
+			coverage uk "--shrink 0" "${uk_src[@]}"
 		else
 			coverage uk "--shrink 0" "$uk/uk.vrt"
 		fi
@@ -501,6 +508,12 @@ if [ -n "$DATA" ]; then
 			for m in "$DATA/src/uk/uk_interp.vrt" "$DATA/src/uk/uk_filled_interp.vrt"; do
 				[ -f "$m" ] && INTERP="${INTERP:+$INTERP,}$m"
 			done
+			# Depth areas are the faces between the map's own 0/2/5/10 m lines and the water
+			# outline, not the cells of the grid: a band edge and its isobath share every vertex
+			# and the band reaches the OSM shore instead of stopping half a cell short of it.
+			# The 0 m line of the drying banks is traced from the raster (BAND_DRY) and the class
+			# of a face is checked against the raster median (BAND_CELL, BAND_SPLIT).
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10; DRY_MIN_AREA=1e-7
 			: "${RESAMPLING:=auto}"; : "${CELL:=0.0002}"; : "${LEVELS:=2,5,10,15,20,25,30,35,40,45,50,100,200}"; : "${SMOOTH_FROM:=5}"
 			: "${TIERS:=0.01:11-12 0.005:13 0.0025:14-}"; [ "$TILE" != 0 ] || TILE=1 ;;
 		Denmark_contours)
