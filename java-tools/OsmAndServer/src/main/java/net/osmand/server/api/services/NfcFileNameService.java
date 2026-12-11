@@ -100,6 +100,20 @@ public class NfcFileNameService {
 		return getNamesToDelete(dev.userid, name, getStoredName(dev.userid, name, type), type);
 	}
 
+	/** Another not deleted form of the name old Android deletes: it sees the forms as different files. */
+	@Nullable
+	public String getLiveFormToMergeInto(CloudUserDevice dev, boolean normalizeName, String name, String type) {
+		if (storesNfcName(dev, normalizeName) || !isLiveFile(dev.userid, name, type)) {
+			return null;
+		}
+		for (String form : getForms(name)) {
+			if (!form.equals(name) && isLiveFile(dev.userid, form, type)) {
+				return form;
+			}
+		}
+		return null;
+	}
+
 	/** Nothing if both names lead to one file; only the old form if they differ in form only. */
 	public List<String> getNamesToDeleteOnRename(int userid, String oldName, String newName, String type) {
 		String storedName = getStoredName(userid, oldName, type);

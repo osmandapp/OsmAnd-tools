@@ -58,6 +58,7 @@ public class FixNfcNamesOperationTest {
 	public void setUp() {
 		userdataService = new UserdataService();
 		filesRepository = mock(CloudUserFilesRepository.class);
+		ReflectionTestUtils.setField(userdataService, "filesRepository", filesRepository);
 		NfcFileNameService nfcFileNameService = new NfcFileNameService();
 		ReflectionTestUtils.setField(nfcFileNameService, "filesRepository", filesRepository);
 		ReflectionTestUtils.setField(nfcFileNameService, "transactionManager", mock(PlatformTransactionManager.class));

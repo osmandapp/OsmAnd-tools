@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -96,6 +97,21 @@ public class UserdataServiceNfcNameTest {
 	}
 
 	@Test
+	public void deleteFromOldAndroidMergesFormIntoOtherForm() {
+		UserFile nfdFile = bothFormsInCloud();
+		UserFile deletion = version(NFD_NAME, -1L);
+		UserFile olderFile = version(NFD_NAME, 10L);
+		when(filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, NFD_NAME, TYPE))
+				.thenReturn(List.of(nfdFile, deletion, olderFile));
+
+		service.deleteFile(NFD_NAME, TYPE, null, null, device("google"), false);
+
+		assertEquals(List.of(NFC_NAME, NFC_NAME, NFC_NAME), List.of(nfdFile.name, deletion.name, olderFile.name));
+		verify(filesRepository, never()).saveAndFlush(any());
+		verify(shareFileService).renameShareFile(NFD_NAME, NFC_NAME, 1);
+	}
+
+	@Test
 	public void deleteFromOldAndroidMarksSentNameWithoutOtherForm() {
 		service.deleteFile(NFD_NAME, TYPE, null, null, device("google"), false);
 
@@ -120,9 +136,13 @@ public class UserdataServiceNfcNameTest {
 		assertEquals(List.of(NFD_NAME, NFC_NAME), deletedNames());
 	}
 
-	private void bothFormsInCloud() {
+	private UserFile bothFormsInCloud() {
+		UserFile nfdFile = version(NFD_NAME, 10L);
 		when(filesRepository.existsByUseridAndNameAndType(1, NFD_NAME, TYPE)).thenReturn(true);
+		when(filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, NFD_NAME, TYPE)).thenReturn(nfdFile);
+		when(filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, NFD_NAME, TYPE)).thenReturn(List.of(nfdFile));
 		when(filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, NFC_NAME, TYPE)).thenReturn(version(NFC_NAME, 10L));
+		return nfdFile;
 	}
 
 	private static UserFile version(String name, long filesize) {

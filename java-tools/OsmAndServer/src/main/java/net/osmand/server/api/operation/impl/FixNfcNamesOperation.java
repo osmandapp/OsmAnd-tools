@@ -29,7 +29,6 @@ import net.osmand.server.api.services.ShareFileService;
 import net.osmand.server.api.services.StorageService;
 import net.osmand.server.api.services.UserdataService;
 import net.osmand.shared.util.KUnicode;
-import net.osmand.util.Algorithms;
 
 /** Renames Cloud file names to NFC. */
 @Component
@@ -193,20 +192,11 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 		filesRepository.deleteAll(staleDeletions);
 		for (UserFile v : versions) {
 			if (!staleDeletions.contains(v)) {
-				renameKeepingStorageKey(v, newName);
+				userdataService.renameKeepingStorageKey(v, newName);
 			}
 		}
 		shareFileService.renameShareFile(name, newName, file.userid);
 		return rename;
-	}
-
-	/** The storage key is built from the name, so the old key is saved before the rename. */
-	private void renameKeepingStorageKey(UserFile v, String newName) {
-		if (UserdataService.hasContent(v) && Algorithms.isEmpty(v.storagename)) {
-			v.storagename = userdataService.storageFileName(v);
-		}
-		v.name = newName;
-		filesRepository.save(v);
 	}
 
 	private List<UserFile> getVersions(UserFile file, String name) {

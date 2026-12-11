@@ -1043,10 +1043,28 @@ public class UserdataService {
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev,
                            boolean normalizeName) {
         nfcFileNameService.lockNames(dev.userid, name);
+        String mergeTarget = nfcFileNameService.getLiveFormToMergeInto(dev, normalizeName, name, type);
+        if (mergeTarget != null) {
+            // old iOS takes a file as deleted when any form is, so the dropped form joins the other one
+            for (UserFile v : filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(dev.userid, name, type)) {
+                renameKeepingStorageKey(v, mergeTarget);
+            }
+            shareFileService.renameShareFile(name, mergeTarget, dev.userid);
+            return;
+        }
         for (String fileName : nfcFileNameService.getNamesToDelete(dev, normalizeName, name, type)) {
             saveDeletionMarker(fileName, type, deviceId, clienttime, dev);
         }
     }
+
+	/** The storage key is built from the name, so the old key is saved before the rename. */
+	public void renameKeepingStorageKey(UserFile v, String newName) {
+		if (hasContent(v) && Algorithms.isEmpty(v.storagename)) {
+			v.storagename = storageFileName(v);
+		}
+		v.name = newName;
+		filesRepository.save(v);
+	}
 
 	@Transactional
     public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
