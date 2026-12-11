@@ -92,9 +92,12 @@ public class NfcFileNameService {
 		});
 	}
 
-	/** Stored name plus every other live form, so the deleted file does not come back. */
-	public List<String> getNamesToDelete(int userid, String name, String type) {
-		return getNamesToDelete(userid, name, getStoredName(userid, name, type), type);
+	/** Stored name plus every other not deleted form; only the sent name for old Android, which sees the forms as different files. */
+	public List<String> getNamesToDelete(CloudUserDevice dev, boolean normalizeName, String name, String type) {
+		if (!storesNfcName(dev, normalizeName)) {
+			return List.of(name);
+		}
+		return getNamesToDelete(dev.userid, name, getStoredName(dev.userid, name, type), type);
 	}
 
 	/** Nothing if both names lead to one file; only the old form if they differ in form only. */

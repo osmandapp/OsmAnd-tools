@@ -5,11 +5,14 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
+import java.util.Date;
+import java.util.List;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -84,12 +87,58 @@ public class UserdataServiceNfcNameTest {
 
 	@Test
 	public void deleteStoresNfcName() {
-		service.deleteFile(NFD_NAME, TYPE, null, null, device());
+		service.deleteFile(NFD_NAME, TYPE, null, null, device(), false);
 
 		ArgumentCaptor<UserFile> saved = ArgumentCaptor.forClass(UserFile.class);
 		verify(filesRepository).saveAndFlush(saved.capture());
 		assertEquals(NFC_NAME, saved.getValue().name);
 		verify(shareFileService).deleteShareFile(NFC_NAME, 1);
+	}
+
+	@Test
+	public void deleteFromOldAndroidMarksSentNameWithoutOtherForm() {
+		service.deleteFile(NFD_NAME, TYPE, null, null, device("google"), false);
+
+		assertEquals(List.of(NFD_NAME), deletedNames());
+	}
+
+	@Test
+	public void deleteFromFixedAndroidDeletesEveryForm() {
+		bothFormsInCloud();
+
+		service.deleteFile(NFD_NAME, TYPE, null, null, device("google"), true);
+
+		assertEquals(List.of(NFD_NAME, NFC_NAME), deletedNames());
+	}
+
+	@Test
+	public void deleteFromAppleWithoutFlagDeletesEveryForm() {
+		bothFormsInCloud();
+
+		service.deleteFile(NFD_NAME, TYPE, null, null, device(UserdataService.BRAND_DEVICE_APPLE), false);
+
+		assertEquals(List.of(NFD_NAME, NFC_NAME), deletedNames());
+	}
+
+	private void bothFormsInCloud() {
+		when(filesRepository.existsByUseridAndNameAndType(1, NFD_NAME, TYPE)).thenReturn(true);
+		when(filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, NFC_NAME, TYPE)).thenReturn(version(NFC_NAME, 10L));
+	}
+
+	private static UserFile version(String name, long filesize) {
+		UserFile file = new UserFile();
+		file.userid = 1;
+		file.type = TYPE;
+		file.name = name;
+		file.updatetime = new Date(10);
+		file.filesize = filesize;
+		return file;
+	}
+
+	private List<String> deletedNames() {
+		ArgumentCaptor<UserFile> saved = ArgumentCaptor.forClass(UserFile.class);
+		verify(filesRepository, atLeastOnce()).saveAndFlush(saved.capture());
+		return saved.getAllValues().stream().map(file -> file.name).toList();
 	}
 
 	private UserFile upload(CloudUserDevice dev) throws IOException {

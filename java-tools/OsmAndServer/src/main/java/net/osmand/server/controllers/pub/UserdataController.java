@@ -319,12 +319,13 @@ public class UserdataController {
 			@RequestParam(name = "type", required = true) String type,
 			@RequestParam(name = "deviceid", required = true) int deviceId,
 			@RequestParam(name = "accessToken", required = true) String accessToken,
-			@RequestParam(name = "clienttime", required = false) Long clienttime) throws IOException {
+			@RequestParam(name = "clienttime", required = false) Long clienttime,
+			@RequestParam(name = "normalizeName", required = false, defaultValue = "false") boolean normalizeName) throws IOException {
 		CloudUserDevice dev = checkToken(deviceId, accessToken);
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
-		userdataService.deleteFile(name, type, deviceId, clienttime, dev);
+		userdataService.deleteFile(name, type, deviceId, clienttime, dev, normalizeName);
 		return userdataService.ok();
 	}
 

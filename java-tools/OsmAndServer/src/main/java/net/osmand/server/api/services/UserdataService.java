@@ -1040,9 +1040,10 @@ public class UserdataService {
 	}
 
 	@Transactional
-    public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
+    public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev,
+                           boolean normalizeName) {
         nfcFileNameService.lockNames(dev.userid, name);
-        for (String fileName : nfcFileNameService.getNamesToDelete(dev.userid, name, type)) {
+        for (String fileName : nfcFileNameService.getNamesToDelete(dev, normalizeName, name, type)) {
             saveDeletionMarker(fileName, type, deviceId, clienttime, dev);
         }
     }
@@ -1322,7 +1323,7 @@ public class UserdataService {
         Iterable<UserFile> files = filesRepository.findLatestFilesByFolderName(dev.userid, folderName + "/", type);
         for (UserFile file : files) {
             if (file.filesize != -1) {
-                deleteFile(file.name, type, null, null, dev);
+                deleteFile(file.name, type, null, null, dev, false);
             }
         }
         return ok();
