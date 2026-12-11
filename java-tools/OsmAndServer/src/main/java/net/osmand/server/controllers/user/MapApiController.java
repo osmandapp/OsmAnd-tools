@@ -299,7 +299,7 @@ public class MapApiController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		userdataService.deleteFile(name, type, null, null, dev);
+		userdataService.deleteFile(name, type, null, null, dev, false);
 		return userdataService.ok();
 	}
 
