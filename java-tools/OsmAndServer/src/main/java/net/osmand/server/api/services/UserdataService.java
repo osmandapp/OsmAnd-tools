@@ -1845,12 +1845,16 @@ public class UserdataService {
 		return files;
 	}
 
-	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, boolean allVersions, String[] tiles) {
+	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, String[] tiles) {
 		String query = "SELECT u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.storagename " +
 				"FROM user_files u " +
 				"WHERE u.userid = ? " +
 				"AND u.type = 'GPX' " +
-				"AND u.shortlinktiles && CAST(? AS text[]) " +
+				"AND u.name NOT LIKE '%" + INFO_EXT + "' " +
+				"AND (u.shortlinktiles && CAST(? AS text[]) " +
+				"OR (u.shortlinktiles IS NULL AND u.gendetails->>'" + WebUserdataService.ERROR_DETAILS + "' IS NULL)) " +
+				"AND NOT EXISTS (SELECT 1 FROM user_files n " +
+				"WHERE n.userid = u.userid AND n.type = u.type AND n.name = u.name AND n.updatetime > u.updatetime) " +
 				"ORDER BY u.updatetime DESC";
 
 
@@ -1875,7 +1879,7 @@ public class UserdataService {
 
 		sanitizeFileNames(userFileNoDataList);
 
-		return getUserFilesResults(userFileNoDataList, userId, allVersions);
+		return getUserFilesResults(userFileNoDataList, userId, false);
 	}
 
 	private void processGpxFile(CloudUserDevicesRepository.CloudUserDevice dev, UserFile userFile,

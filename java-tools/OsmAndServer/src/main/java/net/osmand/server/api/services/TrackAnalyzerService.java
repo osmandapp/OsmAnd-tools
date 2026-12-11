@@ -1,12 +1,12 @@
 package net.osmand.server.api.services;
 
-import net.osmand.data.LatLon;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.controllers.pub.UserdataController;
 import net.osmand.shared.gpx.GpxFile;
 import net.osmand.shared.gpx.GpxTrackAnalysis;
 import net.osmand.shared.gpx.GpxUtilities;
+import net.osmand.shared.gpx.SplitSegment;
 import net.osmand.shared.gpx.primitives.Track;
 import net.osmand.shared.gpx.primitives.TrkSegment;
 import net.osmand.shared.gpx.primitives.WptPt;
@@ -83,7 +83,7 @@ public class TrackAnalyzerService {
 		String[] tiles = getQuadTileShortlinks(wptPoints);
 
 		//get files for analysis
-		UserdataController.UserFilesResults userFiles = userdataService.generateGpxFilesByQuadTiles(dev.userid, false,  tiles);
+		UserdataController.UserFilesResults userFiles = userdataService.generateGpxFilesByQuadTiles(dev.userid, tiles);
 		List<CloudUserFilesRepository.UserFileNoData> filesForAnalysis = getFilesForAnalysis(userFiles, analyzerRequest.folders);
 
 		if (Algorithms.isEmpty(analyzerRequest.points)) {
@@ -249,7 +249,7 @@ public class TrackAnalyzerService {
 		return null;
 	}
 
-	private List<TrkSegment> processSegments(String trackName, TrkSegment s, WptPt start, WptPt end, double distThreshold) {
+	List<TrkSegment> processSegments(String trackName, TrkSegment s, WptPt start, WptPt end, double distThreshold) {
 		List<TrkSegment> res = new ArrayList<>();
 		List<WptPt> points = s.getPoints();
 		int startInd = -1;
@@ -309,38 +309,21 @@ public class TrackAnalyzerService {
 	}
 
 	private TrkSegment extractSegment(TrkSegment s, WptPt start, WptPt end, int startInd, int finalInd, String trackName) {
-		List<WptPt> points = s.getPoints();
+		SplitSegment sp = new SplitSegment(s, startInd - 1, projectionCoeff(s, start, startInd));
+		sp.setLastPoint(finalInd - 1, projectionCoeff(s, end, finalInd));
+
 		TrkSegment r = new TrkSegment();
-
-		LatLon startProj = MapUtils.getProjection(start.getLatitude(), start.getLongitude(),
-				lat(s, startInd - 1), lon(s, startInd - 1), lat(s, startInd), lon(s, startInd));
-
-		double startDist = MapUtils.getDistance(lat(s, startInd - 1), lon(s, startInd - 1), lat(s, startInd), lon(s, startInd));
-		double stPercent = startDist == 0 ? 0 : MapUtils.getDistance(startProj, lat(s, startInd), lon(s, startInd)) / startDist;
-
-		WptPt st = new WptPt(startProj.getLatitude(), startProj.getLongitude());
-		st.setTime(time(s, startInd - 1) + (long) (stPercent * (time(s, startInd) - time(s, startInd - 1))));
-		st.setEle(points.get(startInd).getEle());
-
-		LatLon endProj = MapUtils.getProjection(end.getLatitude(), end.getLongitude(),
-				lat(s, finalInd - 1), lon(s, finalInd - 1), lat(s, finalInd), lon(s, finalInd));
-
-		double endDist = MapUtils.getDistance(lat(s, finalInd - 1), lon(s, finalInd - 1), lat(s, finalInd), lon(s, finalInd));
-		double enPercent = endDist == 0 ? 0 : MapUtils.getDistance(endProj, lat(s, finalInd), lon(s, finalInd)) / endDist;
-
-		WptPt en = new WptPt(endProj.getLatitude(), endProj.getLongitude());
-		en.setTime(time(s, finalInd - 1) + (long) (enPercent * (time(s, finalInd) - time(s, finalInd - 1))));
-		en.setEle(points.get(finalInd).getEle());
-
-		r.getPoints().add(st);
-
-		for (int k = startInd + 1; k <= finalInd; k++) {
-			r.getPoints().add(points.get(k));
+		for (int j = 0; j < sp.getNumberOfPoints(); j++) {
+			r.getPoints().add(sp.get(j));
 		}
-		r.getPoints().add(en);
 		r.setName(trackName);
 
 		return r;
+	}
+
+	private double projectionCoeff(TrkSegment s, WptPt pnt, int ind) {
+		return MapUtils.getProjectionCoeff(pnt.getLatitude(), pnt.getLongitude(),
+				lat(s, ind - 1), lon(s, ind - 1), lat(s, ind), lon(s, ind));
 	}
 
 	private List<TrkSegment> processSegmentsForOnePoint(String trackName, TrkSegment s, WptPt point, double distThreshold) {
@@ -376,10 +359,6 @@ public class TrackAnalyzerService {
 
 	private double lon(TrkSegment s, int ind) {
 		return s.getPoints().get(ind).getLon();
-	}
-
-	private long time(TrkSegment s, int ind) {
-		return s.getPoints().get(ind).getTime();
 	}
 
 	public String[] getQuadTileShortlinks(List<WptPt> points) {
