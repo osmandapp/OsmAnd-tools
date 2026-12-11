@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -104,6 +105,34 @@ public class FixNfcNamesOperationTest {
 
 		assertEquals(NFC_TRACK + UserdataService.INFO_EXT, info.name);
 		assertEquals(TRACKS_FOLDER + NFC_TRACK, getInfoTrackPath(info));
+	}
+
+	@Test
+	public void deletionNewerThanLiveFormIsDropped() throws IOException {
+		UserFile deletion = version(NFD_NAME, 30, -1L);
+		UserFile oldContent = version(NFD_NAME, 10, 10L);
+		inCloud(NFD_NAME, deletion, oldContent);
+		inCloud(NFC_NAME, version(NFC_NAME, 20, 10L));
+
+		assertTrue(operation.fix(deletion, REAL_RUN));
+
+		verify(filesRepository).deleteAll(Set.of(deletion));
+		assertEquals(NFC_NAME, oldContent.name);
+	}
+
+	private void inCloud(String name, UserFile... versions) {
+		when(filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(1, name, TYPE)).thenReturn(List.of(versions));
+	}
+
+	private static UserFile version(String name, long time, long filesize) {
+		UserFile file = new UserFile();
+		file.id = name.hashCode() + time;
+		file.userid = 1;
+		file.type = TYPE;
+		file.name = name;
+		file.updatetime = new Date(time);
+		file.filesize = filesize;
+		return file;
 	}
 
 	private UserFile nfdInfoInCloud() throws IOException {

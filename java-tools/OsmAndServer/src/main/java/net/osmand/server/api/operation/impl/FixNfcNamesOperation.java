@@ -150,7 +150,7 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 			saveNfcInfoContent(versions, oldContent);
 		}
 		List<UserFile> nfcVersions = getVersions(file, newName);
-		List<UserFile> staleDeletions = getStaleDeletions(versions, nfcVersions);
+		Set<UserFile> staleDeletions = getStaleDeletions(versions, nfcVersions);
 		filesRepository.deleteAll(staleDeletions);
 		for (UserFile v : versions) {
 			if (!staleDeletions.contains(v)) {
@@ -175,19 +175,19 @@ public class FixNfcNamesOperation extends AbstractFileFixOperation {
 	}
 
 	/** With both forms: deletion markers newer than the newest live version, unless both forms are deleted. */
-	private List<UserFile> getStaleDeletions(List<UserFile> versions, List<UserFile> nfcVersions) {
+	private Set<UserFile> getStaleDeletions(List<UserFile> versions, List<UserFile> nfcVersions) {
 		if (versions.isEmpty() || nfcVersions.isEmpty()) {
-			return List.of();
+			return Set.of();
 		}
 		boolean deletedInBothForms = !UserdataService.hasContent(versions.get(0))
 				&& !UserdataService.hasContent(nfcVersions.get(0));
 		if (deletedInBothForms) {
-			return List.of();
+			return Set.of();
 		}
 		List<UserFile> allVersions = new ArrayList<>(versions);
 		allVersions.addAll(nfcVersions);
 		allVersions.sort(Comparator.comparing((UserFile v) -> v.updatetime).reversed());
-		List<UserFile> staleDeletions = new ArrayList<>();
+		Set<UserFile> staleDeletions = new HashSet<>();
 		for (UserFile v : allVersions) {
 			if (UserdataService.hasContent(v)) {
 				break;

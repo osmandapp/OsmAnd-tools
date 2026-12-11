@@ -127,7 +127,7 @@ public class NfcFileNameService {
 		}
 	}
 
-	/** The newest live version among the name forms, so a rename that deletes every form copies the latest content. */
+	/** The newest live version among the name forms, else the stored name's last version, which callers skip as deleted. */
 	public UserFile getNewestLiveVersion(int userid, String name, String type) {
 		String storedName = getStoredName(userid, name, type);
 		UserFile newest = filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(userid, storedName, type);

@@ -293,7 +293,7 @@ public class StorageService {
 				reconnectTime = System.currentTimeMillis();
 			}
 		} else if (e instanceof AmazonS3Exception s3Exception) {
-			if ("NoSuchKey".equals(s3Exception.getErrorCode())) {
+			if (isMissingObject(e)) {
 				LOGGER.error(String.format(
 						"The specified key does not exist: %s/%s in bucket %s", fld, fileName, st.bucket));
 			} else {
