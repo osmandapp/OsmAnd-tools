@@ -6,6 +6,7 @@ import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -46,9 +47,11 @@ public class FixNfcNamesOperationTest {
 	private static final String NFD_TRACK = "Köln-Test.gpx";
 	private static final String TRACKS_FOLDER = "/tracks/";
 	private static final Params REAL_RUN = new Params(null, false, null, null, null, null, null, null, null, null);
+	private static final Params TEST_RUN = new Params(null, true, null, null, null, null, null, null, null, null);
 
 	private UserdataService userdataService;
 	private CloudUserFilesRepository filesRepository;
+	private ShareFileService shareFileService;
 	private FixNfcNamesOperation operation;
 
 	@Before
@@ -58,8 +61,9 @@ public class FixNfcNamesOperationTest {
 		NfcFileNameService nfcFileNameService = new NfcFileNameService();
 		ReflectionTestUtils.setField(nfcFileNameService, "filesRepository", filesRepository);
 		ReflectionTestUtils.setField(nfcFileNameService, "transactionManager", mock(PlatformTransactionManager.class));
+		shareFileService = mock(ShareFileService.class);
 		operation = new FixNfcNamesOperation(mock(CloudUsersRepository.class), filesRepository, userdataService,
-				mock(StorageService.class), mock(ShareFileService.class), nfcFileNameService);
+				mock(StorageService.class), shareFileService, nfcFileNameService);
 	}
 
 	@Test
@@ -108,6 +112,22 @@ public class FixNfcNamesOperationTest {
 	}
 
 	@Test
+	public void pairIsKeptWhenDeletedFormHasNewerContent() throws IOException {
+		UserFile deletion = version(NFD_NAME, 30, -1L);
+		inCloud(NFD_NAME, deletion, version(NFD_NAME, 20, 10L));
+		inCloud(NFC_NAME, version(NFC_NAME, 10, 10L));
+
+		for (Params params : List.of(TEST_RUN, REAL_RUN)) {
+			assertTrue(operation.fix(deletion, params));
+			assertEquals(TYPE + " kept for review, deleted form has newer content", operation.tag(deletion));
+		}
+
+		assertEquals(NFD_NAME, deletion.name);
+		verify(filesRepository, never()).deleteAll(any());
+		verify(filesRepository, never()).save(any());
+	}
+
+	@Test
 	public void deletionNewerThanLiveFormIsDropped() throws IOException {
 		UserFile deletion = version(NFD_NAME, 30, -1L);
 		UserFile oldContent = version(NFD_NAME, 10, 10L);
@@ -118,6 +138,15 @@ public class FixNfcNamesOperationTest {
 
 		verify(filesRepository).deleteAll(Set.of(deletion));
 		assertEquals(NFC_NAME, oldContent.name);
+	}
+
+	@Test
+	public void shareLinkMovesFromOldName() throws IOException {
+		UserFile nfdFile = nfdVersionInCloud(591L);
+
+		assertTrue(operation.fix(nfdFile, REAL_RUN));
+
+		verify(shareFileService).renameShareFile(NFD_NAME, NFC_NAME, 1);
 	}
 
 	private void inCloud(String name, UserFile... versions) {
