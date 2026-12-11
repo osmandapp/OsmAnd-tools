@@ -385,6 +385,9 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			return null;
 		}
 		UserFilesResults res = userdataService.generateFiles(userId, null, true, false, null);
+		if (!olderThanInactivePeriod(lastFileActivity(res), now)) {
+			return null;
+		}
 		return new InactiveUser(user, proExpiry > 0, EmailSenderService.getLatestUserLang(devices), res.allFiles);
 	}
 
@@ -398,6 +401,14 @@ public class NotifyInactiveUsersOperation extends AbstractParallelOperation<Noti
 			if (d.udpatetime != null) {
 				last = Math.max(last, d.udpatetime.getTime());
 			}
+		}
+		return last;
+	}
+
+	private static long lastFileActivity(UserFilesResults res) {
+		long last = 0;
+		for (UserFileNoData f : res.allFiles) {
+			last = Math.max(last, f.updatetimems);
 		}
 		return last;
 	}

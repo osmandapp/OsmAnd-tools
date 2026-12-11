@@ -108,7 +108,7 @@ public class NotifyInactiveUsersOperationTest {
 		CloudUserFilesRepository filesRepository = mock(CloudUserFilesRepository.class);
 		when(filesRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
 		userdataService = mock(UserdataService.class);
-		setFiles(List.of(new UserFileNoData(FILE_ID, USER_ID, 1, FILE_TYPE, FILE_NAME, yearsAgo(2), yearsAgo(2),
+		setFiles(List.of(new UserFileNoData(FILE_ID, USER_ID, 1, FILE_TYPE, FILE_NAME, yearsAgo(3), yearsAgo(3),
 				100L, 50L, null, null)));
 
 		emailSender = mock(EmailSenderService.class);
