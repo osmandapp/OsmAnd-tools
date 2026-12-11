@@ -103,7 +103,9 @@ public class InactiveUsersHookController {
 
 	private void printResult(OutputStream out, RunItem run) throws IOException {
 		if (run.resultJson() != null) {
-			print(out, summary(run.resultJson()));
+			for (Map.Entry<String, Object> field : summary(run.resultJson()).entrySet()) {
+				print(out, field.getKey() + ": " + field.getValue());
+			}
 		}
 		if (run.errorText() != null) {
 			print(out, run.errorText().lines().findFirst().orElse(""));
@@ -123,10 +125,10 @@ public class InactiveUsersHookController {
 				.orElse("running");
 	}
 
-	private String summary(String resultJson) throws JsonProcessingException {
+	private Map<String, Object> summary(String resultJson) throws JsonProcessingException {
 		Map<String, Object> result = mapper.readValue(resultJson, new TypeReference<>() {});
 		result.values().removeIf(value -> !(value instanceof Number || value instanceof Boolean));
-		return mapper.writeValueAsString(result);
+		return result;
 	}
 
 	private static Map<String, Object> runParams(Integer threads) {
