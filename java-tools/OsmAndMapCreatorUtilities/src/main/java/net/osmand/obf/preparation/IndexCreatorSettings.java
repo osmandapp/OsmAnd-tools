@@ -54,6 +54,10 @@ public class IndexCreatorSettings {
 
 	// for seamarks generation
 	public boolean keepOnlySeaObjects;
+	// basemap with the coastline for keepOnlySeaObjects (null - download World_basemap_mini)
+	public File seaBasemap;
+	// keepOnlySeaObjects keeps objects on land within this distance of the coastline
+	public double seaCoastlineDistanceKm = 15;
 
 	// limit entities by multipolygon (used by srtm)
 	public Multipolygon boundary;

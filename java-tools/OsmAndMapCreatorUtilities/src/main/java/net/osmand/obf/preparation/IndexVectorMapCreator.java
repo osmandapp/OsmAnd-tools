@@ -117,6 +117,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
     private static boolean VALIDATE_DUPLICATE = false;
     private TLongObjectHashMap<Long> duplicateIds = new TLongObjectHashMap<Long>();
     private BasemapProcessor checkSeaTile;
+    private SeaCoastline seaCoastline;
 	private PropagateToNodes propagateToNodes;
 	private final Long lastModifiedDate;
 
@@ -753,6 +754,11 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         if (checkSeaTile == null) {
             checkSeaTile = new BasemapProcessor();
             checkSeaTile.constructBitSetInfo(null);
+            try {
+                seaCoastline = new SeaCoastline(settings.seaBasemap, settings.seaCoastlineDistanceKm);
+            } catch (IOException e) {
+                throw new IllegalStateException("Sea coastline is not available", e);
+            }
         }
         int x = MapUtils.get31TileNumberX(nodes.get(0).getLongitude());
         int y = MapUtils.get31TileNumberY(nodes.get(0).getLatitude());
@@ -760,29 +766,31 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         for (Node n : nodes) {
             int sx = MapUtils.get31TileNumberX(n.getLongitude());
             int sy = MapUtils.get31TileNumberY(n.getLatitude());
-            if (maxX < sx) {
-                maxX = sx;
-            } else if (sx < minX) {
-                minX = sx;
-            }
-            if (maxY < sy) {
-                maxY = sy;
-            } else if (sy < minY) {
-                minY = sy;
-            }
+            minX = Math.min(minX, sx);
+            maxX = Math.max(maxX, sx);
+            minY = Math.min(minY, sy);
+            maxY = Math.max(maxY, sy);
         }
+        // open sea: the smallest tile (z12 or larger) holding the object is not all land
         int zoom = 31;
-        while ((minX != maxX && minY != maxY) || zoom >= 11) {
+        while (zoom > BasemapProcessor.TILE_ZOOMLEVEL || ((minX != maxX || minY != maxY) && zoom > 0)) {
             zoom--;
             minX = minX >> 1;
             maxX = maxX >> 1;
             minY = minY >> 1;
             maxY = maxY >> 1;
         }
-        if (checkSeaTile.isLandTile(minX, minY, zoom)) {
-            return false;
+        if (!checkSeaTile.isLandTile(minX, minY, zoom)) {
+            return true;
         }
-        return true;
+        // land tile: keep objects close to the basemap coastline (lagoons, estuaries, harbours)
+        for (Node n : nodes) {
+            if (seaCoastline.isNearCoastline(MapUtils.get31TileNumberX(n.getLongitude()),
+                    MapUtils.get31TileNumberY(n.getLatitude()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void iterateMainEntity(Entity e, OsmDbAccessorContext ctx, IndexCreationContext icc) throws SQLException {
