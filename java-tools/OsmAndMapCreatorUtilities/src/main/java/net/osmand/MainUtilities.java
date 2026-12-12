@@ -327,6 +327,9 @@ public class MainUtilities {
 			} else if (s.equals("--keep-only-sea-objects")) {
 				settings.keepOnlySeaObjects = true;
 				it.remove();
+			} else if (s.startsWith("--sea-basemap=")) {
+				settings.seaBasemap = new File(s.substring("--sea-basemap=".length()));
+				it.remove();
 			} else if (s.equals("--no-address")) {
 				settings.indexAddress = false;
 				it.remove();
