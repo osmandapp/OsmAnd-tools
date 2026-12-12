@@ -30,7 +30,8 @@ public class SeaCoastline {
 
 	private static final Log LOG = PlatformUtil.getLog(SeaCoastline.class);
 
-	public static final String BASEMAP_MINI_URL = "https://download.osmand.net/download?standard=yes&file=World_basemap_mini_2.obf.zip";
+	public static final String BASEMAP_MINI_FILE = "World_basemap_mini_2.obf";
+	public static final String BASEMAP_MINI_URL = "https://download.osmand.net/download?standard=yes&file=" + BASEMAP_MINI_FILE + ".zip";
 	private static final int COASTLINE_ZOOM = 13;
 	// grid of z9 tiles in 31-bit coordinates
 	private static final int CELL_SHIFT = 31 - 9;
@@ -43,16 +44,10 @@ public class SeaCoastline {
 	public SeaCoastline(File basemap, double distanceKm) throws IOException {
 		this.distanceMeters = distanceKm * 1000;
 		long time = System.currentTimeMillis();
-		if (basemap != null) {
-			load(basemap);
-		} else {
-			File obf = download();
-			try {
-				load(obf);
-			} finally {
-				obf.delete();
-			}
+		if (!basemap.exists()) {
+			download(basemap);
 		}
+		load(basemap);
 		LOG.info(String.format("Sea coastline: %d segments, %d cells, %.1f km, %d ms", segments, cells.size(),
 				distanceKm, System.currentTimeMillis() - time));
 	}
@@ -156,21 +151,24 @@ public class SeaCoastline {
 		return false;
 	}
 
-	private File download() throws IOException {
-		LOG.info("Downloading " + BASEMAP_MINI_URL);
-		File obf = File.createTempFile("World_basemap_mini", ".obf");
+	private void download(File basemap) throws IOException {
+		LOG.info("Downloading " + BASEMAP_MINI_URL + " to " + basemap.getAbsolutePath());
+		File tmp = new File(basemap.getAbsolutePath() + ".part");
 		try (ZipInputStream zis = new ZipInputStream(new URL(BASEMAP_MINI_URL).openStream())) {
 			ZipEntry entry;
 			while ((entry = zis.getNextEntry()) != null) {
 				if (entry.getName().endsWith(".obf")) {
-					try (OutputStream out = new FileOutputStream(obf)) {
+					try (OutputStream out = new FileOutputStream(tmp)) {
 						Algorithms.streamCopy(zis, out);
 					}
-					return obf;
+					if (!tmp.renameTo(basemap)) {
+						throw new IOException("Cannot rename " + tmp + " to " + basemap);
+					}
+					return;
 				}
 			}
 		}
-		obf.delete();
+		tmp.delete();
 		throw new IOException("No .obf in " + BASEMAP_MINI_URL);
 	}
 }
