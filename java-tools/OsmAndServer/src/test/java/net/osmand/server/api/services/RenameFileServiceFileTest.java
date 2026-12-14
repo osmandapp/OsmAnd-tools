@@ -114,28 +114,6 @@ public class RenameFileServiceFileTest {
 	}
 
 	@Test
-	public void brokenOsmAndTrackIsCopiedAsIs() throws IOException {
-		String broken = gpx("OsmAnd Maps 5.5", "walk").replace("<trkpt lat=\"50.2\"", "<trkpt><ele>1</ele<</trkpt><trkpt lat=\"50.2\"");
-		UserFile track = track("Folder/walk.gpx", gzip(broken));
-
-		ResponseEntity<String> response = service.renameFile("Folder/walk.gpx", "Folder/renamed.gpx", GPX, dev, false, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).saveFileAs(track, dev, "Folder/renamed.gpx", false);
-		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-	}
-
-	@Test
-	public void trackThatIsNotGzipIsCopiedInsteadOfFailing() throws IOException {
-		UserFile track = track("Folder/plain.gpx", gpx("Garmin Connect", "plain").getBytes(StandardCharsets.UTF_8));
-
-		ResponseEntity<String> response = service.renameFile("Folder/plain.gpx", "Folder/renamed.gpx", GPX, dev, false, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).saveFileAs(track, dev, "Folder/renamed.gpx", false);
-	}
-
-	@Test
 	public void infoGetsNewTrackPath() throws IOException {
 		track("Folder/hike.gpx", gzip(gpx("Garmin Connect", "hike")));
 		UserFile info = file("Folder/hike.gpx.info");

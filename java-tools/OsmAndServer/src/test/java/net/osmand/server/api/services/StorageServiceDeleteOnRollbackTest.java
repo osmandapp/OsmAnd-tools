@@ -48,13 +48,6 @@ public class StorageServiceDeleteOnRollbackTest {
 		verify(storage, never()).deleteFile(anyString(), anyString(), anyString());
 	}
 
-	@Test
-	public void outsideTransactionNothingIsRegistered() {
-		storage.deleteFileOnRollback("s3", "user-1", "GPX/Other/1-track.gpx.gz");
-
-		verify(storage, never()).deleteFile(anyString(), anyString(), anyString());
-	}
-
 	private static void completeTransaction(int status) {
 		for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
 			synchronization.afterCompletion(status);

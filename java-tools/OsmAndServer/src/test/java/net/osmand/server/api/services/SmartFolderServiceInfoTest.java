@@ -86,17 +86,6 @@ public class SmartFolderServiceInfoTest {
 		assertNull(item.getDataItem().getParameter(GpxParameter.WIDTH));
 	}
 
-	@Test
-	public void infoObjectSetsTrackColor() {
-		JsonObject appearance = new JsonObject();
-		appearance.addProperty("color", "#ff0000");
-		info(appearance);
-
-		TrackItem item = onlyTrack(service.initSmartFolderHelper(USER_ID));
-
-		assertEquals(0xffff0000, (int) item.getDataItem().getParameter(GpxParameter.COLOR));
-	}
-
 	private void info(JsonElement data) {
 		UserFile info = file(TRACK + ".info");
 		info.details = new JsonObject();

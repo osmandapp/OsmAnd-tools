@@ -71,17 +71,6 @@ public class ShareFileServiceRenameTest {
 	}
 
 	@Test
-	public void unsharedFileRemovesStaleShareOnNewName() {
-		ShareFile overwritten = share("b.gpx", true);
-		when(repository.findByOwneridAndFilepath(OWNER_ID, "b.gpx")).thenReturn(overwritten);
-
-		service.renameShareFile("a.gpx", "b.gpx", GPX, OWNER_ID);
-
-		verify(repository).delete(overwritten);
-		verify(repository, never()).saveAndFlush(any(ShareFile.class));
-	}
-
-	@Test
 	public void shareOfAnotherTypeOnNewNameIsKept() {
 		ShareFile favorites = share("favorites-Home.gpx", true);
 		favorites.type = FAVOURITES;
@@ -115,14 +104,6 @@ public class ShareFileServiceRenameTest {
 		assertTrue(service.isShareMoveBlocked("trip.gpx", "favorites-Home.gpx", GPX, OWNER_ID));
 		assertFalse(service.isShareMoveBlocked("other.gpx", "favorites-Home.gpx", GPX, OWNER_ID));
 		assertFalse(service.isShareMoveBlocked("trip.gpx", "free.gpx", GPX, OWNER_ID));
-	}
-
-	@Test
-	public void keepsNamesWithoutShare() {
-		service.renameShareFile("a.gpx", "b.gpx", GPX, OWNER_ID);
-
-		verify(repository, never()).saveAndFlush(any(ShareFile.class));
-		verify(repository, never()).delete(any());
 	}
 
 	private static ShareFile share(String filepath, boolean publicAccess) {

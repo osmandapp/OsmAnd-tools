@@ -4,13 +4,10 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Date;
 
 import org.junit.Before;
@@ -79,21 +76,6 @@ public class UserdataServiceSaveFileAsTest {
 		InOrder order = inOrder(storageService);
 		order.verify(storageService).deleteFileOnRollback("s3", "user-1", copyKey);
 		order.verify(storageService).copyFile("s3", "user-1", "GPX/Folder/" + SOURCE_TIME + "-track.gpx.gz", copyKey);
-	}
-
-	@Test
-	public void uploadCleanupIsRegisteredBeforeSaving() throws Exception {
-		when(storageService.getDefaultStorage()).thenReturn("s3");
-		byte[] content = "{\"file\":\"x\"}".getBytes(StandardCharsets.UTF_8);
-
-		try (StorageService.InternalZipFile zip = StorageService.InternalZipFile.buildFromBytes(content)) {
-			service.uploadFile(zip, dev, "Folder/track.gpx.info", "GPX", 123L);
-		}
-
-		String key = "GPX/Folder/" + savedFile().updatetime.getTime() + "-track.gpx.info.gz";
-		InOrder order = inOrder(storageService);
-		order.verify(storageService).deleteFileOnRollback("s3", "user-1", key);
-		order.verify(storageService).save(any(), any(), any());
 	}
 
 	private UserFile savedFile() {

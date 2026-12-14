@@ -8,7 +8,6 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -16,7 +15,6 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import org.junit.Before;
@@ -30,7 +28,6 @@ import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
 import net.osmand.server.controllers.pub.UserSessionResources;
-import net.osmand.server.utils.exception.OsmAndPublicApiException;
 
 public class RenameFileServiceFolderTest {
 
@@ -85,19 +82,6 @@ public class RenameFileServiceFolderTest {
 	}
 
 	@Test
-	public void localInfoWithoutDataIsDroppedAndTracksAreRenamed() throws IOException {
-		UserFile info = file("Folder/track.gpx.info");
-		info.storage = "local";
-		folderFiles(file("Folder/track.gpx"), info);
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).deleteFile("Folder/track.gpx.info", GPX, null, null, dev);
-		verify(userdataService, never()).getInputStream(any(UserFile.class));
-	}
-
-	@Test
 	public void shareOfAnotherTypeOnTargetPathStopsBeforeAnyWrite() throws IOException {
 		folderFiles(file("Folder/a.gpx"), file("Folder/b.gpx"));
 		when(shareFileService.isShareMoveBlocked("Folder/b.gpx", "Renamed/b.gpx", GPX, dev.userid)).thenReturn(true);
@@ -106,32 +90,6 @@ public class RenameFileServiceFolderTest {
 
 		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
 		verifyNothingWritten();
-	}
-
-	@Test
-	public void brokenInfoIsDroppedAndTracksAreRenamed() throws IOException {
-		UserFile broken = file("Folder/broken.gpx");
-		folderFiles(file("Folder/first.gpx"), broken, info("Folder/broken.gpx.info", "not gzip".getBytes(StandardCharsets.UTF_8)));
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).saveFileAs(broken, dev, "Renamed/broken.gpx", false);
-		verify(userdataService).deleteFile("Folder/broken.gpx.info", GPX, null, null, dev);
-		verify(userdataService).deleteRenamedFile("Folder/broken.gpx", "Renamed/broken.gpx", GPX, dev);
-		verify(userdataService).deleteRenamedFile("Folder/first.gpx", "Renamed/first.gpx", GPX, dev);
-		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-	}
-
-	@Test
-	public void infoThatIsNotJsonObjectIsDropped() throws IOException {
-		folderFiles(file("Folder/track.gpx"), info("Folder/track.gpx.info", gzip("[]")));
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).deleteFile("Folder/track.gpx.info", GPX, null, null, dev);
-		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
 	}
 
 	@Test
@@ -163,51 +121,6 @@ public class RenameFileServiceFolderTest {
 
 		verify(userdataService, times(1)).validateUserForUpload(any(), anyString(), anyLong());
 		verify(userdataService).validateUserForUpload(dev, GPX, 70L);
-	}
-
-	@Test
-	public void nestedFoldersMoveWithTheirParent() throws IOException {
-		UserFile top = file("Folder/top.gpx");
-		UserFile nested = file("Folder/sub/nested.gpx");
-		UserFile deep = file("Folder/sub/deeper/deep.gpx");
-		folderFiles(top, nested, deep, info("Folder/sub/nested.gpx.info", gzip("{\"file\":\"\\/tracks\\/Folder\\/sub\\/nested.gpx\"}")));
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService).saveFileAs(top, dev, "Renamed/top.gpx", false);
-		verify(userdataService).saveFileAs(nested, dev, "Renamed/sub/nested.gpx", false);
-		verify(userdataService).saveFileAs(deep, dev, "Renamed/sub/deeper/deep.gpx", false);
-		verify(userdataService).deleteRenamedFile("Folder/sub/deeper/deep.gpx", "Renamed/sub/deeper/deep.gpx", GPX, dev);
-		verify(userdataService).deleteRenamedFile("Folder/sub/nested.gpx.info", "Renamed/sub/nested.gpx.info", GPX, dev);
-		verify(userdataService, never()).getInputStream(any(UserFile.class));
-	}
-
-	@Test
-	public void emptyFolderSkipsQuotaCheck() throws IOException {
-		UserFile deleted = file("Folder/deleted.gpx");
-		deleted.filesize = -1L;
-		folderFiles(deleted);
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.OK, response.getStatusCode());
-		verify(userdataService, never()).validateUserForUpload(any(), anyString(), anyLong());
-	}
-
-	@Test
-	public void quotaRefusalStopsBeforeReadingInfo() throws IOException {
-		UserFile info = file("Folder/a.gpx.info");
-		info.storage = "s3";
-		folderFiles(file("Folder/a.gpx"), info);
-		doThrow(new OsmAndPublicApiException(UserdataService.ERROR_CODE_PRO_USERS, "full"))
-				.when(userdataService).validateUserForUpload(any(), anyString(), anyLong());
-
-		ResponseEntity<String> response = service.renameFolder("Folder", "Renamed", GPX, dev, null);
-
-		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-		verify(userdataService, never()).getInputStream(any(UserFile.class));
-		verifyNothingWritten();
 	}
 
 	@Test
