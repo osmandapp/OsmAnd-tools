@@ -1,0 +1,188 @@
+package net.osmand.server.api.turnlanes.repo;
+
+import java.sql.PreparedStatement;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
+import org.springframework.stereotype.Repository;
+
+import com.fasterxml.jackson.annotation.JsonRawValue;
+
+import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Sql;
+import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
+
+/** run and run_result: a dataset driven by one build */
+@Repository
+public class TurnLanesRunRepository {
+
+	public static class Run {
+		public enum Source {
+			/** this server's own code */
+			server,
+			/** a night build of OsmAndMapCreator */
+			night,
+			/** a build made here, in the builds folder */
+			local
+		}
+
+		public long id;
+		public long datasetId;
+		public Source source;
+		/** for night and local the name of the build */
+		public String branch;
+		/** "" when not known */
+		public String commit = "";
+		public Status status;
+		/** trips driven */
+		public int progress;
+		public String error;
+		public long created;
+		/** the last change of status */
+		public Long updated;
+		/** the build searched the routes itself, else it was given the ones of the dataset */
+		public boolean ownRoutes;
+		/** not stored: its dataset, the trips to drive, the ones it drove otherwise, how many assessments use it */
+		public String dataset;
+		public int trips;
+		public int rerouted;
+		public int assessments;
+		/** not stored: what is going on before the first trip, e.g. the build being downloaded */
+		public String phase;
+	}
+
+	/** what the build said at one step, turn null when it drove it silently */
+	public record RunResult(long runId, long stepId, String turn, String lanes, boolean mute, Integer distTo,
+	                        @JsonRawValue String trace, String error) {
+	}
+
+	/** a trip as one run drove it */
+	public record RunTrip(int num, String start, String end, String obf, int steps, int instructions, String error) {
+	}
+
+	private static final RowMapper<Run> RUN = (rs, n) -> {
+		Run r = new Run();
+		r.id = rs.getLong("id");
+		r.datasetId = rs.getLong("dataset_id");
+		r.source = Run.Source.valueOf(rs.getString("source"));
+		r.branch = rs.getString("branch");
+		r.commit = rs.getString("commit");
+		r.status = Status.valueOf(rs.getString("status"));
+		r.progress = rs.getInt("progress");
+		r.error = rs.getString("error");
+		r.created = rs.getLong("created");
+		r.dataset = rs.getString("dataset");
+		r.updated = Sql.bigint(rs, "updated");
+		r.ownRoutes = rs.getBoolean("own_routes");
+		r.trips = rs.getInt("trips");
+		r.rerouted = rs.getInt("rerouted");
+		r.assessments = rs.getInt("assessments");
+		return r;
+	};
+	private static final RowMapper<RunResult> RESULT = (rs, n) -> new RunResult(rs.getLong("run_id"),
+			rs.getLong("step_id"), rs.getString("turn"), rs.getString("lanes"), rs.getBoolean("mute"),
+			Sql.integer(rs, "dist_to"), rs.getString("trace"), rs.getString("error"));
+	private static final RowMapper<RunTrip> RUN_TRIP = (rs, n) -> new RunTrip(rs.getInt("num"), rs.getString("start"),
+			rs.getString("end"), rs.getString("obf"), rs.getInt("steps"), rs.getInt("instructions"), rs.getString("error"));
+
+	private static final String SELECT = "SELECT r.*, d.name AS dataset, d.progress AS trips, (SELECT COUNT(*) "
+			+ "FROM assessment a WHERE a.run_a = r.id OR a.run_b = r.id) AS assessments, "
+			+ "(SELECT COUNT(*) FROM run_result x WHERE x.run_id = r.id AND x.error IS NOT NULL) AS rerouted "
+			+ "FROM run r JOIN dataset d ON d.id = r.dataset_id ";
+
+	private final JdbcTemplate jdbc;
+
+	public TurnLanesRunRepository(@Qualifier("turnLanesJdbcTemplate") JdbcTemplate jdbc) {
+		this.jdbc = jdbc;
+	}
+
+	public List<Run> findAll() {
+		return jdbc.query(SELECT + "ORDER BY r.created DESC, r.id DESC", RUN);
+	}
+
+	public List<Run> findByDataset(long datasetId) {
+		return jdbc.query(SELECT + "WHERE r.dataset_id = ? ORDER BY r.created DESC, r.id DESC", RUN, datasetId);
+	}
+
+	public Optional<Run> find(long id) {
+		return jdbc.query(SELECT + "WHERE r.id = ?", RUN, id).stream().findFirst();
+	}
+
+	public Optional<Run> find(long datasetId, String branch, String commit) {
+		return jdbc.query(SELECT + "WHERE r.dataset_id = ? AND r.branch = ? AND r.\"commit\" = ?", RUN, datasetId, branch,
+				commit).stream().findFirst();
+	}
+
+	public void insert(Run r) {
+		GeneratedKeyHolder key = new GeneratedKeyHolder();
+		jdbc.update(c -> {
+			PreparedStatement ps = c.prepareStatement("INSERT INTO run(dataset_id, source, branch, \"commit\", status, "
+					+ "created, updated, own_routes) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
+			Sql.set(ps, r.datasetId, r.source.name(), r.branch, r.commit, r.status.name(), r.created, r.created,
+					r.ownRoutes);
+			return ps;
+		}, key);
+		r.id = Objects.requireNonNull(key.getKey()).longValue();
+	}
+
+	/** a run that has no results yet, to be driven from the start */
+	public void restart(long id, Run.Source source, boolean ownRoutes, long created) {
+		jdbc.update("UPDATE run SET source = ?, own_routes = ?, status = ?, progress = 0, error = NULL, "
+				+ "created = ?, updated = ? WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
+	}
+
+	public void setStatus(long id, Status status, String error) {
+		jdbc.update("UPDATE run SET status = ?, error = ?, updated = ? WHERE id = ?", status.name(), error,
+				System.currentTimeMillis(), id);
+	}
+
+	/** its results go with it; refused by the database while there is an assessment */
+	public boolean delete(long id) {
+		return jdbc.update("DELETE FROM run WHERE id = ?", id) > 0;
+	}
+
+	public boolean hasResults(long id) {
+		return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM run_result WHERE run_id = ?)",
+				Boolean.class, id));
+	}
+
+	/** what a run said on one trip */
+	public void insertResults(long runId, int progress, List<RunResult> results) {
+		jdbc.batchUpdate("INSERT INTO run_result(run_id, step_id, turn, lanes, mute, dist_to, trace, error) "
+				+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", results, 500, (ps, r) -> Sql.set(ps, r.runId(), r.stepId(), r.turn(),
+				r.lanes(), r.mute(), r.distTo(), r.trace(), r.error()));
+		jdbc.update("UPDATE run SET progress = ? WHERE id = ?", progress, runId);
+	}
+
+	private static final Map<String, String> TRIP_ORDER = Map.of("num", "t.num", "obf", "t.obf", "steps",
+			"COUNT(rr.step_id)", "instructions", "COUNT(rr.turn)", "error", "MAX(rr.error)");
+
+	/** rerouted: only the ones it drove otherwise; sort: a key of TRIP_ORDER or null */
+	public List<RunTrip> findTrips(long runId, boolean rerouted, String sort, boolean desc, int offset, int limit) {
+		return jdbc.query("SELECT t.num, t.\"start\", t.\"end\", t.obf, COUNT(rr.step_id) AS steps, "
+				+ "COUNT(rr.turn) AS instructions, MAX(rr.error) AS error FROM run r "
+				+ "JOIN trip t ON t.dataset_id = r.dataset_id AND t.num <= r.progress "
+				+ "JOIN step s ON s.dataset_id = t.dataset_id AND s.trip_num = t.num "
+				+ "LEFT JOIN run_result rr ON rr.run_id = r.id AND rr.step_id = s.id "
+				+ "WHERE r.id = ? GROUP BY t.num " + (rerouted ? "HAVING MAX(rr.error) IS NOT NULL " : "")
+				+ Sql.order(TRIP_ORDER, sort, desc) + "LIMIT ? OFFSET ?", RUN_TRIP, runId, limit, offset);
+	}
+
+	/** what a run said on one trip, in the order of its steps */
+	public List<RunResult> findResults(long runId, int tripNum) {
+		return jdbc.query("SELECT rr.* FROM run r JOIN step s ON s.dataset_id = r.dataset_id AND s.trip_num = ? "
+				+ "JOIN run_result rr ON rr.run_id = r.id AND rr.step_id = s.id WHERE r.id = ? ORDER BY s.num", RESULT,
+				tripNum, runId);
+	}
+
+	public Optional<RunResult> findResult(long runId, long stepId) {
+		return jdbc.query("SELECT * FROM run_result WHERE run_id = ? AND step_id = ?", RESULT, runId, stepId).stream()
+				.findFirst();
+	}
+}
