@@ -1850,9 +1850,7 @@ public class UserdataService {
 				"FROM user_files u " +
 				"WHERE u.userid = ? " +
 				"AND u.type = 'GPX' " +
-				"AND u.name NOT LIKE '%" + INFO_EXT + "' " +
-				"AND (u.shortlinktiles && CAST(? AS text[]) " +
-				"OR (u.shortlinktiles IS NULL AND u.gendetails->>'" + WebUserdataService.ERROR_DETAILS + "' IS NULL)) " +
+				"AND u.shortlinktiles && CAST(? AS text[]) " +
 				"AND NOT EXISTS (SELECT 1 FROM user_files n " +
 				"WHERE n.userid = u.userid AND n.type = u.type AND n.name = u.name AND n.updatetime > u.updatetime) " +
 				"ORDER BY u.updatetime DESC";
