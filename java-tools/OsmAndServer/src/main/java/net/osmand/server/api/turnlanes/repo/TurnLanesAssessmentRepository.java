@@ -258,7 +258,7 @@ public class TurnLanesAssessmentRepository {
 	}
 
 	private Set<Integer> findLostTrips(long run) {
-		return new HashSet<>(jdbc.queryForList("SELECT DISTINCT t.trip_num FROM run_result x JOIN step t ON t.id = x.step_id "
+		return new HashSet<>(jdbc.queryForList("SELECT DISTINCT t.trip_num FROM run_step x JOIN step t ON t.id = x.step_id "
 				+ "WHERE x.run_id = ? AND x.error IS NOT NULL", Integer.class, run));
 	}
 
@@ -287,12 +287,12 @@ public class TurnLanesAssessmentRepository {
 	// ---------------------------------------------------------------- the two runs
 
 	/** trips one of the runs routed otherwise, or did not route */
-	private static final String REROUTED = "(SELECT t.trip_num FROM run_result x JOIN step t ON t.id = x.step_id "
+	private static final String REROUTED = "(SELECT t.trip_num FROM run_step x JOIN step t ON t.id = x.step_id "
 			+ "WHERE x.run_id IN (?, ?) AND x.error IS NOT NULL)";
 
 	public List<LostTrip> findLost(long runA, long runB) {
 		return jdbc.query("SELECT t.trip_num, MIN(t.num) AS num, MAX(CASE WHEN x.run_id = ? THEN x.error END) AS error_a, "
-				+ "MAX(CASE WHEN x.run_id = ? THEN x.error END) AS error_b FROM run_result x JOIN step t ON t.id = x.step_id "
+				+ "MAX(CASE WHEN x.run_id = ? THEN x.error END) AS error_b FROM run_step x JOIN step t ON t.id = x.step_id "
 				+ "WHERE x.run_id IN (?, ?) AND x.error IS NOT NULL GROUP BY t.trip_num ORDER BY t.trip_num",
 				(rs, n) -> new LostTrip(rs.getInt("trip_num"), rs.getInt("num"), rs.getString("error_a"),
 						rs.getString("error_b")), runA, runB, runA, runB);
@@ -302,7 +302,7 @@ public class TurnLanesAssessmentRepository {
 	public List<Change> findChanges(long runA, long runB) {
 		return jdbc.query("SELECT s.id, s.trip_num, s.in_way, s.out_way, s.node, a.turn AS turn_a, a.lanes AS lanes_a, "
 				+ "a.mute AS mute_a, b.turn AS turn_b, b.lanes AS lanes_b, b.mute AS mute_b "
-				+ "FROM run_result a JOIN run_result b ON b.run_id = ? AND b.step_id = a.step_id "
+				+ "FROM run_step a JOIN run_step b ON b.run_id = ? AND b.step_id = a.step_id "
 				+ "JOIN step s ON s.id = a.step_id "
 				+ "WHERE a.run_id = ? AND (a.turn IS NOT b.turn OR a.lanes IS NOT b.lanes OR a.mute <> b.mute) "
 				+ "AND s.trip_num NOT IN " + REROUTED + " ORDER BY s.id", CHANGE, runB, runA, runA, runB);

@@ -25,7 +25,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
-import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunStep;
 
 /**
  * Stage 3 and 4: a fix A -> B, two runs of one dataset. Where they answer otherwise are its diffs. What is judged is a
@@ -70,7 +70,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 	}
 
 	/** an answer with its distance to the expected one */
-	public record Answer(String text, RunResult result, TurnLanesDistance.Parts toExpected) {
+	public record Answer(String text, RunStep result, TurnLanesDistance.Parts toExpected) {
 	}
 
 	/**
@@ -392,8 +392,8 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		long at = stepId == null ? d.stepId : stepId;
 		check(d.steps.stream().anyMatch(x -> x.stepId() == at), "The diff " + diffId + " is not at the step " + at);
 		Step step = found(datasets.findStep(at), "step", at);
-		RunResult a = found(runs.findResult(d.runA, at), "result", at);
-		RunResult b = found(runs.findResult(d.runB, at), "result", at);
+		RunStep a = found(runs.findStep(d.runA, at), "result", at);
+		RunStep b = found(runs.findStep(d.runB, at), "result", at);
 		d.suspect = TurnLanesSuspect.of(d);
 		String ta = answerA(d), tb = answerB(d);
 		return new Card(d, isReadOnly(s), found(datasets.findTrip(s.datasetId, step.tripNum()), "trip", step.tripNum()),
@@ -437,7 +437,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 	}
 
 	/** a build that gave no trace there said nothing at any stage */
-	private static String firstDiffering(RunResult a, RunResult b) {
+	private static String firstDiffering(RunStep a, RunStep b) {
 		Map<String, String> sa = stages(a), sb = stages(b);
 		if (sa.isEmpty() && sb.isEmpty()) {
 			return null;
@@ -450,7 +450,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		return null;
 	}
 
-	private static Map<String, String> stages(RunResult r) {
+	private static Map<String, String> stages(RunStep r) {
 		Map<String, String> out = new LinkedHashMap<>();
 		if (r.trace() != null) {
 			GSON.fromJson(r.trace(), JsonObject.class).getAsJsonArray("stages").forEach(e -> {

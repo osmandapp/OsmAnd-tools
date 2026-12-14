@@ -42,7 +42,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
-import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunStep;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunTrip;
 
 /** the services over a new turn-lanes.db, without maps and builds: the answers of the builds are written by hand */
@@ -118,12 +118,12 @@ public class TurnLanesServicesTest {
 		r.status = Status.RUNNING;
 		runs.insert(r);
 		for (Trip t : datasets.findTrips(d.id, 0, 1000)) {
-			List<RunResult> results = new ArrayList<>();
+			List<RunStep> results = new ArrayList<>();
 			for (Step s : datasets.findSteps(d.id, t.num())) {
-				results.add(s.num() == 1 ? new RunResult(r.id, s.id(), null, null, false, null, null, null)
-						: new RunResult(r.id, s.id(), turn, lanes, false, 100, null, null));
+				results.add(s.num() == 1 ? new RunStep(r.id, s.id(), null, null, false, null, null, null)
+						: new RunStep(r.id, s.id(), turn, lanes, false, 100, null, null));
 			}
-			runs.insertResults(r.id, t.num(), results);
+			runs.insertSteps(r.id, t.num(), results);
 		}
 		runs.setStatus(r.id, Status.DONE, null);
 		return r;
@@ -131,7 +131,7 @@ public class TurnLanesServicesTest {
 
 	/** a build that leaves a trip at its second step */
 	private void lose(Dataset d, Run r, int trip) {
-		jdbc.update("UPDATE run_result SET turn = NULL, lanes = NULL, error = 'x' WHERE run_id = ? AND step_id = ?", r.id,
+		jdbc.update("UPDATE run_step SET turn = NULL, lanes = NULL, error = 'x' WHERE run_id = ? AND step_id = ?", r.id,
 				datasets.findSteps(d.id, trip).get(1).id());
 	}
 
@@ -225,7 +225,7 @@ public class TurnLanesServicesTest {
 	/** answers at the second step of the trips of fork(), none at the others */
 	private Run forkRun(Dataset d, String branch, String lanes) {
 		Run r = run(d, branch, "C", lanes);
-		jdbc.update("UPDATE run_result SET turn = NULL, lanes = NULL WHERE run_id = ? AND step_id NOT IN "
+		jdbc.update("UPDATE run_step SET turn = NULL, lanes = NULL WHERE run_id = ? AND step_id NOT IN "
 				+ "(SELECT id FROM step WHERE num = 2 AND trip_num > 1)", r.id);
 		return r;
 	}
@@ -337,7 +337,7 @@ public class TurnLanesServicesTest {
 						new Step(0, d.id, 2, 4, 1, 2, "1.100000, 1.100000", CONTEXT),
 						new Step(0, d.id, 2, 5, 2, 100, "1.200000, 1.200000", CONTEXT.replace("300", "500"))));
 		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
-		jdbc.update("UPDATE run_result SET turn = NULL, lanes = NULL WHERE step_id IN (SELECT id FROM step WHERE num = 3 "
+		jdbc.update("UPDATE run_step SET turn = NULL, lanes = NULL WHERE step_id IN (SELECT id FROM step WHERE num = 3 "
 				+ "OR num = 4 OR trip_num = 1)");
 		service.create(a.id, b.id);
 		List<Diff> diffs = service.diffs(a.id, b.id, null);
@@ -441,7 +441,7 @@ public class TurnLanesServicesTest {
 		List<Step> steps = List.of(new Step(1, 1, 1, 1, 10, 10, "a", "{}"), new Step(2, 1, 1, 2, 10, 20, "b", "{}"),
 				new Step(3, 1, 1, 3, 20, 30, "c", "{}"));
 		// the build cuts road 20 once more and does not cut road 10
-		List<RunResult> r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':20,'node':'b','turn':'TL',"
+		List<RunStep> r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':20,'node':'b','turn':'TL',"
 				+ "'lanes':'+TL|C','mute':true,'dist':7,'trace':['TL',null,'','TL','TL','[MUTE] TL']},"
 				+ "{'in':20,'out':20,'node':'x'},{'in':20,'out':30,'node':'c'}]"));
 		Assert.assertEquals(3, r.size());
@@ -529,9 +529,9 @@ public class TurnLanesServicesTest {
 	public void controlOfGivenRoutes() {
 		List<Step> steps = List.of(new Step(1, 1, 1, 1, 1, 2, "n1", "{}"), new Step(2, 1, 1, 2, 2, 3, "n2", "{}"));
 		String first = "{'in':1,'out':2,'node':'n1'}";
-		List<RunResult> given = TurnLanesRunService.results(1, steps, answer("[" + first + ",{'in':2,'out':3,'node':'n2'}]"));
-		List<RunResult> other = TurnLanesRunService.results(1, steps, answer("[" + first + ",{'in':2,'out':4,'node':'n2'}]"));
-		List<RunResult> broken = TurnLanesRunService.results(1, steps,
+		List<RunStep> given = TurnLanesRunService.results(1, steps, answer("[" + first + ",{'in':2,'out':3,'node':'n2'}]"));
+		List<RunStep> other = TurnLanesRunService.results(1, steps, answer("[" + first + ",{'in':2,'out':4,'node':'n2'}]"));
+		List<RunStep> broken = TurnLanesRunService.results(1, steps,
 				new Gson().fromJson("{'num':'1','error':'ArrayIndexOutOfBoundsException'}", JsonObject.class));
 		Assert.assertNull(TurnLanesRunService.ownRouteDiffers(given, given));
 		Assert.assertNull("it fails on either", TurnLanesRunService.ownRouteDiffers(broken, broken));
@@ -568,21 +568,23 @@ public class TurnLanesServicesTest {
 		Assert.assertNull(runService.trip(b.id, 6).control());
 		service.delete(a.id, b.id, null);
 		runService.delete(b.id);
-		Assert.assertEquals("they go with their run", 3, count("run_control"));
+		Assert.assertEquals("they go with their run", 3, count("run_trip"));
 	}
 
 	/** a file of a revision before gets what is new, and keeps its rows */
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v6 = schema.replaceAll("(?s)CREATE TABLE run_control .*?;\n", "").replace("user_version = 7", "user_version = 6");
+		String v7 = schema.replace("run_step", "run_result").replace("run_trip", "run_control")
+				.replace("user_version = 8", "user_version = 7");
+		String v6 = v7.replaceAll("(?s)CREATE TABLE run_control .*?;\n", "").replace("user_version = 7", "user_version = 6");
 		String v5 = v6.replaceAll("(?m)^  route +TEXT, +-- .*\n", "").replaceAll("(?m)^  own_routes .*\n", "")
 				.replace("user_version = 6", "user_version = 5");
 		String v4 = v5.replaceAll("(?s)CREATE TABLE diff_step .*?;\n", "")
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5, v6}) {
+		for (String old : new String[] {v3, v4, v5, v6, v7}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));

@@ -28,7 +28,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 7;
+	static final int SCHEMA_VERSION = 8;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -51,11 +51,20 @@ public class TurnLanesRepositoryConfiguration {
 			"CREATE TABLE run_control (run_id INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE, "
 					+ "trip_num INTEGER NOT NULL, differs TEXT, PRIMARY KEY (run_id, trip_num)) WITHOUT ROWID",
 			"PRAGMA user_version = 7"};
-	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6};
+	/** of revision 7 one of revision 8: the names say what a row is, a step and a trip after a run */
+	private static final String[] FROM_7 = {
+			"ALTER TABLE run_result RENAME TO run_step",
+			"ALTER TABLE run_control RENAME TO run_trip",
+			"DROP INDEX run_result_step_idx",
+			"DROP INDEX run_result_error_idx",
+			"CREATE INDEX run_step_step_idx ON run_step(step_id)",
+			"CREATE INDEX run_step_error_idx ON run_step(run_id) WHERE error IS NOT NULL",
+			"PRAGMA user_version = 8"};
+	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 7; 9 tables.
+			-- Turn-lanes: SQLite schema, revision 8; 9 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -141,8 +150,8 @@ public class TurnLanesRepositoryConfiguration {
 			  UNIQUE (dataset_id, branch, "commit")
 			);
 
-			-- What the build said at one step. A row exists for every step the build drove.
-			CREATE TABLE run_result (
+			-- A step after the run: what the build said there. A row exists for every step the build drove.
+			CREATE TABLE run_step (
 			  run_id  INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
 			  step_id INTEGER NOT NULL REFERENCES step(id),
 			  turn    TEXT,
@@ -155,12 +164,13 @@ public class TurnLanesRepositoryConfiguration {
 			  CHECK (turn IS NOT NULL OR (lanes IS NULL AND mute = 0)),
 			  CHECK (error IS NULL OR turn IS NULL)
 			);
-			CREATE INDEX run_result_step_idx ON run_result(step_id);
+			CREATE INDEX run_step_step_idx ON run_step(step_id);
 			-- the trips a run drove otherwise: for the list of runs
-			CREATE INDEX run_result_error_idx ON run_result(run_id) WHERE error IS NOT NULL;
+			CREATE INDEX run_step_error_idx ON run_step(run_id) WHERE error IS NOT NULL;
 
-			-- A trip that a run given the routes drove a second time, on a route of its own: whether it takes the same one.
-			CREATE TABLE run_control (
+			-- A trip after the run: whether the build takes the route of the trip by itself too.
+			-- A row exists for the trips it was asked that of only: every 50th one of a run given the routes.
+			CREATE TABLE run_trip (
 			  run_id   INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
 			  trip_num INTEGER NOT NULL,
 			  differs  TEXT,                   -- where its own route leaves the trip, NULL when it does not
@@ -223,7 +233,7 @@ public class TurnLanesRepositoryConfiguration {
 			) WITHOUT ROWID;
 			CREATE INDEX diff_step_step_idx ON diff_step(step_id);
 
-			PRAGMA user_version = 7;
+			PRAGMA user_version = 8;
 
 			COMMIT;
 			""";

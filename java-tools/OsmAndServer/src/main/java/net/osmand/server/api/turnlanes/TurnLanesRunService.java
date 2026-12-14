@@ -30,7 +30,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
-import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunStep;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunTrip;
 import net.osmand.tester.GenerateTurnLanesTest;
 
@@ -64,7 +64,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	}
 
 	/** what a run said at a step, null where the run did not come to it */
-	public record StepResult(Step step, RunResult result) {
+	public record StepResult(Step step, RunStep result) {
 	}
 
 	/** control: null when the trip was not driven on the build's own route too */
@@ -101,7 +101,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			String name = "Run " + same.id + " of " + r.branch + (r.commit.isEmpty() ? "" : " " + r.commit);
 			checkState(!isActive(same.id), name + " is " + same.status);
 			checkState(same.assessments == 0, name + " is there and has an assessment: give another commit");
-			checkState(!runs.hasResults(same.id), name + " is there with its results: delete it or give another commit");
+			checkState(!runs.hasSteps(same.id), name + " is there with its results: delete it or give another commit");
 			r.id = same.id;
 			runs.restart(r.id, r.source, r.ownRoutes, r.created);
 		}
@@ -131,8 +131,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 
 	public TripResults trip(long runId, int num) {
 		Run r = getRun(runId);
-		Map<Long, RunResult> results = new HashMap<>();
-		runs.findResults(runId, num).forEach(x -> results.put(x.stepId(), x));
+		Map<Long, RunStep> results = new HashMap<>();
+		runs.findSteps(runId, num).forEach(x -> results.put(x.stepId(), x));
 		return new TripResults(found(datasets.findTrip(r.datasetId, num), "trip", num),
 				datasets.findSteps(r.datasetId, num).stream().map(s -> new StepResult(s, results.get(s.id()))).toList(),
 				runs.findControl(runId, num).orElse(null));
@@ -162,11 +162,11 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 						untraced++;
 					}
 					List<Step> steps = datasets.findSteps(d.id, t.num());
-					List<RunResult> results = results(r.id, steps, answer);
+					List<RunStep> results = results(r.id, steps, answer);
 					Control control = r.ownRoutes || t.num() % CONTROL_EVERY != 1 ? null
 							: new Control(t.num(), ownRouteDiffers(results, results(r.id, steps, answer(driver, trip))));
 					tx.executeWithoutResult(s -> {
-						runs.insertResults(r.id, t.num(), results);
+						runs.insertSteps(r.id, t.num(), results);
 						if (control != null) {
 							runs.insertControl(r.id, control);
 						}
@@ -191,7 +191,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	 * Where the build's own route leaves the trip, null when it does not. The answers on the route it was given hold
 	 * all the same: this only says that the build may route otherwise. Failing on both routes is no difference.
 	 */
-	static String ownRouteDiffers(List<RunResult> given, List<RunResult> own) {
+	static String ownRouteDiffers(List<RunStep> given, List<RunStep> own) {
 		String onGiven = firstError(given), onOwn = firstError(own);
 		if ((onGiven == null) == (onOwn == null)) {
 			return null;
@@ -199,8 +199,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		return onOwn != null ? onOwn : "Only the route of the dataset fails: " + onGiven;
 	}
 
-	private static String firstError(List<RunResult> results) {
-		return results.stream().map(RunResult::error).filter(Objects::nonNull).findFirst().orElse(null);
+	private static String firstError(List<RunStep> results) {
+		return results.stream().map(RunStep::error).filter(Objects::nonNull).findFirst().orElse(null);
 	}
 
 	/** the maps the dataset was made of, not newer ones under the same names: their roads are other ones */
@@ -318,7 +318,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	 * one road may be missing in either of them. Where the build leaves the trip is the error of that step, and the
 	 * steps after it have no result.
 	 */
-	static List<RunResult> results(long runId, List<Step> steps, JsonObject answer) {
+	static List<RunStep> results(long runId, List<Step> steps, JsonObject answer) {
 		if (answer.has("error")) {
 			return List.of(error(runId, steps.get(0), answer.get("error").getAsString()));
 		}
@@ -328,7 +328,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			JsonObject j = e.getAsJsonObject();
 			driven.add(new Driven(j.get("in").getAsLong(), j.get("out").getAsLong(), j.get("node").getAsString(), j));
 		}
-		List<RunResult> out = new ArrayList<>();
+		List<RunStep> out = new ArrayList<>();
 		int k = 0;
 		for (Step s : steps) {
 			int at = k;
@@ -337,7 +337,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			}
 			boolean found = at < driven.size() && driven.get(at).isAt(s);
 			if (!found && s.inWay() == s.outWay()) {
-				out.add(new RunResult(runId, s.id(), null, null, false, null, null, null));
+				out.add(new RunStep(runId, s.id(), null, null, false, null, null, null));
 				continue;
 			}
 			for (Driven extra : driven.subList(k, at)) {
@@ -364,7 +364,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		return out;
 	}
 
-	private static RunResult result(long runId, Step s, JsonObject a, boolean traceOk) {
+	private static RunStep result(long runId, Step s, JsonObject a, boolean traceOk) {
 		String trace = null;
 		if (a.has("trace")) {
 			JsonArray stages = new JsonArray(), after = a.getAsJsonArray("trace");
@@ -380,14 +380,14 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			trace = GSON.toJson(j);
 		}
 		if (!a.has("turn")) {
-			return new RunResult(runId, s.id(), null, null, false, null, trace, null);
+			return new RunStep(runId, s.id(), null, null, false, null, trace, null);
 		}
-		return new RunResult(runId, s.id(), a.get("turn").getAsString(),
+		return new RunStep(runId, s.id(), a.get("turn").getAsString(),
 				a.has("lanes") ? a.get("lanes").getAsString() : null, a.get("mute").getAsBoolean(),
 				a.get("dist").getAsInt(), trace, null);
 	}
 
-	private static RunResult error(long runId, Step s, String error) {
-		return new RunResult(runId, s.id(), null, null, false, null, null, error);
+	private static RunStep error(long runId, Step s, String error) {
+		return new RunStep(runId, s.id(), null, null, false, null, null, error);
 	}
 }
