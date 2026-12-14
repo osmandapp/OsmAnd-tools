@@ -321,6 +321,7 @@ public class TrackAnalyzerService {
 		return r;
 	}
 
+	// Where pnt falls between points ind-1 and ind: 0 at ind-1, 1 at ind
 	private double projectionCoeff(TrkSegment s, WptPt pnt, int ind) {
 		return MapUtils.getProjectionCoeff(pnt.getLatitude(), pnt.getLongitude(),
 				lat(s, ind - 1), lon(s, ind - 1), lat(s, ind), lon(s, ind));
@@ -361,7 +362,7 @@ public class TrackAnalyzerService {
 		return s.getPoints().get(ind).getLon();
 	}
 
-	public String[] getQuadTileShortlinks(List<WptPt> points) {
+	public static String[] getQuadTileShortlinks(List<WptPt> points) {
 		if (points == null || points.isEmpty()) {
 			return new String[0];
 		}
