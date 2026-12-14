@@ -268,6 +268,10 @@ public class WebUserdataService {
 				try (InputStream in = uf.data != null
 						? new ByteArrayInputStream(uf.data)
 						: userdataService.getInputStream(uf)) {
+					if (in == null) {
+						logAndSaveError(FileError.INPUT_STREAM.id + " no-input-stream", uf, nd, result);
+						continue;
+					}
 					if (uf.name.endsWith(INFO_FILE_SUFFIX)) {
 						processInfoFile(in, uf, nd, result);
 						continue;

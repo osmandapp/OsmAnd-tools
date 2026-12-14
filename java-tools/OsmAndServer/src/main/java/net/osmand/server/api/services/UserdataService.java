@@ -1018,7 +1018,7 @@ public class UserdataService {
     
     public InputStream getInputStream(CloudUserFilesRepository.UserFile userFile) {
 		if (!Algorithms.isEmpty(userFile.storage) && userFile.storage.equals("local")) {
-			return new ByteArrayInputStream(userFile.data);
+			return userFile.data != null ? new ByteArrayInputStream(userFile.data) : null;
 		}
         return storageService.getFileInputStream(userFile.storage, userFolder(userFile), storageFileName(userFile));
     }
