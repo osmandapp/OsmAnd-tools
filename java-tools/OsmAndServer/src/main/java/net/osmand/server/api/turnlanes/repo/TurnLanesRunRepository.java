@@ -18,7 +18,7 @@ import com.fasterxml.jackson.annotation.JsonRawValue;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Sql;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 
-/** run and run_result: a dataset driven by one build */
+/** run, run_result and run_control: a dataset driven by one build */
 @Repository
 public class TurnLanesRunRepository {
 
@@ -48,6 +48,9 @@ public class TurnLanesRunRepository {
 		public Long updated;
 		/** the build searched the routes itself, else it was given the ones of the dataset */
 		public boolean ownRoutes;
+		/** not stored: the trips it was given a route of and drove on its own one too, and how many of them went another way */
+		public int controlled;
+		public int ownDiffers;
 		/** not stored: its dataset, the trips to drive, the ones it drove otherwise, how many assessments use it */
 		public String dataset;
 		public int trips;
@@ -62,8 +65,17 @@ public class TurnLanesRunRepository {
 	                        @JsonRawValue String trace, String error) {
 	}
 
-	/** a trip as one run drove it */
-	public record RunTrip(int num, String start, String end, String obf, int steps, int instructions, String error) {
+	/** a trip as one run drove it; control: null when it was not a control one */
+	public record RunTrip(int num, String start, String end, String obf, int steps, int instructions, String error,
+	                      Control control) {
+	}
+
+	/** a trip driven on the build's own route too; differs: where that one leaves the trip, null when it does not */
+	public record Control(int trip, String differs) {
+	}
+
+	/** the trips two runs both controlled: on how many A, B went another way by itself, and the two not alike */
+	public record ControlPair(int trips, int a, int b, int unlike) {
 	}
 
 	private static final RowMapper<Run> RUN = (rs, n) -> {
@@ -81,6 +93,8 @@ public class TurnLanesRunRepository {
 		r.updated = Sql.bigint(rs, "updated");
 		r.ownRoutes = rs.getBoolean("own_routes");
 		r.trips = rs.getInt("trips");
+		r.controlled = rs.getInt("controlled");
+		r.ownDiffers = rs.getInt("own_differs");
 		r.rerouted = rs.getInt("rerouted");
 		r.assessments = rs.getInt("assessments");
 		return r;
@@ -89,11 +103,14 @@ public class TurnLanesRunRepository {
 			rs.getLong("step_id"), rs.getString("turn"), rs.getString("lanes"), rs.getBoolean("mute"),
 			Sql.integer(rs, "dist_to"), rs.getString("trace"), rs.getString("error"));
 	private static final RowMapper<RunTrip> RUN_TRIP = (rs, n) -> new RunTrip(rs.getInt("num"), rs.getString("start"),
-			rs.getString("end"), rs.getString("obf"), rs.getInt("steps"), rs.getInt("instructions"), rs.getString("error"));
+			rs.getString("end"), rs.getString("obf"), rs.getInt("steps"), rs.getInt("instructions"), rs.getString("error"),
+			rs.getBoolean("controlled") ? new Control(rs.getInt("num"), rs.getString("differs")) : null);
 
 	private static final String SELECT = "SELECT r.*, d.name AS dataset, d.progress AS trips, (SELECT COUNT(*) "
 			+ "FROM assessment a WHERE a.run_a = r.id OR a.run_b = r.id) AS assessments, "
-			+ "(SELECT COUNT(*) FROM run_result x WHERE x.run_id = r.id AND x.error IS NOT NULL) AS rerouted "
+			+ "(SELECT COUNT(*) FROM run_result x WHERE x.run_id = r.id AND x.error IS NOT NULL) AS rerouted, "
+			+ "(SELECT COUNT(*) FROM run_control c WHERE c.run_id = r.id) AS controlled, "
+			+ "(SELECT COUNT(c.differs) FROM run_control c WHERE c.run_id = r.id) AS own_differs "
 			+ "FROM run r JOIN dataset d ON d.id = r.dataset_id ";
 
 	private final JdbcTemplate jdbc;
@@ -160,17 +177,36 @@ public class TurnLanesRunRepository {
 		jdbc.update("UPDATE run SET progress = ? WHERE id = ?", progress, runId);
 	}
 
-	private static final Map<String, String> TRIP_ORDER = Map.of("num", "t.num", "obf", "t.obf", "steps",
-			"COUNT(rr.step_id)", "instructions", "COUNT(rr.turn)", "error", "MAX(rr.error)");
+	public void insertControl(long runId, Control c) {
+		jdbc.update("INSERT INTO run_control(run_id, trip_num, differs) VALUES (?, ?, ?)", runId, c.trip(), c.differs());
+	}
 
-	/** rerouted: only the ones it drove otherwise; sort: a key of TRIP_ORDER or null */
-	public List<RunTrip> findTrips(long runId, boolean rerouted, String sort, boolean desc, int offset, int limit) {
+	public Optional<Control> findControl(long runId, int tripNum) {
+		return jdbc.query("SELECT trip_num, differs FROM run_control WHERE run_id = ? AND trip_num = ?",
+				(rs, n) -> new Control(rs.getInt("trip_num"), rs.getString("differs")), runId, tripNum).stream().findFirst();
+	}
+
+	public ControlPair findControls(long runA, long runB) {
+		return jdbc.queryForObject("SELECT COUNT(*) AS trips, COUNT(a.differs) AS a, COUNT(b.differs) AS b, "
+				+ "COUNT(CASE WHEN a.differs IS NOT b.differs THEN 1 END) AS unlike FROM run_control a "
+				+ "JOIN run_control b ON b.run_id = ? AND b.trip_num = a.trip_num WHERE a.run_id = ?",
+				(rs, n) -> new ControlPair(rs.getInt("trips"), rs.getInt("a"), rs.getInt("b"), rs.getInt("unlike")), runB, runA);
+	}
+
+	private static final Map<String, String> TRIP_ORDER = Map.of("num", "t.num", "obf", "t.obf", "steps",
+			"COUNT(rr.step_id)", "instructions", "COUNT(rr.turn)", "error", "MAX(rr.error)", "control", "c.differs");
+
+	/** rerouted: only the ones it drove otherwise; ownDiffers: only the ones its own route is another on; sort: a key of TRIP_ORDER or null */
+	public List<RunTrip> findTrips(long runId, boolean rerouted, boolean ownDiffers, String sort, boolean desc, int offset,
+	                               int limit) {
 		return jdbc.query("SELECT t.num, t.\"start\", t.\"end\", t.obf, COUNT(rr.step_id) AS steps, "
-				+ "COUNT(rr.turn) AS instructions, MAX(rr.error) AS error FROM run r "
+				+ "COUNT(rr.turn) AS instructions, MAX(rr.error) AS error, "
+				+ "c.trip_num IS NOT NULL AS controlled, c.differs FROM run r "
 				+ "JOIN trip t ON t.dataset_id = r.dataset_id AND t.num <= r.progress "
 				+ "JOIN step s ON s.dataset_id = t.dataset_id AND s.trip_num = t.num "
 				+ "LEFT JOIN run_result rr ON rr.run_id = r.id AND rr.step_id = s.id "
-				+ "WHERE r.id = ? GROUP BY t.num " + (rerouted ? "HAVING MAX(rr.error) IS NOT NULL " : "")
+				+ "LEFT JOIN run_control c ON c.run_id = r.id AND c.trip_num = t.num "
+				+ "WHERE r.id = ? " + (ownDiffers ? "AND c.differs IS NOT NULL " : "") + "GROUP BY t.num " + (rerouted ? "HAVING MAX(rr.error) IS NOT NULL " : "")
 				+ Sql.order(TRIP_ORDER, sort, desc) + "LIMIT ? OFFSET ?", RUN_TRIP, runId, limit, offset);
 	}
 

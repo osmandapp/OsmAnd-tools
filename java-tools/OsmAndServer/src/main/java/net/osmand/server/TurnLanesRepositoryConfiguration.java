@@ -28,7 +28,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 6;
+	static final int SCHEMA_VERSION = 7;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -46,11 +46,16 @@ public class TurnLanesRepositoryConfiguration {
 			"ALTER TABLE trip ADD COLUMN route TEXT",
 			"ALTER TABLE run ADD COLUMN own_routes INTEGER NOT NULL DEFAULT 1 CHECK (own_routes IN (0,1))",
 			"PRAGMA user_version = 6"};
-	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5};
+	/** of revision 6 one of revision 7 */
+	private static final String[] FROM_6 = {
+			"CREATE TABLE run_control (run_id INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE, "
+					+ "trip_num INTEGER NOT NULL, differs TEXT, PRIMARY KEY (run_id, trip_num)) WITHOUT ROWID",
+			"PRAGMA user_version = 7"};
+	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 6; 8 tables.
+			-- Turn-lanes: SQLite schema, revision 7; 9 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -154,6 +159,14 @@ public class TurnLanesRepositoryConfiguration {
 			-- the trips a run drove otherwise: for the list of runs
 			CREATE INDEX run_result_error_idx ON run_result(run_id) WHERE error IS NOT NULL;
 
+			-- A trip that a run given the routes drove a second time, on a route of its own: whether it takes the same one.
+			CREATE TABLE run_control (
+			  run_id   INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+			  trip_num INTEGER NOT NULL,
+			  differs  TEXT,                   -- where its own route leaves the trip, NULL when it does not
+			  PRIMARY KEY (run_id, trip_num)
+			) WITHOUT ROWID;
+
 			-- A fix A -> B under one version of the rules.
 			CREATE TABLE assessment (
 			  run_a      INTEGER NOT NULL REFERENCES run(id),
@@ -210,7 +223,7 @@ public class TurnLanesRepositoryConfiguration {
 			) WITHOUT ROWID;
 			CREATE INDEX diff_step_step_idx ON diff_step(step_id);
 
-			PRAGMA user_version = 6;
+			PRAGMA user_version = 7;
 
 			COMMIT;
 			""";

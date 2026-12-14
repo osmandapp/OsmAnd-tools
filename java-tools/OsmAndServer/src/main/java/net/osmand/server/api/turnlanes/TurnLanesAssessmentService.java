@@ -23,6 +23,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Verdic
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
 
@@ -64,7 +65,8 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		public String comment;
 	}
 
-	public record View(Assessment assessment, boolean readOnly, TurnLanesEstimate.Result estimate) {
+	/** control: what the trips both runs drove on their own routes too say */
+	public record View(Assessment assessment, boolean readOnly, TurnLanesEstimate.Result estimate, ControlPair control) {
 	}
 
 	/** an answer with its distance to the expected one */
@@ -127,7 +129,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 			s.estimation = estimate.red();
 		}
 		s.zone = estimate.zone().name();
-		return new View(s, isReadOnly(s), estimate);
+		return new View(s, isReadOnly(s), estimate, runs.findControls(runA, runB));
 	}
 
 	/** n more diffs to mark: what the grey zone asks for */

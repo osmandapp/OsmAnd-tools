@@ -27,6 +27,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
@@ -66,7 +67,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	public record StepResult(Step step, RunResult result) {
 	}
 
-	public record TripResults(Trip trip, List<StepResult> steps) {
+	/** control: null when the trip was not driven on the build's own route too */
+	public record TripResults(Trip trip, List<StepResult> steps, Control control) {
 	}
 
 	// ---------------------------------------------------------------- run
@@ -121,10 +123,10 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		runs.delete(id);
 	}
 
-	/** rerouted: only the ones it drove otherwise */
-	public List<RunTrip> trips(long runId, boolean rerouted, String sort, boolean desc, int offset, int limit) {
+	/** rerouted: only the ones it drove otherwise; ownDiffers: only the ones its own route is another on */
+	public List<RunTrip> trips(long runId, boolean rerouted, boolean ownDiffers, String sort, boolean desc, int offset, int limit) {
 		getRun(runId);
-		return runs.findTrips(runId, rerouted, sort, desc, offset, limit);
+		return runs.findTrips(runId, rerouted, ownDiffers, sort, desc, offset, limit);
 	}
 
 	public TripResults trip(long runId, int num) {
@@ -132,7 +134,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		Map<Long, RunResult> results = new HashMap<>();
 		runs.findResults(runId, num).forEach(x -> results.put(x.stepId(), x));
 		return new TripResults(found(datasets.findTrip(r.datasetId, num), "trip", num),
-				datasets.findSteps(r.datasetId, num).stream().map(s -> new StepResult(s, results.get(s.id()))).toList());
+				datasets.findSteps(r.datasetId, num).stream().map(s -> new StepResult(s, results.get(s.id()))).toList(),
+				runs.findControl(runId, num).orElse(null));
 	}
 
 	// ---------------------------------------------------------------- driving
@@ -160,10 +163,14 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 					}
 					List<Step> steps = datasets.findSteps(d.id, t.num());
 					List<RunResult> results = results(r.id, steps, answer);
-					if (!r.ownRoutes && t.num() % CONTROL_EVERY == 1) {
-						checkSameRoute(t.num(), results, results(r.id, steps, answer(driver, trip)));
-					}
-					tx.executeWithoutResult(s -> runs.insertResults(r.id, t.num(), results));
+					Control control = r.ownRoutes || t.num() % CONTROL_EVERY != 1 ? null
+							: new Control(t.num(), ownRouteDiffers(results, results(r.id, steps, answer(driver, trip))));
+					tx.executeWithoutResult(s -> {
+						runs.insertResults(r.id, t.num(), results);
+						if (control != null) {
+							runs.insertControl(r.id, control);
+						}
+					});
 					done++;
 				}
 			}
@@ -180,11 +187,16 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		return answer;
 	}
 
-	/** a build that drives otherwise must not be given the routes: what it would do on its own ones is not seen */
-	static void checkSameRoute(int num, List<RunResult> given, List<RunResult> own) {
-		String a = firstError(given), b = firstError(own);
-		checkState((a == null) == (b == null), "Trip " + num + ": this build drives otherwise by itself ("
-				+ (b == null ? "given the route: " + a : b) + ")" + OWN_ROUTES_HINT);
+	/**
+	 * Where the build's own route leaves the trip, null when it does not. The answers on the route it was given hold
+	 * all the same: this only says that the build may route otherwise. Failing on both routes is no difference.
+	 */
+	static String ownRouteDiffers(List<RunResult> given, List<RunResult> own) {
+		String onGiven = firstError(given), onOwn = firstError(own);
+		if ((onGiven == null) == (onOwn == null)) {
+			return null;
+		}
+		return onOwn != null ? onOwn : "Only the route of the dataset fails: " + onGiven;
 	}
 
 	private static String firstError(List<RunResult> results) {

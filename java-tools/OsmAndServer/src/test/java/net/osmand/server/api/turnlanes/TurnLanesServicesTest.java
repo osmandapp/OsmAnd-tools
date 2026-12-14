@@ -38,9 +38,12 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunResult;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunTrip;
 
 /** the services over a new turn-lanes.db, without maps and builds: the answers of the builds are written by hand */
 public class TurnLanesServicesTest {
@@ -395,15 +398,15 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals(List.of(4, 1), gen.trips(d.id, null, "length", true, 0, 2).stream().map(x -> x.num()).toList());
 		Assert.assertEquals(List.of(4, 3), gen.trips(d.id, null, "num", true, 0, 2).stream().map(x -> x.num()).toList());
 		for (boolean desc : new boolean[] {false, true}) {
-			Assert.assertEquals(2, runService.trips(r.id, false, "error", desc, 0, 10).get(0).num());
+			Assert.assertEquals(2, runService.trips(r.id, false, false, "error", desc, 0, 10).get(0).num());
 		}
-		Assert.assertEquals(List.of(1, 3, 2, 4), runService.trips(r.id, false, "instructions", true, 0, 10).stream()
+		Assert.assertEquals(List.of(1, 3, 2, 4), runService.trips(r.id, false, false, "instructions", true, 0, 10).stream()
 				.map(x -> x.num()).toList());
 		for (String sort : new String[] {"obf", "steps"}) {
-			Assert.assertEquals(4, runService.trips(r.id, false, sort, true, 0, 10).size());
+			Assert.assertEquals(4, runService.trips(r.id, false, false, sort, true, 0, 10).size());
 		}
 		refused(() -> gen.trips(d.id, null, "num; DROP TABLE trip", false, 0, 10));
-		refused(() -> runService.trips(r.id, false, "t.num", false, 0, 10));
+		refused(() -> runService.trips(r.id, false, false, "t.num", false, 0, 10));
 	}
 
 	@Test
@@ -479,8 +482,8 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals(0, runService.getRun(b.id).rerouted);
 		lose(d, b, 3);
 		Assert.assertEquals(1, runService.getRun(b.id).rerouted);
-		Assert.assertEquals(6, runService.trips(b.id, false, null, false, 0, 10).size());
-		Assert.assertEquals(3, runService.trips(b.id, true, null, false, 0, 10).get(0).num());
+		Assert.assertEquals(6, runService.trips(b.id, false, false, null, false, 0, 10).size());
+		Assert.assertEquals(3, runService.trips(b.id, true, false, null, false, 0, 10).get(0).num());
 		Assessment s = service.create(a.id, b.id).assessment();
 		Assert.assertEquals("B alone lost it", List.of(6, 1, 0, 1), List.of(s.trips, s.rerouted, s.lostA, s.lostB));
 		Diff diff = service.diffs(a.id, b.id, null).get(0);
@@ -515,13 +518,13 @@ public class TurnLanesServicesTest {
 		Assert.assertTrue(runs.find(r.id).orElseThrow().ownRoutes);
 	}
 
-	/** the control of a run that was given the routes: the build has to come to the same roads by itself */
 	/** TurnLanesBuilds copies one class file to the build: a nested class would stay behind */
 	@Test
 	public void runnerIsOneClass() {
 		Assert.assertEquals(0, TurnLanesRunner.class.getDeclaredClasses().length);
 	}
 
+	/** a run that was given the routes: whether the build comes to the same roads by itself */
 	@Test
 	public void controlOfGivenRoutes() {
 		List<Step> steps = List.of(new Step(1, 1, 1, 1, 1, 2, "n1", "{}"), new Step(2, 1, 1, 2, 2, 3, "n2", "{}"));
@@ -530,23 +533,56 @@ public class TurnLanesServicesTest {
 		List<RunResult> other = TurnLanesRunService.results(1, steps, answer("[" + first + ",{'in':2,'out':4,'node':'n2'}]"));
 		List<RunResult> broken = TurnLanesRunService.results(1, steps,
 				new Gson().fromJson("{'num':'1','error':'ArrayIndexOutOfBoundsException'}", JsonObject.class));
-		TurnLanesRunService.checkSameRoute(1, given, given);
-		TurnLanesRunService.checkSameRoute(1, broken, broken);
-		conflict(() -> TurnLanesRunService.checkSameRoute(1, given, other));
-		conflict(() -> TurnLanesRunService.checkSameRoute(1, broken, given));
+		Assert.assertNull(TurnLanesRunService.ownRouteDiffers(given, given));
+		Assert.assertNull("it fails on either", TurnLanesRunService.ownRouteDiffers(broken, broken));
+		Assert.assertEquals("Another route: 2 -> 4 at n2", TurnLanesRunService.ownRouteDiffers(given, other));
+		Assert.assertEquals("Only the route of the dataset fails: ArrayIndexOutOfBoundsException",
+				TurnLanesRunService.ownRouteDiffers(broken, given));
+	}
+
+	/** a control trip that went another way is marked, and is compared as the others are */
+	@Test
+	public void controlTripsAreOnlyMarked() {
+		Dataset d = dataset(6, 1);
+		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
+		Assert.assertEquals(new ControlPair(0, 0, 0, 0), service.create(a.id, b.id).control());
+		for (Run r : List.of(a, b)) {
+			runs.insertControl(r.id, new Control(1, null));
+			runs.insertControl(r.id, new Control(2, "Another route: 1 -> 9"));
+		}
+		Assert.assertEquals("alike: not of the fix", new ControlPair(2, 1, 1, 0), service.open(a.id, b.id, null).control());
+		runs.insertControl(a.id, new Control(3, null));
+		runs.insertControl(b.id, new Control(3, "Another route: 2 -> 9"));
+		runs.insertControl(b.id, new Control(4, "only B was asked"));
+		Assert.assertEquals(new ControlPair(3, 1, 2, 1), service.open(a.id, b.id, null).control());
+		Assert.assertEquals("in the differences all the same", List.of(1, 2, 3, 4, 5, 6), trips(service.diffs(a.id, b.id, null).get(0)));
+		Run got = runService.getRun(b.id);
+		Assert.assertEquals(List.of(4, 3, 0), List.of(got.controlled, got.ownDiffers, got.rerouted));
+		List<RunTrip> marked = runService.trips(b.id, false, true, "control", true, 0, 10);
+		Assert.assertEquals(List.of(4, 3, 2), marked.stream().map(RunTrip::num).toList());
+		Assert.assertEquals("Another route: 2 -> 9", marked.get(1).control().differs());
+		List<RunTrip> all = runService.trips(b.id, false, false, null, false, 0, 10);
+		Assert.assertEquals(new Control(1, null), all.get(0).control());
+		Assert.assertNull("not a control one", all.get(5).control());
+		Assert.assertEquals("Another route: 2 -> 9", runService.trip(b.id, 3).control().differs());
+		Assert.assertNull(runService.trip(b.id, 6).control());
+		service.delete(a.id, b.id, null);
+		runService.delete(b.id);
+		Assert.assertEquals("they go with their run", 3, count("run_control"));
 	}
 
 	/** a file of a revision before gets what is new, and keeps its rows */
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v5 = schema.replaceAll("(?m)^  route +TEXT, +-- .*\n", "").replaceAll("(?m)^  own_routes .*\n", "")
+		String v6 = schema.replaceAll("(?s)CREATE TABLE run_control .*?;\n", "").replace("user_version = 7", "user_version = 6");
+		String v5 = v6.replaceAll("(?m)^  route +TEXT, +-- .*\n", "").replaceAll("(?m)^  own_routes .*\n", "")
 				.replace("user_version = 6", "user_version = 5");
 		String v4 = v5.replaceAll("(?s)CREATE TABLE diff_step .*?;\n", "")
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5}) {
+		for (String old : new String[] {v3, v4, v5, v6}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));

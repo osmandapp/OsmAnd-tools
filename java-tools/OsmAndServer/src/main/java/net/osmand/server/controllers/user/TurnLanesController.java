@@ -235,11 +235,12 @@ public class TurnLanesController {
 	@GetMapping("/runs/{id}/trips")
 	@ResponseBody
 	public List<RunTrip> runTrips(@PathVariable long id, @RequestParam(defaultValue = "false") boolean rerouted,
+	                              @RequestParam(defaultValue = "false") boolean ownDiffers,
 	                              @RequestParam(required = false) String sort,
 	                              @RequestParam(defaultValue = "false") boolean desc,
 	                              @RequestParam(defaultValue = "0") int offset,
 	                              @RequestParam(defaultValue = "500") int limit) {
-		return runs.trips(id, rerouted, sort, desc, offset, page(limit));
+		return runs.trips(id, rerouted, ownDiffers, sort, desc, offset, page(limit));
 	}
 
 	@GetMapping("/runs/{id}/trips/{num}")
