@@ -346,6 +346,17 @@ public class UserdataController {
 		}
 	}
 
+	@PostMapping(value = "/delete-file-versions")
+	public ResponseEntity<String> deleteFileVersions(@RequestBody List<MapApiController.FileData> files,
+	                                                 @RequestParam(name = "deviceid", required = true) int deviceId,
+	                                                 @RequestParam(name = "accessToken", required = true) String accessToken) {
+		CloudUserDevice dev = checkToken(deviceId, accessToken);
+		if (dev == null) {
+			return userdataService.tokenNotValidError();
+		}
+		return userdataService.deleteFileVersions(files, dev);
+	}
+
 	@PostMapping(value = "/empty-trash")
 	public ResponseEntity<String> emptyTrash(@RequestBody List<MapApiController.FileData> files,
 	                                        @RequestParam(name = "deviceid", required = true) int deviceId,
