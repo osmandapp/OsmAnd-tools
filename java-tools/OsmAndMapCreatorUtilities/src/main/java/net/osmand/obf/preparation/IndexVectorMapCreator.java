@@ -119,6 +119,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
     private BasemapProcessor checkSeaTile;
 	private PropagateToNodes propagateToNodes;
 	private final Long lastModifiedDate;
+	private final PlaceNodeIndex placeNodeIndex = new PlaceNodeIndex();
 
     public IndexVectorMapCreator(Log logMapDataWarn, MapZooms mapZooms, MapRenderingTypesEncoder renderingTypes,
             IndexCreatorSettings settings, PropagateToNodes propagateToNodes, Long lastModifiedDate) {
@@ -162,6 +163,19 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         }
         generatedIds.add(gen);
         return gen;
+    }
+
+    /**
+     * Index a named place node for the duplicate check of relation label points. Called for every
+     * node while the OSM file is read, before relations are processed.
+     */
+    public void registerPlaceNode(Node n) {
+        if (!settings.indexMap || !settings.indexMultipolygon
+                || settings.keepOnlyRouteRelationObjects
+                || !renderingTypes.hasRelationLabelTypes()) {
+            return;
+        }
+        placeNodeIndex.register(n);
     }
 
     public void indexMapRelationsAndMultiPolygons(Entity e, OsmDbAccessorContext ctx, IndexCreationContext icc)
@@ -298,7 +312,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                             tags.get(OSMTagKey.NAME.getValue()), e.getId()));
                 }
                 // the land is drawn by the coastline, keep only the island name
-                createCenterNodeForRelation(e, tags, icc);
+                createCenterNodeForRelation(e, tags, false, icc);
                 return;
             }
         }
@@ -816,27 +830,39 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
             }
         }
         OverpassFetcher.getInstance().fetchCompleteGeometryRelation(e, ctx, lastModifiedDate);
-        createCenterNodeForRelation(e, tags, icc);
+        createCenterNodeForRelation(e, tags, true, icc);
     }
 
-    private void createCenterNodeForRelation(Relation e, Map<String, String> tags, IndexCreationContext icc)
-            throws SQLException {
+    private void createCenterNodeForRelation(Relation e, Map<String, String> tags, boolean checkPlaceNodeDuplicates,
+                                             IndexCreationContext icc) throws SQLException {
         MultipolygonBuilder mb = new MultipolygonBuilder();
         mb.setId(e.getId());
         mb.createInnerAndOuterWays(e);
-        List<Node> largestRing = null;
-        for (Multipolygon m : mb.splitPerOuterRing(logMapDataWarn)) {
+        List<Multipolygon> polygons = mb.splitPerOuterRing(logMapDataWarn);
+        if (checkPlaceNodeDuplicates && placeNodeIndex.hasSameNameInside(polygons, tags)) {
+            log.info("Skip label point for relation " + e.getId()
+                    + ": place node with same name already inside");
+            return;
+        }
+        Ring largestRing = null;
+        Multipolygon largestPolygon = null;
+        for (Multipolygon m : polygons) {
             for (Ring r : m.getOuterRings()) {
-                List<Node> border = r.getBorder();
-                if (largestRing == null || border.size() > largestRing.size()) {
-                    largestRing = border;
+                if (largestRing == null || r.getArea() > largestRing.getArea()) {
+                    largestRing = r;
+                    largestPolygon = m;
                 }
             }
         }
-        if (largestRing == null || largestRing.isEmpty()) {
+        if (largestRing == null || largestRing.getBorder().isEmpty()) {
             return;
         }
-        LatLon center = OsmMapUtils.getComplexPolyCenter(largestRing, null);
+        // the label must not fall into a hole (a lake) of the polygon
+        List<List<Node>> innerWays = new ArrayList<>();
+        for (Ring r : largestPolygon.getInnerRings()) {
+            innerWays.add(r.getBorder());
+        }
+        LatLon center = OsmMapUtils.getComplexPolyCenter(largestRing.getBorder(), innerWays);
         if (center == null) {
             return;
         }

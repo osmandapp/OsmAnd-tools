@@ -113,6 +113,11 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		return false;
 	}
 
+	public boolean hasRelationLabelTypes() {
+		checkIfInitNeeded();
+		return !relationLabelTypes.isEmpty();
+	}
+
 	public List<MapRouteTag> getRouteTags() {
 		checkIfInitNeeded();
 		return routeTags;
