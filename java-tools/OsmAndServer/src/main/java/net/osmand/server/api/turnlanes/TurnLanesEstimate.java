@@ -337,7 +337,7 @@ public final class TurnLanesEstimate {
 					+ "for all RED.", 100 * r.uncovered));
 		}
 		if (!r.majorReds.isEmpty()) {
-			e.add(r.majorReds.size() + " major RED (T1, dist above " + (int) MAJOR + "): a veto, if the criterion takes one.");
+			e.add(r.majorReds.size() + " major RED (T1, diversity above " + (int) MAJOR + "): a veto, if the criterion takes one.");
 		}
 		List<String> mixed = r.classes.stream().filter(c -> c.green > 0 && c.red > 0).map(ClassShare::id).toList();
 		if (!mixed.isEmpty()) {

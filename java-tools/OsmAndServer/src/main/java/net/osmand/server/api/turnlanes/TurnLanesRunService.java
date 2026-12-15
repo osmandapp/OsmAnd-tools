@@ -337,7 +337,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			}
 			boolean found = at < driven.size() && driven.get(at).isAt(s);
 			if (!found && s.inWay() == s.outWay()) {
-				out.add(new RunStep(runId, s.id(), null, null, false, null, null, null));
+				out.add(new RunStep(runId, s.id(), null, null, false, null, null, null, false));
 				continue;
 			}
 			for (Driven extra : driven.subList(k, at)) {
@@ -380,14 +380,14 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			trace = GSON.toJson(j);
 		}
 		if (!a.has("turn")) {
-			return new RunStep(runId, s.id(), null, null, false, null, trace, null);
+			return new RunStep(runId, s.id(), null, null, false, null, trace, null, true);
 		}
 		return new RunStep(runId, s.id(), a.get("turn").getAsString(),
 				a.has("lanes") ? a.get("lanes").getAsString() : null, a.get("mute").getAsBoolean(),
-				a.get("dist").getAsInt(), trace, null);
+				a.get("dist").getAsInt(), trace, null, true);
 	}
 
 	private static RunStep error(long runId, Step s, String error) {
-		return new RunStep(runId, s.id(), null, null, false, null, null, error);
+		return new RunStep(runId, s.id(), null, null, false, null, null, error, null);
 	}
 }

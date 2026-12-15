@@ -44,6 +44,8 @@ public class TurnLanesRunRepository {
 		public int progress;
 		public String error;
 		public long created;
+		/** when it began to run, null before or when made before revision 9 */
+		public Long started;
 		/** the last change of status */
 		public Long updated;
 		/** the build searched the routes itself, else it was given the ones of the dataset */
@@ -60,9 +62,13 @@ public class TurnLanesRunRepository {
 		public String phase;
 	}
 
-	/** a step after a run: what the build said there, turn null when it drove it silently */
+	/**
+	 * a step after a run: what the build said there, turn null when it drove it silently; segmentStart: whether a
+	 * segment of the build's route begins here, the only place it can say something, null with an error or of a run
+	 * before revision 10
+	 */
 	public record RunStep(long runId, long stepId, String turn, String lanes, boolean mute, Integer distTo,
-	                        @JsonRawValue String trace, String error) {
+	                        @JsonRawValue String trace, String error, Boolean segmentStart) {
 	}
 
 	/** a trip as one run drove it; control: null when it was not a control one */
@@ -89,6 +95,7 @@ public class TurnLanesRunRepository {
 		r.progress = rs.getInt("progress");
 		r.error = rs.getString("error");
 		r.created = rs.getLong("created");
+		r.started = Sql.bigint(rs, "started");
 		r.dataset = rs.getString("dataset");
 		r.updated = Sql.bigint(rs, "updated");
 		r.ownRoutes = rs.getBoolean("own_routes");
@@ -101,7 +108,7 @@ public class TurnLanesRunRepository {
 	};
 	private static final RowMapper<RunStep> RUN_STEP = (rs, n) -> new RunStep(rs.getLong("run_id"),
 			rs.getLong("step_id"), rs.getString("turn"), rs.getString("lanes"), rs.getBoolean("mute"),
-			Sql.integer(rs, "dist_to"), rs.getString("trace"), rs.getString("error"));
+			Sql.integer(rs, "dist_to"), rs.getString("trace"), rs.getString("error"), Sql.bool(rs, "segment_start"));
 	private static final RowMapper<RunTrip> RUN_TRIP = (rs, n) -> new RunTrip(rs.getInt("num"), rs.getString("start"),
 			rs.getString("end"), rs.getString("obf"), rs.getInt("steps"), rs.getInt("instructions"), rs.getString("error"),
 			rs.getBoolean("controlled") ? new Control(rs.getInt("num"), rs.getString("differs")) : null);
@@ -151,12 +158,13 @@ public class TurnLanesRunRepository {
 	/** a run that has no results yet, to be driven from the start */
 	public void restart(long id, Run.Source source, boolean ownRoutes, long created) {
 		jdbc.update("UPDATE run SET source = ?, own_routes = ?, status = ?, progress = 0, error = NULL, "
-				+ "created = ?, updated = ? WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
+				+ "created = ?, started = NULL, updated = ? WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
 	}
 
 	public void setStatus(long id, Status status, String error) {
-		jdbc.update("UPDATE run SET status = ?, error = ?, updated = ? WHERE id = ?", status.name(), error,
-				System.currentTimeMillis(), id);
+		long now = System.currentTimeMillis();
+		jdbc.update("UPDATE run SET status = ?, error = ?, updated = ?, started = CASE WHEN ? THEN ? ELSE started END "
+				+ "WHERE id = ?", status.name(), error, now, status == Status.RUNNING, now, id);
 	}
 
 	/** its results go with it; refused by the database while there is an assessment */
@@ -171,9 +179,9 @@ public class TurnLanesRunRepository {
 
 	/** what a run said on one trip */
 	public void insertSteps(long runId, int progress, List<RunStep> results) {
-		jdbc.batchUpdate("INSERT INTO run_step(run_id, step_id, turn, lanes, mute, dist_to, trace, error) "
-				+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", results, 500, (ps, r) -> Sql.set(ps, r.runId(), r.stepId(), r.turn(),
-				r.lanes(), r.mute(), r.distTo(), r.trace(), r.error()));
+		jdbc.batchUpdate("INSERT INTO run_step(run_id, step_id, turn, lanes, mute, dist_to, trace, error, "
+				+ "segment_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", results, 500, (ps, r) -> Sql.set(ps, r.runId(),
+				r.stepId(), r.turn(), r.lanes(), r.mute(), r.distTo(), r.trace(), r.error(), r.segmentStart()));
 		jdbc.update("UPDATE run SET progress = ? WHERE id = ?", progress, runId);
 	}
 

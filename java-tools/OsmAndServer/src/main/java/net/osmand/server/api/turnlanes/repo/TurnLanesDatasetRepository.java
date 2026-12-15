@@ -37,6 +37,8 @@ public class TurnLanesDatasetRepository {
 		public int limitTrips;
 		/** trips through one junction at most, null: no limit */
 		public Integer maxDriveWays;
+		/** steps of a trip at most, null: no limit */
+		public Integer maxSteps;
 		public String profile;
 		public String level;
 		public Double minKm;
@@ -85,6 +87,7 @@ public class TurnLanesDatasetRepository {
 		d.obfPrefixes = rs.getString("obf_prefixes");
 		d.limitTrips = rs.getInt("limit_trips");
 		d.maxDriveWays = Sql.integer(rs, "max_drive_ways");
+		d.maxSteps = Sql.integer(rs, "max_steps");
 		d.profile = rs.getString("profile");
 		d.level = rs.getString("level");
 		d.minKm = Sql.real(rs, "min_km");
@@ -127,10 +130,10 @@ public class TurnLanesDatasetRepository {
 		GeneratedKeyHolder key = new GeneratedKeyHolder();
 		jdbc.update(c -> {
 			PreparedStatement ps = c.prepareStatement("INSERT INTO dataset(name, created, labels, obf_folder, "
-					+ "obf_prefixes, limit_trips, max_drive_ways, profile, level, min_km, max_km, status, updated) "
-					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
-			Sql.set(ps, d.name, d.created, d.labels, d.obfFolder, d.obfPrefixes, d.limitTrips, d.maxDriveWays, d.profile,
-					d.level, d.minKm, d.maxKm, d.status.name(), d.created);
+					+ "obf_prefixes, limit_trips, max_drive_ways, max_steps, profile, level, min_km, max_km, status, updated) "
+					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
+			Sql.set(ps, d.name, d.created, d.labels, d.obfFolder, d.obfPrefixes, d.limitTrips, d.maxDriveWays, d.maxSteps,
+					d.profile, d.level, d.minKm, d.maxKm, d.status.name(), d.created);
 			return ps;
 		}, key);
 		d.id = Objects.requireNonNull(key.getKey()).longValue();

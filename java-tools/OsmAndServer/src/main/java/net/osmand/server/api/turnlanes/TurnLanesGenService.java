@@ -61,6 +61,8 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		public Integer limitTrips;
 		/** trips through one junction at most, no limit when null */
 		public Integer maxDriveWays;
+		/** steps of a trip at most, no limit when null: a longer trip is left out */
+		public Integer maxSteps;
 		public String profile;
 		/** which junctions maxDriveWays counts: with a road of this class or a higher one, all when empty */
 		public String level;
@@ -115,6 +117,8 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		check(d.limitTrips > 0, "Limit of trips: 1 or more");
 		d.maxDriveWays = req.maxDriveWays;
 		check(d.maxDriveWays == null || d.maxDriveWays > 0, "Max drive ways: 1 or more, or empty");
+		d.maxSteps = req.maxSteps;
+		check(d.maxSteps == null || d.maxSteps > 0, "Max steps: 1 or more, or empty");
 		GenerateTurnLanesTest.Options defaults = new GenerateTurnLanesTest.Options();
 		d.profile = text(req.profile).isEmpty() ? defaults.profile : text(req.profile);
 		d.level = text(req.level).isEmpty() ? null : text(req.level);
@@ -249,6 +253,9 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		public boolean take(LatLon start, LatLon end, boolean leftSide, List<RouteSegmentResult> route,
 		                    RoutingContext ctx) {
 			List<Place> places = TurnLanesContext.places(route, ctx);
+			if (dataset.maxSteps != null && places.size() > dataset.maxSteps) {
+				return false;
+			}
 			if (dataset.maxDriveWays != null) {
 				Set<String> junctions = new HashSet<>();
 				for (Place p : places) {

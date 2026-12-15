@@ -4,6 +4,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 import javax.sql.DataSource;
@@ -26,6 +27,7 @@ import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Card;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Decision;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Label;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.View;
+import net.osmand.server.api.turnlanes.TurnLanesGenService.DatasetRequest;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Assessment;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Diff;
@@ -120,8 +122,8 @@ public class TurnLanesServicesTest {
 		for (Trip t : datasets.findTrips(d.id, 0, 1000)) {
 			List<RunStep> results = new ArrayList<>();
 			for (Step s : datasets.findSteps(d.id, t.num())) {
-				results.add(s.num() == 1 ? new RunStep(r.id, s.id(), null, null, false, null, null, null)
-						: new RunStep(r.id, s.id(), turn, lanes, false, 100, null, null));
+				results.add(s.num() == 1 ? new RunStep(r.id, s.id(), null, null, false, null, null, null, true)
+						: new RunStep(r.id, s.id(), turn, lanes, false, 100, null, null, true));
 			}
 			runs.insertSteps(r.id, t.num(), results);
 		}
@@ -450,10 +452,18 @@ public class TurnLanesServicesTest {
 		Assert.assertTrue(r.get(1).mute());
 		Assert.assertTrue(r.get(1).trace(), r.get(1).trace().contains("[\"getTurnInfo\",\"TL\"]"));
 		Assert.assertNull(r.get(2).turn());
+		Assert.assertEquals("road 10 is not cut at a", Arrays.asList(false, true, true),
+				r.stream().map(RunStep::segmentStart).toList());
+		r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':10,'node':'a'},{'in':10,'out':20,'node':'b'},"
+				+ "{'in':20,'out':30,'node':'c'}]"));
+		Assert.assertEquals("now it is, silently", Arrays.asList(true, true, true),
+				r.stream().map(RunStep::segmentStart).toList());
+		Assert.assertNull(r.get(0).turn());
 
 		r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':20,'node':'b'},{'in':20,'out':40,'node':'c'}]"));
 		Assert.assertEquals(3, r.size());
 		Assert.assertEquals("Another route: 20 -> 40 at c", r.get(2).error());
+		Assert.assertNull("not driven there", r.get(2).segmentStart());
 		r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':20,'node':'b'}]"));
 		Assert.assertEquals("The route ends before it", r.get(2).error());
 		r = TurnLanesRunService.results(5, steps, answer("[{'in':10,'out':20,'node':'b'},{'in':20,'out':30,'node':'c'},"
@@ -571,11 +581,54 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals("they go with their run", 3, count("run_trip"));
 	}
 
+	/** a run keeps when it began, the time in the queue is not its own; driven again it begins anew */
+	@Test
+	public void startOfRun() {
+		Dataset d = dataset(1, 1);
+		Run r = new Run();
+		r.datasetId = d.id;
+		r.source = Source.night;
+		r.branch = "b";
+		r.created = 1;
+		r.status = Status.QUEUED;
+		runs.insert(r);
+		Assert.assertNull(runs.find(r.id).orElseThrow().started);
+		runs.setStatus(r.id, Status.RUNNING, null);
+		Long started = runs.find(r.id).orElseThrow().started;
+		Assert.assertTrue(started > 1);
+		runs.setStatus(r.id, Status.DONE, null);
+		Run done = runs.find(r.id).orElseThrow();
+		Assert.assertEquals(started, done.started);
+		Assert.assertTrue(done.updated >= started);
+		List<Step> steps = datasets.findSteps(d.id, 1);
+		runs.insertSteps(r.id, 1, List.of(new RunStep(r.id, steps.get(0).id(), null, null, false, null, null, null, false),
+				new RunStep(r.id, steps.get(1).id(), null, null, false, null, null, "x", null)));
+		Assert.assertEquals(Arrays.asList(false, null), runs.findSteps(r.id, 1).stream().map(RunStep::segmentStart).toList());
+		jdbc.update("DELETE FROM run_step");
+		runs.restart(r.id, Source.night, true, 2);
+		Assert.assertNull(runs.find(r.id).orElseThrow().started);
+	}
+
+	@Test
+	public void maxStepsOfDataset() {
+		DatasetRequest req = new DatasetRequest();
+		req.name = "x";
+		req.obfFolder = tmp.getRoot().getPath();
+		req.maxSteps = 0;
+		refused(() -> gen.create(req));
+		Dataset d = dataset(1, 1);
+		jdbc.update("UPDATE dataset SET max_steps = 30 WHERE id = ?", d.id);
+		Assert.assertEquals(Integer.valueOf(30), gen.getDataset(d.id).maxSteps);
+	}
+
 	/** a file of a revision before gets what is new, and keeps its rows */
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v7 = schema.replace("run_step", "run_result").replace("run_trip", "run_control")
+		String v9 = schema.replaceAll("(?m)^  segment_start .*\n", "").replace("user_version = 10", "user_version = 9");
+		String v8 = v9.replaceAll("(?m)^  max_steps .*\n", "").replaceAll("(?m)^  started .*\n", "")
+				.replace("user_version = 9", "user_version = 8");
+		String v7 = v8.replace("run_step", "run_result").replace("run_trip", "run_control")
 				.replace("user_version = 8", "user_version = 7");
 		String v6 = v7.replaceAll("(?s)CREATE TABLE run_control .*?;\n", "").replace("user_version = 7", "user_version = 6");
 		String v5 = v6.replaceAll("(?m)^  route +TEXT, +-- .*\n", "").replaceAll("(?m)^  own_routes .*\n", "")
@@ -584,7 +637,7 @@ public class TurnLanesServicesTest {
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5, v6, v7}) {
+		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));
@@ -602,6 +655,8 @@ public class TurnLanesServicesTest {
 			new TurnLanesDatasetRepository(file).setStatus(d.id, Status.DONE, null);
 			Assert.assertNotNull(new TurnLanesDatasetRepository(file).findAll().get(0).updated);
 			Assert.assertTrue("a run of before searched its routes", new TurnLanesRunRepository(file).findAll().get(0).ownRoutes);
+			Assert.assertNull("not known", new TurnLanesRunRepository(file).findAll().get(0).started);
+			Assert.assertNull(d.maxSteps);
 			Assert.assertEquals("the same indexes and tables as in a new file", objects(jdbc), objects(file));
 		}
 	}

@@ -28,7 +28,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 8;
+	static final int SCHEMA_VERSION = 10;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -60,11 +60,20 @@ public class TurnLanesRepositoryConfiguration {
 			"CREATE INDEX run_step_step_idx ON run_step(step_id)",
 			"CREATE INDEX run_step_error_idx ON run_step(run_id) WHERE error IS NOT NULL",
 			"PRAGMA user_version = 8"};
-	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7};
+	/** of revision 8 one of revision 9: a dataset may limit the steps of a trip, a run keeps when it started */
+	private static final String[] FROM_8 = {
+			"ALTER TABLE dataset ADD COLUMN max_steps INTEGER CHECK (max_steps > 0)",
+			"ALTER TABLE run ADD COLUMN started INTEGER",
+			"PRAGMA user_version = 9"};
+	/** of revision 9 one of revision 10: where the build began a segment of its route is not known of the runs before */
+	private static final String[] FROM_9 = {
+			"ALTER TABLE run_step ADD COLUMN segment_start INTEGER CHECK (segment_start IN (0,1))",
+			"PRAGMA user_version = 10"};
+	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 8; 9 tables.
+			-- Turn-lanes: SQLite schema, revision 10; 9 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -91,6 +100,7 @@ public class TurnLanesRepositoryConfiguration {
 			  obf_prefixes   TEXT    NOT NULL DEFAULT '',
 			  limit_trips    INTEGER NOT NULL CHECK (limit_trips > 0),
 			  max_drive_ways INTEGER CHECK (max_drive_ways > 0),   -- trips through one junction at most, NULL: no limit
+			  max_steps      INTEGER CHECK (max_steps > 0),        -- steps of a trip at most, NULL: no limit
 			  profile        TEXT    NOT NULL DEFAULT 'car',
 			  level          TEXT,
 			  min_km         REAL,
@@ -145,6 +155,7 @@ public class TurnLanesRepositoryConfiguration {
 			  progress   INTEGER NOT NULL DEFAULT 0,      -- trips driven
 			  error      TEXT,
 			  created    INTEGER NOT NULL,
+			  started    INTEGER,                         -- when it began to run; NULL: not yet, or made before revision 9
 			  updated    INTEGER,                         -- the last change of status
 			  own_routes INTEGER NOT NULL DEFAULT 1 CHECK (own_routes IN (0,1)),   -- 0: the build was given the routes of the trips
 			  UNIQUE (dataset_id, branch, "commit")
@@ -160,6 +171,7 @@ public class TurnLanesRepositoryConfiguration {
 			  dist_to INTEGER,                 -- metres to the next instruction
 			  trace   TEXT,                    -- JSON {ok, stages: [[method, instruction], ...]}, NULL when no stage gave any
 			  error   TEXT,                    -- the route left the trip at this step; the trip is out of every diff
+			  segment_start INTEGER CHECK (segment_start IN (0,1)),   -- 1: a segment of the build's route begins here, 0: inside one; NULL: error, or before revision 10
 			  PRIMARY KEY (run_id, step_id),
 			  CHECK (turn IS NOT NULL OR (lanes IS NULL AND mute = 0)),
 			  CHECK (error IS NULL OR turn IS NULL)
@@ -233,7 +245,7 @@ public class TurnLanesRepositoryConfiguration {
 			) WITHOUT ROWID;
 			CREATE INDEX diff_step_step_idx ON diff_step(step_id);
 
-			PRAGMA user_version = 8;
+			PRAGMA user_version = 10;
 
 			COMMIT;
 			""";
