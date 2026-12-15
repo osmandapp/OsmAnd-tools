@@ -1,13 +1,13 @@
 package net.osmand.obf.preparation;
 
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import net.osmand.data.DataTileManager;
 import net.osmand.data.Multipolygon;
-import net.osmand.data.QuadRect;
 import net.osmand.osm.edit.Node;
 import net.osmand.osm.edit.OSMSettings.OSMTagKey;
 
@@ -18,23 +18,15 @@ import net.osmand.osm.edit.OSMSettings.OSMTagKey;
  */
 class PlaceNodeIndex {
 
-    // A z13 tile is a few kilometers wide, so the candidate query of a townland stays small,
-    // while a node and the relation label it duplicates may be a few kilometers apart
-    private static final int ZOOM = 13;
-
-    private final DataTileManager<PlaceNode> placeNodes = new DataTileManager<>(ZOOM);
+    private final Map<String, List<PlaceNode>> placeNodes = new HashMap<>();
 
     static class PlaceNode {
         final double latitude;
         final double longitude;
-        final String name;
-        final String nameEn;
 
-        PlaceNode(double latitude, double longitude, String name, String nameEn) {
+        PlaceNode(double latitude, double longitude) {
             this.latitude = latitude;
             this.longitude = longitude;
-            this.name = name;
-            this.nameEn = nameEn;
         }
     }
 
@@ -47,36 +39,43 @@ class PlaceNodeIndex {
         if (name == null && nameEn == null) {
             return;
         }
-        placeNodes.registerObject(n.getLatitude(), n.getLongitude(),
-                new PlaceNode(n.getLatitude(), n.getLongitude(), name, nameEn));
+        PlaceNode placeNode = new PlaceNode(n.getLatitude(), n.getLongitude());
+        add(name, placeNode);
+        if (nameEn != null && !nameEn.equals(name)) {
+            add(nameEn, placeNode);
+        }
+    }
+
+    private void add(String name, PlaceNode placeNode) {
+        if (name != null) {
+            placeNodes.computeIfAbsent(name, k -> new ArrayList<>(1)).add(placeNode);
+        }
     }
 
     /**
      * @return true when a place node with the same name as the relation lies inside one of the polygons
      */
     public boolean hasSameNameInside(List<Multipolygon> polygons, Map<String, String> relationTags) {
+        if (polygons.isEmpty()) {
+            return false;
+        }
         String name = normalizeName(relationTags.get(OSMTagKey.NAME.getValue()));
         String nameEn = normalizeName(relationTags.get(OSMTagKey.NAME_EN.getValue()));
         if (name == null && nameEn == null) {
             return false;
         }
-        QuadRect bbox = new QuadRect();
-        boolean hasPolygon = false;
-        for (Multipolygon polygon : polygons) {
-            QuadRect b = polygon.getLatLonBbox();
-            if (!b.hasInitialState()) {
-                bbox.expand(b.left, b.top, b.right, b.bottom);
-                hasPolygon = true;
-            }
+        if (hasSameNameInside(polygons, name)) {
+            return true;
         }
-        if (!hasPolygon) {
+        return nameEn != null && !nameEn.equals(name) && hasSameNameInside(polygons, nameEn);
+    }
+
+    private boolean hasSameNameInside(List<Multipolygon> polygons, String name) {
+        List<PlaceNode> candidates = name == null ? null : placeNodes.get(name);
+        if (candidates == null) {
             return false;
         }
-        List<PlaceNode> candidates = placeNodes.getObjects(bbox.top, bbox.left, bbox.bottom, bbox.right);
         for (PlaceNode p : candidates) {
-            if (!sameName(p, name, nameEn)) {
-                continue;
-            }
             for (Multipolygon polygon : polygons) {
                 if (polygon.containsPoint(p.latitude, p.longitude)) {
                     return true;
@@ -84,11 +83,6 @@ class PlaceNodeIndex {
             }
         }
         return false;
-    }
-
-    private static boolean sameName(PlaceNode node, String name, String nameEn) {
-        return name != null && (name.equals(node.name) || name.equals(node.nameEn))
-                || nameEn != null && (nameEn.equals(node.name) || nameEn.equals(node.nameEn));
     }
 
     private static String normalizeName(String name) {

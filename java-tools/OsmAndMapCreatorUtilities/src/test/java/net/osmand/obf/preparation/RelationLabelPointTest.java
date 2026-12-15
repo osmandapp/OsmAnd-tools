@@ -40,6 +40,7 @@ public class RelationLabelPointTest {
 	// C: relation Baz with a same-name node outside - the relation label point stays
 	// D: relation Qux with a same-name village node inside - only the node stays
 	// E: relation Quux with a hole in the middle - the label point must not fall into the hole
+	// F: relation Gael with a node matching its name:en inside - only the node stays
 	private static final String FIXTURE = """
 			<?xml version='1.0' encoding='UTF-8'?>
 			<osm version="0.6">
@@ -79,6 +80,14 @@ public class RelationLabelPointTest {
 			 <node id="-146" lat="53.001" lon="-8.599" version="1"/>
 			 <node id="-147" lat="52.999" lon="-8.599" version="1"/>
 			 <node id="-148" lat="52.999" lon="-8.601" version="1"/>
+			 <node id="-151" lat="53.005" lon="-8.705" version="1"/>
+			 <node id="-152" lat="53.005" lon="-8.695" version="1"/>
+			 <node id="-153" lat="52.995" lon="-8.695" version="1"/>
+			 <node id="-154" lat="52.995" lon="-8.705" version="1"/>
+			 <node id="-351" lat="53.000" lon="-8.700" version="1">
+			  <tag k="place" v="locality"/>
+			  <tag k="name" v="Gael Gall"/>
+			 </node>
 			 <way id="-201" version="1">
 			  <nd ref="-101"/><nd ref="-102"/><nd ref="-103"/><nd ref="-104"/><nd ref="-101"/>
 			 </way>
@@ -96,6 +105,9 @@ public class RelationLabelPointTest {
 			 </way>
 			 <way id="-206" version="1">
 			  <nd ref="-145"/><nd ref="-146"/><nd ref="-147"/><nd ref="-148"/><nd ref="-145"/>
+			 </way>
+			 <way id="-207" version="1">
+			  <nd ref="-151"/><nd ref="-152"/><nd ref="-153"/><nd ref="-154"/><nd ref="-151"/>
 			 </way>
 			 <relation id="-301" version="1">
 			  <member type="way" ref="-201" role="outer"/>
@@ -142,6 +154,16 @@ public class RelationLabelPointTest {
 			  <tag k="place" v="locality"/>
 			  <tag k="locality" v="townland"/>
 			  <tag k="name" v="Quux"/>
+			 </relation>
+			 <relation id="-306" version="1">
+			  <member type="way" ref="-207" role="outer"/>
+			  <tag k="type" v="boundary"/>
+			  <tag k="boundary" v="administrative"/>
+			  <tag k="admin_level" v="10"/>
+			  <tag k="place" v="locality"/>
+			  <tag k="locality" v="townland"/>
+			  <tag k="name" v="Gael"/>
+			  <tag k="name:en" v="Gael Gall"/>
 			 </relation>
 			</osm>
 			""";
@@ -232,6 +254,12 @@ public class RelationLabelPointTest {
 	public void sameNameVillageNodeInsideSkipsTheRelationPoint() throws Exception {
 		// D: the village node at 53.000,-8.400 stays, the relation point of Qux must be skipped
 		assertEquals(1, placePoints(53.01, -8.41, 52.99, -8.39).size());
+	}
+
+	@Test
+	public void sameNameEnglishNameInsideSkipsTheRelationPoint() throws Exception {
+		// F: the node at 53.000,-8.700 matches the relation name:en
+		assertEquals(1, placePoints(53.01, -8.71, 52.99, -8.69).size());
 	}
 
 	@Test

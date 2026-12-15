@@ -120,6 +120,8 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
 	private PropagateToNodes propagateToNodes;
 	private final Long lastModifiedDate;
 	private final PlaceNodeIndex placeNodeIndex = new PlaceNodeIndex();
+	private final boolean hasRelationLabelTypes;
+	private final boolean collectPlaceNodes;
 
     public IndexVectorMapCreator(Log logMapDataWarn, MapZooms mapZooms, MapRenderingTypesEncoder renderingTypes,
             IndexCreatorSettings settings, PropagateToNodes propagateToNodes, Long lastModifiedDate) {
@@ -130,6 +132,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
 		this.propagateToNodes = propagateToNodes;
 		this.lastModifiedDate = lastModifiedDate;
         lowLevelWays = -1;
+        hasRelationLabelTypes = renderingTypes.hasRelationLabelTypes();
+        collectPlaceNodes = hasRelationLabelTypes && settings.indexMap && settings.indexMultipolygon
+                && !settings.keepOnlyRouteRelationObjects && !settings.keepOnlySeaObjects;
     }
 
     private long assignIdForMultipolygon(Relation orig) {
@@ -170,12 +175,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
      * node while the OSM file is read, before relations are processed.
      */
     public void registerPlaceNode(Node n) {
-        if (!settings.indexMap || !settings.indexMultipolygon
-                || settings.keepOnlyRouteRelationObjects
-                || !renderingTypes.hasRelationLabelTypes()) {
-            return;
+        if (collectPlaceNodes) {
+            placeNodeIndex.register(n);
         }
-        placeNodeIndex.register(n);
     }
 
     public void indexMapRelationsAndMultiPolygons(Entity e, OsmDbAccessorContext ctx, IndexCreationContext icc)
@@ -187,7 +189,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                     EntityConvertApplyType.MAP);
             if (!settings.keepOnlyRouteRelationObjects && settings.indexMultipolygon) {
                 indexMultiPolygon(relation, tags, ctx, icc);
-                createLabelNodeForBoundary(relation, tags, ctx, icc);
+                if (hasRelationLabelTypes && !settings.keepOnlySeaObjects) {
+                    createLabelNodeForBoundary(relation, tags, ctx, icc);
+                }
             }
             tagsTransformer.handleRelationPropogatedTags(relation, renderingTypes, ctx, EntityConvertApplyType.MAP);
             long tm = (System.currentTimeMillis() - ts) / 1000;
@@ -858,9 +862,12 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
             return;
         }
         // the label must not fall into a hole (a lake) of the polygon
-        List<List<Node>> innerWays = new ArrayList<>();
-        for (Ring r : largestPolygon.getInnerRings()) {
-            innerWays.add(r.getBorder());
+        List<List<Node>> innerWays = null;
+        if (!largestPolygon.getInnerRings().isEmpty()) {
+            innerWays = new ArrayList<>();
+            for (Ring r : largestPolygon.getInnerRings()) {
+                innerWays.add(r.getBorder());
+            }
         }
         LatLon center = OsmMapUtils.getComplexPolyCenter(largestRing.getBorder(), innerWays);
         if (center == null) {

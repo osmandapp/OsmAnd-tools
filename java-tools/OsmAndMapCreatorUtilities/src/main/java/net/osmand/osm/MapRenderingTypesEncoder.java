@@ -105,8 +105,13 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 
 	public boolean isRelationLabel(Map<String, String> tags) {
 		checkIfInitNeeded();
+		if (relationLabelTypes.isEmpty()) {
+			return false;
+		}
 		for (Entry<String, String> e : tags.entrySet()) {
-			if (relationLabelTypes.contains(constructRuleKey(e.getKey(), e.getValue()))) {
+			String tag = e.getKey() != null ? e.getKey().toLowerCase() : null;
+			String value = e.getValue() != null ? e.getValue().toLowerCase() : null;
+			if (tag != null && relationLabelTypes.contains(constructRuleKey(tag, value))) {
 				return true;
 			}
 		}
