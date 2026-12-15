@@ -413,7 +413,7 @@ process_tiff ()
         yres=$xres
 
         merged_file="$TMP_DIR/merged_${filename}.tif"
-        gdalwarp -overwrite -t_srs EPSG:4326 -tr $xres $yres -tap -ot Int16 -of GTiff -co "COMPRESS=LZW" "${neighbors[@]}" "$merged_file"
+        gdalwarp -overwrite -t_srs EPSG:4326 -tr $xres $yres -tap -ot Int16 -of GTiff -co "COMPRESS=LZW" -co "BIGTIFF=YES" "${neighbors[@]}" "$merged_file"
 
         #Clipping
         num_lat=$lat
@@ -462,7 +462,7 @@ process_tiff ()
         fi
 
         clippedFile="$TMP_DIR/${filename}.tif"
-        gdalwarp -overwrite -t_srs EPSG:4326 -tr $xres $yres -tap -ot Int16 -of GTiff -co "COMPRESS=LZW" -te "$new_xmin" "$new_ymin" "$new_xmax" "$new_ymax" "$merged_file" "$clippedFile"
+        gdalwarp -overwrite -t_srs EPSG:4326 -tr $xres $yres -tap -ot Int16 -of GTiff -co "COMPRESS=LZW" -co "BIGTIFF=YES" -te "$new_xmin" "$new_ymin" "$new_xmax" "$new_ymax" "$merged_file" "$clippedFile"
         
         rm -f "$merged_file"
 
@@ -477,7 +477,7 @@ process_tiff ()
 			if [[ $width -ge 30000 ]] ; then
 				isolines_step=20
 			fi
-			gdal_calc.py -A $filepath --outfile=${TMP_DIR}/$filename.tif --calc="A/0.3048"
+			gdal_calc.py -A $filepath --outfile=${TMP_DIR}/$filename.tif --calc="A/0.3048" --co BIGTIFF=YES
 			src_tiff=${TMP_DIR}/$filename.tif
 		fi
 		echo "Using isolines_step="$isolines_step
