@@ -62,7 +62,7 @@
 #                segment, so that the line keeps its shape but the renderer does not walk one segment over many
 #                tiles (a long segment of the world contours made the map slow to draw)
 #   env SIMPLIFY_TOPOLOGY=1  with SIMPLIFY > 0 simplify all contour lines of a tile together preserving topology,
-#                so neighbouring depths do not cross; World_contours uses it with half a grid cell
+#                so neighbouring depths do not cross; World_contours uses it with a quarter of a grid cell
 #   env CUT_MIN_LENGTH_M  drop open contour pieces shorter than this many metres after cutting by a coverage;
 #                World_contours uses 500 m, so a simplified contour leaves no tiny fragment at the coverage edge
 #   env CUTLINE  GeoJSON polygon: only its inside is kept; the grid is cut at the first warp and the ENC cells at
@@ -578,10 +578,11 @@ if [ -n "$DATA" ]; then
 			# one unsmoothed section of the 15" grid is 3.1 GB, over the 2 GB limit of a map index: keep the
 			# published smoothing of the world map (4x4 cells, rings under 8 cells dropped).
 			# The 15" grid puts a vertex on almost every cell crossing; without simplification the contours
-			# are 1.9 GB. Simplify all depths together by half a cell (1/480 degree, about 230 m at the
-			# equator, below the grid resolution) so adjacent contours cannot cross and the map fits in ~0.7 GB.
+			# are 1.9 GB. Simplify all depths together by a quarter of a cell (1/960 degree, about 115 m at
+			# the equator, well below the grid resolution) so adjacent contours cannot cross, the lines keep
+			# their shape at high zooms, and the map fits in ~0.8 GB.
 			: "${SMOOTH:=4}"; : "${MIN_RING_CELLS:=8}"
-			: "${SIMPLIFY:=0.0020833333333333333}"; : "${SIMPLIFY_TOPOLOGY:=1}"; : "${CUT_MIN_LENGTH_M:=500}"
+			: "${SIMPLIFY:=0.0010416666666666667}"; : "${SIMPLIFY_TOPOLOGY:=1}"; : "${CUT_MIN_LENGTH_M:=500}"
 			if [ -z "$NO_DETAILED" ]; then
 				world_exclusions
 				NO_DETAILED="World_contours:$WORLD_EXCLUDE:$emodnet_europe"
