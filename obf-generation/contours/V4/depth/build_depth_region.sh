@@ -61,6 +61,10 @@
 #   env MAX_SEGMENT  the longest contour segment in kilometres, default 50: a longer one is split with points on the
 #                segment, so that the line keeps its shape but the renderer does not walk one segment over many
 #                tiles (a long segment of the world contours made the map slow to draw)
+#   env SIMPLIFY_TOPOLOGY=1  with SIMPLIFY > 0 simplify all contour lines of a tile together preserving topology,
+#                so neighbouring depths do not cross; World_contours uses it with half a grid cell
+#   env CUT_MIN_LENGTH_M  drop open contour pieces shorter than this many metres after cutting by a coverage;
+#                World_contours uses 500 m, so a simplified contour leaves no tiny fragment at the coverage edge
 #   env CUTLINE  GeoJSON polygon: only its inside is kept; the grid is cut at the first warp and the ENC cells at
 #                their first parse, before any contour, point or area is made (the Gulf keeps only the Gulf side
 #                of Florida, see gulf_cutline.geojson)
@@ -121,6 +125,7 @@ V4=$(cd "$HERE/.." && pwd)
 source "$HERE/depth_cpu.sh"
 NAME=""; BBOX="${BBOX:-}"; GRID=""; LAND=""; OUT=""; CELL=""; UPSAMPLE=1; JOBS=4; SMOOTH=""; SMOOTH_FROM=""; MAP_CREATOR=""
 DATA=""; TILE=0; TILE_WITH="${TILE_WITH:-}"; KEEP=0; LEVELS=""; TIERS=""; RESAMPLING=""; MIN_RING_CELLS=""; SIMPLIFY=""; OVERVIEW=""
+SIMPLIFY_TOPOLOGY="${SIMPLIFY_TOPOLOGY:-}"; CUT_MIN_LENGTH_M="${CUT_MIN_LENGTH_M:-}"
 NO_DETAILED=""; FULL_NAME=""; EXCLUDE=""; EXCLUDE_LAYER=""; ENC=""; ENC_AREAS=""; FILL=""; CUTLINE="${CUTLINE:-}"
 AREA_EXCLUDE="${AREA_EXCLUDE:-}"; AREA_CUT="${AREA_CUT:-0}"; AREA_SIMPLIFY="${AREA_SIMPLIFY:-}"; FILL_CLASS="${FILL_CLASS:-}"
 FILL_BANDS="${FILL_BANDS:-}"; BAND_CELL="${BAND_CELL:-0.25}"; BAND_SNAP="${BAND_SNAP:-100}"; BAND_JOIN="${BAND_JOIN:-0}"
@@ -571,8 +576,12 @@ if [ -n "$DATA" ]; then
 			: "${LAND_EXTRA:=$DATA/mask/inland_water.gpkg}"
 			: "${OVERVIEW:=$OVERVIEW_Z5_8}"
 			# one unsmoothed section of the 15" grid is 3.1 GB, over the 2 GB limit of a map index: keep the
-			# published smoothing of the world map (4x4 cells, rings under 8 cells dropped)
+			# published smoothing of the world map (4x4 cells, rings under 8 cells dropped).
+			# The 15" grid puts a vertex on almost every cell crossing; without simplification the contours
+			# are 1.9 GB. Simplify all depths together by half a cell (1/480 degree, about 230 m at the
+			# equator, below the grid resolution) so adjacent contours cannot cross and the map fits in ~0.7 GB.
 			: "${SMOOTH:=4}"; : "${MIN_RING_CELLS:=8}"
+			: "${SIMPLIFY:=0.0020833333333333333}"; : "${SIMPLIFY_TOPOLOGY:=1}"; : "${CUT_MIN_LENGTH_M:=500}"
 			if [ -z "$NO_DETAILED" ]; then
 				world_exclusions
 				NO_DETAILED="World_contours:$WORLD_EXCLUDE:$emodnet_europe"
@@ -756,6 +765,8 @@ fi
 FINE=$(python3 -c "print(float('$CELL') / float('$UPSAMPLE'))")
 CONTOUR_SIMPLIFY=${SIMPLIFY:-$(python3 -c "print(float('$FINE') / 2)")}
 AREA_SIMPLIFY=${AREA_SIMPLIFY:-${SIMPLIFY:-$(python3 -c "print(float('$CELL') / 2)")}}
+SIMPLIFY_TOPOLOGY_OPT=()
+[ "${SIMPLIFY_TOPOLOGY:-}" = 1 ] && SIMPLIFY_TOPOLOGY_OPT=(--simplify-topology)
 
 TILES=$(python3 -c "
 import math
@@ -782,7 +793,7 @@ for i in range(math.ceil((e - w) / t)):
 if [ -n "$TILES" ]; then
 	step "$NAME: $(echo "$TILES" | wc -l | tr -d ' ') tiles of $TILE degrees, $JOBS at a time"
 	TILE_OUT="$TMP/tiles"; mkdir -p "$TILE_OUT"
-	export SELF="$0" GRID LAND LEVELS TIERS CELL UPSAMPLE SMOOTH SMOOTH_FROM RESAMPLING MIN_RING_CELLS SIMPLIFY OVERVIEW EXCLUDE CUTLINE \
+	export SELF="$0" GRID LAND LEVELS TIERS CELL UPSAMPLE SMOOTH SMOOTH_FROM RESAMPLING MIN_RING_CELLS SIMPLIFY SIMPLIFY_TOPOLOGY CUT_MIN_LENGTH_M OVERVIEW EXCLUDE CUTLINE \
 		EXCLUDE_LAYER FILL MAP_CREATOR TILE_OUT INTERP LAND_EXTRA AREA_EXCLUDE AREA_CUT AREA_SIMPLIFY FILL_CLASS \
 		FILL_BANDS BAND_CELL BAND_SNAP BAND_JOIN BAND_SPLIT BAND_DRY BAND_HOLES DRY_MIN_AREA AREA_DRY SHORE_FILL SHORE_LIMIT SHORE_DATA \
 		SHORE_OPEN_WIDTH SHORE_OPEN_DISTANCE SHORE_EDGE SHORE_TILE SHORE_MARGIN SHORE_JOBS CLIP_CONTOURS
@@ -887,6 +898,10 @@ if [ -n "$TILES" ]; then
 				if [ -z "$cover" ]; then cp "$tile" "$nd_dir/"; return; fi
 				IFS=, read -ra covers <<< "$cover"
 				for c in "${covers[@]}"; do args+=(--exclude "$c"); done
+				case $tile in
+					*_overview.osm.gz) ;;
+					*) [ -z "${CUT_MIN_LENGTH_M:-}" ] || args+=(--min-length-m "$CUT_MIN_LENGTH_M") ;;
+				esac
 				python3 "$HERE/depth_osm_exclude.py" "$tile" "$nd_dir/$(basename "$tile")" "${args[@]}" 2>&1 | grep -v numpy
 				status=${PIPESTATUS[0]}
 				[ "$status" -eq 0 ] || return "$status"
@@ -1062,7 +1077,7 @@ if [ -n "$LEVELS" ]; then
 	fi
 	step "filter and simplify"
 	python3 "$HERE/depth_contours_filter.py" "$contours_in" "$TMP/depth.fgb" --cell "$FINE" --min-ring-cells "$MIN_RING_CELLS" \
-		--simplify "$CONTOUR_SIMPLIFY" --bbox "$W" "$S" "$E" "$N"
+		--simplify "$CONTOUR_SIMPLIFY" ${SIMPLIFY_TOPOLOGY_OPT[@]+"${SIMPLIFY_TOPOLOGY_OPT[@]}"} --bbox "$W" "$S" "$E" "$N"
 	if [ "$(ogrinfo -so -al "$TMP/depth.fgb" | awk -F': ' '/Feature Count/{print $2}')" = 0 ]; then
 		step "no contours in $NAME"
 	else
@@ -1091,7 +1106,8 @@ if [ -n "$OVERVIEW" ] && [ -n "$OVERVIEW_LEVELS" ]; then
 	gdal_contour -q -a elev -fl $OVERVIEW_LEVELS "$TMP/overview.tif" "$TMP/overview.gpkg"
 	overview_simplify=${SIMPLIFY:-$(python3 -c "print(float('$ov_cell') / 2)")}
 	python3 "$HERE/depth_contours_filter.py" "$TMP/overview.gpkg" "$TMP/overview.fgb" --cell "$ov_cell" \
-		--min-ring-cells "$MIN_RING_CELLS" --simplify "$overview_simplify"
+		--min-ring-cells "$MIN_RING_CELLS" --simplify "$overview_simplify" \
+		${SIMPLIFY_TOPOLOGY_OPT[@]+"${SIMPLIFY_TOPOLOGY_OPT[@]}"}
 	if [ "$(ogrinfo -so -al "$TMP/overview.fgb" | awk -F': ' '/Feature Count/{print $2}')" != 0 ]; then
 		python3 "$V4/ogr2osm.py" -f --max-segment="$MAX_SEGMENT" -t "$V4/translations/contours_depth.py" -o "$TMP/${NAME}_overview.osm" \
 			"$TMP/overview.fgb" >/dev/null
