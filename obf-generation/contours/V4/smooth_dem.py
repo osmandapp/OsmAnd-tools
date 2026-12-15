@@ -16,7 +16,8 @@ import subprocess
 import sys
 
 HIGH_LAT = 65.0
-WARP_OPTIONS = ['-r', 'cubicspline', '-ot', 'Float32', '-co', 'COMPRESS=LZW', '-wo', 'NUM_THREADS=4', '-multi']
+# BIGTIFF=YES: 32768 px/deg highres rasters can exceed 4 GiB.
+WARP_OPTIONS = ['-r', 'cubicspline', '-ot', 'Float32', '-co', 'COMPRESS=LZW', '-co', 'BIGTIFF=YES', '-wo', 'NUM_THREADS=4', '-multi']
 
 
 def run(cmd):
@@ -66,13 +67,13 @@ def smooth_dem(src, dst):
     for r in range(1, height + 1):
         if r == height or high_rows[r] != high_rows[start]:
             part = '%s.part%d.tif' % (dst, len(parts))
-            run(['gdal_translate', '-q', '-srcwin', '0', str(start), str(width), str(r - start),
+            run(['gdal_translate', '-q', '-co', 'BIGTIFF=YES', '-srcwin', '0', str(start), str(width), str(r - start),
                  high_path if high_rows[start] else low_path, part])
             parts.append(part)
             start = r
     vrt = dst + '.vrt'
     run(['gdalbuildvrt', '-q', vrt] + parts)
-    run(['gdal_translate', '-q', '-co', 'COMPRESS=LZW', vrt, dst])
+    run(['gdal_translate', '-q', '-co', 'COMPRESS=LZW', '-co', 'BIGTIFF=YES', vrt, dst])
     for f in parts + [vrt, low_path, high_path]:
         os.remove(f)
 
