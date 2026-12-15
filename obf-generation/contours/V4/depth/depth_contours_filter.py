@@ -2,13 +2,14 @@
 """Clean depth contours made by gdal_contour before they go to OSM.
 
     depth_contours_filter.py INPUT OUTPUT --cell DEGREES [--min-ring-cells N] [--bbox W S E N]
-                             [--min-line-m M] [--simplify DEGREES] [--simplify-m METRES]
+                             [--min-line-m M] [--simplify DEGREES] [--simplify-m METRES] [--simplify-topology]
 
 INPUT has line features (lon/lat) with an `elev` field (metres, negative below sea level) or a positive `depth` field
 (charted contours). OUTPUT (FlatGeobuf) keeps the lines below 0 m with a `depth` field (positive metres), drops closed
 rings shorter than N grid cells - single cells, and the bumps and hollows a multibeam survey leaves on a chart - and
 open pieces shorter than MIN_LINE_M. Every vertex is kept unless --simplify gives a tolerance in degrees or
---simplify-m gives one in metres.
+--simplify-m gives one in metres. With --simplify-topology all lines are simplified together, preserving topology
+between different depths, so neighbouring contours do not cross.
 """
 import argparse
 import math
@@ -45,6 +46,8 @@ def main():
                                                                  'vertex and is the default')
     parser.add_argument('--simplify-m', type=float, default=0, help='simplification tolerance in metres, converted to '
                                                                    'degrees with 111320 m per degree (conservative in longitude)')
+    parser.add_argument('--simplify-topology', action='store_true',
+                        help='simplify all lines together preserving topology between different depths')
     parser.add_argument('--min-ring-cells', type=float, default=8,
                         help='closed rings shorter than this many cells are dropped')
     parser.add_argument('--water',
@@ -105,6 +108,38 @@ def main():
     kept = dropped = 0
     fields = [layer.GetLayerDefn().GetFieldDefn(i).GetName() for i in range(layer.GetLayerDefn().GetFieldCount())]
     depth_field = 'elev' if 'elev' in fields else 'depth'
+    use_topology = args.simplify_topology and tolerance > 0
+    if use_topology and boundary is not None:
+        print('warning: --simplify-topology is ignored with --water')
+        use_topology = False
+    pending = []
+    multi = ogr.Geometry(ogr.wkbMultiLineString) if use_topology else None
+
+    def emit(simple, depth, closed):
+        nonlocal kept
+        npts = simple.GetPointCount()
+        snap_start = snap_end = None
+        if not closed:
+            snap_start = snap_point(simple.GetX(0), simple.GetY(0))
+            snap_end = snap_point(simple.GetX(npts - 1), simple.GetY(npts - 1))
+        # OSM ways have a 2000-node limit. Adjacent pieces share their end vertex, so splitting does not
+        # change the line; a long closed ring becomes several open ways with the same depth.
+        for start in range(0, npts - 1, 1999):
+            end = min(start + 1999, npts - 1)
+            piece = ogr.Geometry(ogr.wkbLineString)
+            if start == 0 and snap_start is not None:
+                piece.AddPoint_2D(*snap_start)
+            for i in range(start, end + 1):
+                x, y = simple.GetX(i), simple.GetY(i)
+                piece.AddPoint_2D(x, y)
+            if end == npts - 1 and snap_end is not None:
+                piece.AddPoint_2D(*snap_end)
+            f = ogr.Feature(out_layer.GetLayerDefn())
+            f.SetField('depth', depth)
+            f.SetGeometry(piece)
+            out_layer.CreateFeature(f)
+            kept += 1
+
     for feature in layer:
         elev = feature.GetField(depth_field)
         if depth_field == 'depth' and elev is not None:
@@ -127,32 +162,31 @@ def main():
             if not closed and length_m(part) < args.min_line_m:
                 dropped += 1
                 continue
+            if use_topology:
+                pending.append((int(round(-elev)), closed))
+                multi.AddGeometry(part)
+                continue
             simple = part if tolerance == 0 else part.SimplifyPreserveTopology(tolerance)
             if simple is None or simple.IsEmpty() or simple.GetPointCount() < 2:
                 dropped += 1
                 continue
-            npts = simple.GetPointCount()
-            snap_start = snap_end = None
-            if not closed:
-                snap_start = snap_point(simple.GetX(0), simple.GetY(0))
-                snap_end = snap_point(simple.GetX(npts - 1), simple.GetY(npts - 1))
-            # OSM ways have a 2000-node limit. Adjacent pieces share their end vertex, so splitting does not
-            # change the line; a long closed ring becomes several open ways with the same depth.
-            for start in range(0, npts - 1, 1999):
-                end = min(start + 1999, npts - 1)
-                piece = ogr.Geometry(ogr.wkbLineString)
-                if start == 0 and snap_start is not None:
-                    piece.AddPoint_2D(*snap_start)
-                for i in range(start, end + 1):
-                    x, y = simple.GetX(i), simple.GetY(i)
-                    piece.AddPoint_2D(x, y)
-                if end == npts - 1 and snap_end is not None:
-                    piece.AddPoint_2D(*snap_end)
-                f = ogr.Feature(out_layer.GetLayerDefn())
-                f.SetField('depth', int(round(-elev)))
-                f.SetGeometry(piece)
-                out_layer.CreateFeature(f)
-                kept += 1
+            emit(simple, int(round(-elev)), closed)
+    if use_topology and pending:
+        simplified = multi.SimplifyPreserveTopology(tolerance)
+        if simplified is None or simplified.IsEmpty():
+            parts = []
+        elif ogr.GT_Flatten(simplified.GetGeometryType()) == ogr.wkbLineString:
+            parts = [simplified]
+        else:
+            parts = [simplified.GetGeometryRef(i) for i in range(simplified.GetGeometryCount())]
+        if len(parts) != len(pending):
+            raise RuntimeError('topology-preserving simplification changed the line count (%d -> %d)'
+                               % (len(pending), len(parts)))
+        for (depth, closed), simple in zip(pending, parts):
+            if simple is None or simple.IsEmpty() or simple.GetPointCount() < 2:
+                dropped += 1
+                continue
+            emit(simple, depth, closed)
     out = None
     print('contours kept %d, dropped %d (rings shorter than %.0f m or degenerate)' % (kept, dropped, min_ring_m))
 
