@@ -487,25 +487,8 @@ public class UserdataService {
 		if (storageService.storeLocally()) {
 			usf.data = zipfile.getBytes();
 		}
-		usf.shortlinktiles = getShortlinkTiles(usf, zipfile);
 		filesRepository.saveAndFlush(usf);
 		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
-	}
-
-	private String[] getShortlinkTiles(UserFile usf, InternalZipFile zipfile) {
-		if (!FILE_TYPE_GPX.equals(usf.type) || usf.name.endsWith(INFO_EXT)) {
-			return null;
-		}
-		try (InputStream is = zipfile.getInputStream()) {
-			GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(null, new GzipSource(Okio.source(is)), null, false);
-			if (gpxFile.getError() != null) {
-				return null;
-			}
-			return TrackAnalyzerService.getQuadTileShortlinks(gpxFile.getAllSegmentsPoints());
-		} catch (Exception e) {
-			LOG.warn(String.format("Couldn't get track tiles of %s userid=%d: %s", usf.name, usf.userid, e.getMessage()));
-			return null;
-		}
 	}
 
 
@@ -896,7 +879,6 @@ public class UserdataService {
             if (storageService.storeLocally()) {
                 usf.data = zipFile.getBytes();
             }
-            usf.shortlinktiles = getShortlinkTiles(usf, zipFile);
             filesRepository.saveAndFlush(usf);
             return ResponseEntity.ok(gson.toJson(new UserFileNoData(usf)));
         }

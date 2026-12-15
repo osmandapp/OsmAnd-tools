@@ -58,6 +58,9 @@ public class WebUserdataService {
 	ShareFileService shareFileService;
 
 	@Autowired
+	TrackAnalyzerService trackAnalyzerService;
+
+	@Autowired
 	UserdataService userdataService;
 
 	@Autowired
@@ -490,7 +493,7 @@ public class WebUserdataService {
 		file.details = newDetails;
 
 		if (points != null) {
-			file.shortlinktiles = TrackAnalyzerService.getQuadTileShortlinks(points);
+			file.shortlinktiles = trackAnalyzerService.getQuadTileShortlinks(points);
 		}
 
 		userFilesRepository.save(file);

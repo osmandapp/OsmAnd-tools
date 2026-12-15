@@ -362,7 +362,7 @@ public class TrackAnalyzerService {
 		return s.getPoints().get(ind).getLon();
 	}
 
-	public static String[] getQuadTileShortlinks(List<WptPt> points) {
+	public String[] getQuadTileShortlinks(List<WptPt> points) {
 		if (points == null || points.isEmpty()) {
 			return new String[0];
 		}
