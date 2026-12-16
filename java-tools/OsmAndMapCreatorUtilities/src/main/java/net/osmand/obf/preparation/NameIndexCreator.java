@@ -73,6 +73,8 @@ public class NameIndexCreator<T> {
 	final Set<String> notKeyWords = new HashSet<>();
 	// statistics group of the map that chooses the keys of names, null for the rare word rule
 	private String wordsGroup;
+	// map name, for the transliteration rules of its country
+	private String mapName;
 	// rules of the locale of the map: word classes and alternative names
 	private SearchModLocaleRules localeRules;
 
@@ -82,9 +84,14 @@ public class NameIndexCreator<T> {
 		this.predefinedGlobalWords = c;
 	}
 
+	public String getMapName() {
+		return mapName;
+	}
+
 	// download name of the map ("Ukraine_kyiv-city_europe"): <locales> of the rules give its statistics group, used
 	// when COMMON_WORDS_BY_LANGUAGE, and its rules locale
 	public void setMapName(String mapName, SearchModRules searchRules) {
+		this.mapName = mapName;
 		SearchModLocales locales = searchRules.locales();
 		wordsGroup = COMMON_WORDS_BY_LANGUAGE && mapName != null ? locales.groupForMap(mapName) : null;
 		String mapLocale = mapName == null ? "" : locales.forMap(mapName);
@@ -708,7 +715,7 @@ public class NameIndexCreator<T> {
 		for (Map.Entry<String, String> e : o.getNamesMap(true).entrySet()) {
 			langs.putIfAbsent(e.getValue(), e.getKey());
 		}
-		for (String oName : o.getOtherNames(true, name)) {
+		for (String oName : o.getOtherNames(true, name, nameIndex.getMapName())) {
 			if (!oName.equalsIgnoreCase(name)) {
 				String indexed = removeBraces(oName);
 				// an alternative name of a street with another number of words becomes its own object for the search
