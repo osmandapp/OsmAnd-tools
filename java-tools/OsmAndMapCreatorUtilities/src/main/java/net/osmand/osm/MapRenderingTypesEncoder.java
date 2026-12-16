@@ -54,6 +54,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	);
 
 	private Map<String, TIntArrayList> socketTypes;
+	private final Set<String> relationLabelTypes = new HashSet<>();
 
 	public MapRenderingTypesEncoder(String fileName, String regionName) {
 		super(fileName != null && fileName.length() == 0 ? null : fileName);
@@ -100,6 +101,26 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	public MapRulType getCoastlineRuleType() {
 		getEncodingRuleTypes();
 		return coastlineRuleType;
+	}
+
+	public boolean isRelationLabel(Map<String, String> tags) {
+		checkIfInitNeeded();
+		if (relationLabelTypes.isEmpty()) {
+			return false;
+		}
+		for (Entry<String, String> e : tags.entrySet()) {
+			String tag = e.getKey() != null ? e.getKey().toLowerCase() : null;
+			String value = e.getValue() != null ? e.getValue().toLowerCase() : null;
+			if (tag != null && relationLabelTypes.contains(constructRuleKey(tag, value))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public boolean hasRelationLabelTypes() {
+		checkIfInitNeeded();
+		return !relationLabelTypes.isEmpty();
 	}
 
 	public List<MapRouteTag> getRouteTags() {
@@ -269,6 +290,9 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			String tag = lc(parser.getAttributeValue("", "tag"), ind);
 			mainType = parseBaseRuleType(parser, parent, tag);
 			registerMapRule(parser, mainType);
+			if ("true".equals(parser.getAttributeValue("", "relationLabel"))) {
+				relationLabelTypes.add(constructRuleKey(tag, lc(parser.getAttributeValue("", "value"), ind)));
+			}
 			if ("true".equals(parser.getAttributeValue("", "lang"))) {
 				for (String lng : langs) {
 					tag = lc(parser.getAttributeValue("", "tag"), ind) + ":" + lng;
