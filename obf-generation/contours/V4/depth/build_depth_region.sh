@@ -460,6 +460,10 @@ if [ -n "$DATA" ]; then
 					"$DATA/src/uk/emodnet_home.vrt" "$DATA/src/uk/uk_filled.vrt"
 				: "${EXCLUDE:=$COVERAGE}"
 			fi
+			# Depth areas are the faces between the map's own 0/2/5/10 m lines and the water
+			# outline, as in France and Great Britain: the cells leave a stepped edge and an
+			# empty strip along the shore, where the coastal fill writes exactly 0 m.
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10; DRY_MIN_AREA=1e-7
 			: "${RESAMPLING:=auto}"; : "${CELL:=0.0002}"; : "${LEVELS:=2,5,10,15,20,25,30,35,40,45,50,100,200}"; : "${SMOOTH_FROM:=5}"
 			: "${TIERS:=0.01:11-12 0.005:13 0.0025:14-}"; [ "$TILE" != 0 ] || TILE=1 ;;
 		France_contours)
