@@ -52,6 +52,8 @@ public class TurnLanesDatasetRepository {
 		public String error;
 		/** the last change of status, name or labels */
 		public Long updated;
+		/** the steps of its trips, counted as they are made */
+		public int nodes;
 		/** not stored: how many runs there are on it, a dataset with one can not be deleted */
 		public int runs;
 		/** not stored: its trips have their routes, a build can be given them */
@@ -98,6 +100,7 @@ public class TurnLanesDatasetRepository {
 		d.error = rs.getString("error");
 		d.updated = Sql.bigint(rs, "updated");
 		d.runs = rs.getInt("runs");
+		d.nodes = rs.getInt("nodes");
 		d.routes = rs.getBoolean("routes");
 		return d;
 	};
@@ -166,7 +169,7 @@ public class TurnLanesDatasetRepository {
 		jdbc.batchUpdate("INSERT INTO step(dataset_id, trip_num, num, in_way, out_way, node, context) "
 				+ "VALUES (?, ?, ?, ?, ?, ?, ?)", steps, 500, (ps, s) -> Sql.set(ps, s.datasetId(), s.tripNum(), s.num(),
 				s.inWay(), s.outWay(), s.node(), s.context()));
-		jdbc.update("UPDATE dataset SET progress = ? WHERE id = ?", t.num(), t.datasetId());
+		jdbc.update("UPDATE dataset SET progress = ?, nodes = nodes + ? WHERE id = ?", t.num(), steps.size(), t.datasetId());
 	}
 
 	public List<Trip> findTrips(long datasetId, int offset, int limit) {

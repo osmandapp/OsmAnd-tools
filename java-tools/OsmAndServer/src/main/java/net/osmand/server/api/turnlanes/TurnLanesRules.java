@@ -14,7 +14,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 /**
- * What a difference of two answers is sampled by: its type T1-T3, the rules
+ * What a difference of two answers is sampled by: its type T1-T3, the way B changed the answer of A, the rules
  * R1-R16 about the place and the class, a leaf of the tree over them. The rules read nothing but step.context, never
  * an instruction, so they are the same for A and B.
  */
@@ -24,7 +24,7 @@ public final class TurnLanesRules {
 	 * Of everything a diff is computed with: types, rules and their thresholds, the tree, {@link TurnLanesDistance}.
 	 * Any change of them is a new version: estimates are comparable within one only.
 	 */
-	public static final int VERSION = 2;
+	public static final int VERSION = 3;
 
 	static final double STRAIGHT_DEG = 30, FORK_DEG = 45;
 	/** a U-turn: the route is back on the same street that soon, having turned that much */
@@ -44,6 +44,41 @@ public final class TurnLanesRules {
 		T2,
 		/** only the voice */
 		T3
+	}
+
+	/**
+	 * How B changed the answer of A: the labels of the first fixes follow it more than the place. The lanes are
+	 * compared lane by lane, the arrows of a lane as a set, so another order of them is ORDER.
+	 */
+	public enum Change {
+		/** T1: only B has an instruction */
+		ADD("Add"),
+		/** T1: only A has an instruction */
+		DROP("Drop"),
+		/** T1: another manoeuvre */
+		TURN("Turn"),
+		/** T2: the same arrows, B marks the lanes of A to take and more */
+		MORE("More"),
+		/** T2: the same arrows, B marks some of the lanes of A to take only */
+		FEWER("Fewer"),
+		/** T2: the same arrows and the same lanes to take, in another order */
+		ORDER("Order"),
+		/** T2: other lanes or arrows, lanes only in one of them, or other lanes to take */
+		LANES("Lanes");
+
+		public final String id;
+
+		Change(String id) {
+			this.id = id;
+		}
+
+		static List<Change> of(DiffType type) {
+			return switch (type) {
+				case T1 -> List.of(ADD, DROP, TURN);
+				case T2 -> List.of(MORE, FEWER, ORDER, LANES);
+				case T3 -> List.of();
+			};
+		}
 	}
 
 	/** a rule or a class of the tree, as the page shows it */
@@ -70,18 +105,20 @@ public final class TurnLanesRules {
 
 	/** the leaves of the tree, stored in diff.class by their expression */
 	public static final List<Title> CLASSES = List.of(
-			new Title("T1 & R1 & R5", "Straight on with a choice, another manoeuvre"),
-			new Title("T1 & R1 & !R5 & R3", "Straight over a junction with roads on both sides, another manoeuvre"),
-			new Title("T1 & R1 & !R5 & !R3", "Straight on without a choice, another manoeuvre"),
-			new Title("T1 & !R1 & R2", "U-turn, another manoeuvre"),
-			new Title("T1 & !R1 & !R2", "Turn, another manoeuvre"),
-			new Title("T2 & R14 & R2", "U-turn, other lanes"),
-			new Title("T2 & R14 & !R2 & R8", "A bend close ahead, marked lanes"),
-			new Title("T2 & R14 & !R2 & !R8", "A bend close ahead, no marked lanes"),
-			new Title("T2 & !R14 & R1 & R9", "Straight on with none lanes"),
-			new Title("T2 & !R14 & R1 & !R9", "Straight on without none lanes"),
-			new Title("T2 & !R14 & !R1 & R8", "Turn from marked lanes"),
-			new Title("T2 & !R14 & !R1 & !R8", "Turn, the way in is not marked"),
+			new Title("T1 & Add & R1", "Straight on, an instruction only B gives"),
+			new Title("T1 & Add & !R1", "Turn, an instruction only B gives"),
+			new Title("T1 & Drop & R1", "Straight on, an instruction only A gives"),
+			new Title("T1 & Drop & !R1", "Turn, an instruction only A gives"),
+			new Title("T1 & Turn & R1 & R5", "Straight on with a choice, another manoeuvre"),
+			new Title("T1 & Turn & R1 & !R5", "Straight on without a choice, another manoeuvre"),
+			new Title("T1 & Turn & !R1 & R2", "U-turn, another manoeuvre"),
+			new Title("T1 & Turn & !R1 & !R2", "Turn, another manoeuvre"),
+			new Title("T2 & More", "More lanes to take, the same arrows"),
+			new Title("T2 & Fewer", "Fewer lanes to take, the same arrows"),
+			new Title("T2 & Order", "The arrows of a lane in another order"),
+			new Title("T2 & Lanes & R14", "Other lanes, a bend close ahead"),
+			new Title("T2 & Lanes & !R14 & R1", "Other lanes, straight on"),
+			new Title("T2 & Lanes & !R14 & !R1", "Other lanes, a turn"),
 			new Title("T3 & R5", "Only the voice, where there is a choice"),
 			new Title("T3 & !R5", "Only the voice, no choice"));
 
@@ -101,21 +138,58 @@ public final class TurnLanesRules {
 				: muteA != muteB ? DiffType.T3 : null;
 	}
 
-	/** the class of a difference: the leaf whose every term holds */
-	public static String classOf(DiffType type, Map<String, Boolean> rules) {
-		for (Title c : CLASSES) {
-			boolean all = true;
-			for (String term : c.id().split(" & ")) {
-				boolean not = term.startsWith("!");
-				String id = not ? term.substring(1) : term;
-				boolean value = id.startsWith("T") ? id.equals(type.name()) : rules.get(id);
-				all &= value != not;
+	/** null for T3, which changes nothing but the voice */
+	public static Change change(String turnA, String lanesA, String turnB, String lanesB) {
+		if (!Objects.equals(turnA, turnB)) {
+			return turnA == null ? Change.ADD : turnB == null ? Change.DROP : Change.TURN;
+		}
+		if (Objects.equals(lanesA, lanesB)) {
+			return null;
+		}
+		if (lanesA == null || lanesB == null) {
+			return Change.LANES;
+		}
+		String[] a = lanesA.split("\\|", -1), b = lanesB.split("\\|", -1);
+		if (a.length != b.length) {
+			return Change.LANES;
+		}
+		boolean more = false, fewer = false;
+		for (int i = 0; i < a.length; i++) {
+			if (!arrows(a[i]).equals(arrows(b[i]))) {
+				return Change.LANES;
 			}
-			if (all) {
+			boolean takeA = a[i].startsWith("+"), takeB = b[i].startsWith("+");
+			more |= takeB && !takeA;
+			fewer |= takeA && !takeB;
+		}
+		return more && fewer ? Change.LANES : more ? Change.MORE : fewer ? Change.FEWER : Change.ORDER;
+	}
+
+	private static Set<String> arrows(String lane) {
+		return new HashSet<>(Arrays.asList(lane.replace("+", "").split(",")));
+	}
+
+	/** the class of a difference: the leaf whose every term holds */
+	public static String classOf(DiffType type, Change change, Map<String, Boolean> rules) {
+		for (Title c : CLASSES) {
+			if (holds(c.id(), type, change, rules)) {
 				return c.id();
 			}
 		}
-		throw new IllegalStateException("No class for " + type + " " + rules);
+		throw new IllegalStateException("No class for " + type + " " + change + " " + rules);
+	}
+
+	static boolean holds(String expression, DiffType type, Change change, Map<String, Boolean> rules) {
+		for (String term : expression.split(" & ")) {
+			boolean not = term.startsWith("!");
+			String id = not ? term.substring(1) : term;
+			boolean value = id.matches("T\\d") ? id.equals(type.name())
+					: id.startsWith("R") ? rules.get(id) : change != null && id.equals(change.id);
+			if (value == not) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

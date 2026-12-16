@@ -192,6 +192,9 @@ public class TurnLanesController {
 	public Map<String, Object> builds() {
 		Map<String, Object> m = new LinkedHashMap<>();
 		m.put("latest", TurnLanesBuilds.LATEST);
+		// where a night build comes from, %s its name, for the page to say before it is downloaded
+		m.put("latestUrl", TurnLanesBuilds.LATEST_URL);
+		m.put("dailyUrl", TurnLanesBuilds.DAILY_URL);
 		try {
 			m.put("daily", builds.dailyBuilds());
 		} catch (IOException e) {

@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -20,6 +21,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import net.osmand.server.api.turnlanes.TurnLanesRules.Change;
 import net.osmand.server.api.turnlanes.TurnLanesRules.DiffType;
 import net.osmand.server.api.turnlanes.TurnLanesRules.Title;
 
@@ -61,7 +63,7 @@ public class TurnLanesRulesTest {
 		Assert.assertTrue(wrong.size() + " of " + n + " differ: " + wrong, wrong.isEmpty());
 	}
 
-	/** the leaves cover everything and do not overlap */
+	/** the leaves cover every type, change and rules and do not overlap */
 	@Test
 	public void oneClassForAny() {
 		Set<String> seen = new HashSet<>();
@@ -71,27 +73,36 @@ public class TurnLanesRulesTest {
 				rules.put(TurnLanesRules.RULES.get(i).id(), (bits >> i & 1) == 1);
 			}
 			for (DiffType type : DiffType.values()) {
-				int n = 0;
-				for (Title c : TurnLanesRules.CLASSES) {
-					n += holds(c.id(), type, rules) ? 1 : 0;
+				List<Change> changes = type == DiffType.T3 ? Collections.singletonList(null) : Change.of(type);
+				for (Change change : changes) {
+					int n = 0;
+					for (Title c : TurnLanesRules.CLASSES) {
+						n += TurnLanesRules.holds(c.id(), type, change, rules) ? 1 : 0;
+					}
+					if (n != 1) {
+						Assert.fail(n + " classes for " + type + " " + change + " " + rules);
+					}
+					seen.add(TurnLanesRules.classOf(type, change, rules));
 				}
-				if (n != 1) {
-					Assert.fail(n + " classes for " + type + " " + rules);
-				}
-				seen.add(TurnLanesRules.classOf(type, rules));
 			}
 		}
 		Assert.assertEquals(TurnLanesRules.CLASSES.size(), seen.size());
 	}
 
-	private static boolean holds(String expression, DiffType type, Map<String, Boolean> rules) {
-		for (String term : expression.split(" & ")) {
-			String id = term.replace("!", "");
-			if ((id.startsWith("T") ? type.name().equals(id) : rules.get(id)) == term.startsWith("!")) {
-				return false;
-			}
-		}
-		return true;
+	/** answers of the labelled diffs of the first fixes */
+	@Test
+	public void changes() {
+		Assert.assertEquals(Change.ADD, TurnLanesRules.change(null, null, "KL", "+C|C|TR"));
+		Assert.assertEquals(Change.DROP, TurnLanesRules.change("C", "+C|+C|TR", null, null));
+		Assert.assertEquals(Change.TURN, TurnLanesRules.change("C", "+C|C|TR", "KL", "+C|C|TR"));
+		Assert.assertEquals(Change.MORE, TurnLanesRules.change("TL", "+TL|C|C", "TL", "+TL|+C|C"));
+		Assert.assertEquals(Change.FEWER, TurnLanesRules.change("TL", "+TL,C|+C|C", "TL", "+TL,C|C|C"));
+		Assert.assertEquals(Change.ORDER, TurnLanesRules.change("TL", "+TL,TU|C|C", "TL", "+TU,TL|C|C"));
+		Assert.assertEquals(Change.LANES, TurnLanesRules.change("TL", "+TL|C|C", "TL", "+TL|C"));
+		Assert.assertEquals(Change.LANES, TurnLanesRules.change("TL", "+TL|C|C", "TL", "TL|+C|C"));
+		Assert.assertEquals(Change.LANES, TurnLanesRules.change("TL", "+TL|C|C", "TL", "+TL|C|TR"));
+		Assert.assertEquals(Change.LANES, TurnLanesRules.change("TL", null, "TL", "+TL|C"));
+		Assert.assertNull(TurnLanesRules.change("TL", "+TL|C", "TL", "+TL|C"));
 	}
 
 	@Test

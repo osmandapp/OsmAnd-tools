@@ -112,6 +112,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 			s.rulesVer = TurnLanesRules.VERSION;
 			s.created = System.currentTimeMillis();
 			List<Diff> diffs = diffs(a, b);
+			assessments.count(s);
 			tx.executeWithoutResult(t -> {
 				assessments.insert(s);
 				assessments.insertDiffs(diffs);
@@ -212,6 +213,9 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 
 	// ---------------------------------------------------------------- diffs
 
+	/** a diff below it is not one to a driver: another order of the arrows of a lane not to take is 0.2 */
+	static final double INVISIBLE = 1;
+
 	/** trips that are the same at a node and get the same two answers there, shown by one of them */
 	private static class Group {
 		private Change change;
@@ -237,8 +241,12 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		List<Diff> diffs = new ArrayList<>();
 		for (Group g : groups(a, b, known, before)) {
 			Diff d = diff(a, b, g);
+			if (d.dist < INVISIBLE) {
+				continue;
+			}
 			d.rules = GSON.toJson(g.rules);
-			d.leaf = TurnLanesRules.classOf(TurnLanesRules.DiffType.valueOf(d.type), g.rules);
+			d.leaf = TurnLanesRules.classOf(TurnLanesRules.DiffType.valueOf(d.type),
+					TurnLanesRules.change(d.turnA, d.lanesA, d.turnB, d.lanesB), g.rules);
 			Diff old = g.before;
 			if (old != null && (old.verdict != null || g.known == null)) {
 				d.prob = old.prob != null && old.prob == 1 ? old.prob : null;

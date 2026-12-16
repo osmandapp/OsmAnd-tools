@@ -13,6 +13,7 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.fasterxml.jackson.annotation.JsonRawValue;
@@ -55,6 +56,13 @@ public class TurnLanesAssessmentRepository {
 		public int trips;
 		/** of them the ones one of the builds drove otherwise or failed on: they are in no diff */
 		public int rerouted;
+		/** of the trips both drove as the dataset has them, counted when it is made: the steps, and of A and B the ones
+		 * with an instruction and the segments of the route; segments null of a run before revision 10 */
+		public int nodes;
+		public int instructionsA;
+		public int instructionsB;
+		public Integer segmentsA;
+		public Integer segmentsB;
 		/** of the rerouted the ones A alone lost, lostB the ones B alone did: no estimate sees what the fix did there */
 		public int lostA;
 		public int lostB;
@@ -147,6 +155,11 @@ public class TurnLanesAssessmentRepository {
 		a.author = rs.getString("author");
 		a.created = rs.getLong("created");
 		a.updated = Sql.bigint(rs, "updated");
+		a.nodes = rs.getInt("nodes");
+		a.instructionsA = rs.getInt("instructions_a");
+		a.instructionsB = rs.getInt("instructions_b");
+		a.segmentsA = Sql.integer(rs, "segments_a");
+		a.segmentsB = Sql.integer(rs, "segments_b");
 		a.datasetId = rs.getLong("dataset_id");
 		a.dataset = rs.getString("dataset");
 		a.branchA = rs.getString("branch_a");
@@ -263,8 +276,34 @@ public class TurnLanesAssessmentRepository {
 	}
 
 	public void insert(Assessment a) {
-		jdbc.update("INSERT INTO assessment(run_a, run_b, rules_ver, created) VALUES (?, ?, ?, ?)", a.runA, a.runB,
-				a.rulesVer, a.created);
+		jdbc.update("INSERT INTO assessment(run_a, run_b, rules_ver, created, nodes, instructions_a, instructions_b, "
+				+ "segments_a, segments_b) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", a.runA, a.runB, a.rulesVer, a.created, a.nodes,
+				a.instructionsA, a.instructionsB, a.segmentsA, a.segmentsB);
+	}
+
+	/**
+	 * Of the trips neither run lost: the steps, the ones with an instruction of A and of B, the segments of A and of B.
+	 * Parameters :a and :b, the runs; a second or two for a dataset of 20K trips.
+	 */
+	public static final String PAIR_COUNTS = "WITH lost AS (SELECT DISTINCT e.trip_num FROM run_step x JOIN step e ON "
+			+ "e.id = x.step_id WHERE x.run_id IN (:a, :b) AND x.error IS NOT NULL), "
+			+ "a AS (SELECT t.trip_num, COUNT(*) AS n, COUNT(x.turn) AS i, SUM(x.segment_start) AS s FROM run_step x "
+			+ "JOIN step t ON t.id = x.step_id WHERE x.run_id = :a GROUP BY t.trip_num), "
+			+ "b AS (SELECT t.trip_num, COUNT(x.turn) AS i, SUM(x.segment_start) AS s FROM run_step x "
+			+ "JOIN step t ON t.id = x.step_id WHERE x.run_id = :b GROUP BY t.trip_num) "
+			+ "SELECT COALESCE(SUM(a.n), 0) AS nodes, COALESCE(SUM(a.i), 0) AS instructions_a, COALESCE(SUM(b.i), 0) AS "
+			+ "instructions_b, SUM(a.s) AS segments_a, SUM(b.s) AS segments_b FROM a "
+			+ "JOIN b ON b.trip_num = a.trip_num WHERE a.trip_num NOT IN (SELECT trip_num FROM lost)";
+
+	/** sets the counts of PAIR_COUNTS of a pair not stored yet */
+	public void count(Assessment a) {
+		new NamedParameterJdbcTemplate(jdbc).query(PAIR_COUNTS, Map.of("a", a.runA, "b", a.runB), rs -> {
+			a.nodes = rs.getInt("nodes");
+			a.instructionsA = rs.getInt("instructions_a");
+			a.instructionsB = rs.getInt("instructions_b");
+			a.segmentsA = Sql.integer(rs, "segments_a");
+			a.segmentsB = Sql.integer(rs, "segments_b");
+		});
 	}
 
 	public void setEstimation(Assessment a, Double estimation) {

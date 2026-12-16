@@ -2,9 +2,12 @@ package net.osmand.server;
 
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
 
 import javax.sql.DataSource;
 
@@ -19,6 +22,8 @@ import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
+import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository;
+
 /**
  * turn-lanes.db of /admin/turn-lanes: a SQLite file of its own, operation.db has another table named "run".
  */
@@ -28,7 +33,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 10;
+	static final int SCHEMA_VERSION = 11;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -69,11 +74,29 @@ public class TurnLanesRepositoryConfiguration {
 	private static final String[] FROM_9 = {
 			"ALTER TABLE run_step ADD COLUMN segment_start INTEGER CHECK (segment_start IN (0,1))",
 			"PRAGMA user_version = 10"};
-	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9};
+	/**
+	 * of revision 10 one of revision 11: the counts the lists show, stored as they never change; the ones of the
+	 * assessments by {@link TurnLanesAssessmentRepository#PAIR_COUNTS} after it
+	 */
+	private static final String[] FROM_10 = {
+			"ALTER TABLE dataset ADD COLUMN nodes INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE run ADD COLUMN nodes INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE run ADD COLUMN instructions INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE run ADD COLUMN segments INTEGER DEFAULT 0",
+			"ALTER TABLE assessment ADD COLUMN nodes INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE assessment ADD COLUMN instructions_a INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE assessment ADD COLUMN instructions_b INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE assessment ADD COLUMN segments_a INTEGER",
+			"ALTER TABLE assessment ADD COLUMN segments_b INTEGER",
+			"UPDATE dataset SET nodes = (SELECT COUNT(*) FROM step s WHERE s.dataset_id = dataset.id)",
+			"UPDATE run SET (nodes, instructions, segments) = (SELECT COUNT(*), COUNT(x.turn), SUM(x.segment_start) "
+					+ "FROM run_step x WHERE x.run_id = run.id)",
+			"PRAGMA user_version = 11"};
+	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9, FROM_10};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 10; 9 tables.
+			-- Turn-lanes: SQLite schema, revision 11; 9 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -111,6 +134,7 @@ public class TurnLanesRepositoryConfiguration {
 			  progress       INTEGER NOT NULL DEFAULT 0,   -- trips built
 			  error          TEXT,
 			  updated        INTEGER,          -- the last change of status, name or labels
+			  nodes          INTEGER NOT NULL DEFAULT 0,   -- steps of its trips
 			  CHECK (min_km IS NULL OR max_km IS NULL OR min_km <= max_km)
 			);
 
@@ -158,6 +182,9 @@ public class TurnLanesRepositoryConfiguration {
 			  started    INTEGER,                         -- when it began to run; NULL: not yet, or made before revision 9
 			  updated    INTEGER,                         -- the last change of status
 			  own_routes INTEGER NOT NULL DEFAULT 1 CHECK (own_routes IN (0,1)),   -- 0: the build was given the routes of the trips
+			  nodes        INTEGER NOT NULL DEFAULT 0,    -- steps driven
+			  instructions INTEGER NOT NULL DEFAULT 0,    -- of them the ones with an instruction
+			  segments     INTEGER DEFAULT 0,             -- segments its routes began; NULL: driven before revision 10
 			  UNIQUE (dataset_id, branch, "commit")
 			);
 
@@ -200,6 +227,12 @@ public class TurnLanesRepositoryConfiguration {
 			  author     TEXT,
 			  created    INTEGER NOT NULL,
 			  updated    INTEGER,
+			  -- of the trips neither run lost, counted when it is made
+			  nodes          INTEGER NOT NULL DEFAULT 0,
+			  instructions_a INTEGER NOT NULL DEFAULT 0,
+			  instructions_b INTEGER NOT NULL DEFAULT 0,
+			  segments_a     INTEGER,          -- NULL: a run driven before revision 10
+			  segments_b     INTEGER,
 			  PRIMARY KEY (run_a, run_b, rules_ver),
 			  CHECK (run_a <> run_b)
 			);
@@ -245,7 +278,7 @@ public class TurnLanesRepositoryConfiguration {
 			) WITHOUT ROWID;
 			CREATE INDEX diff_step_step_idx ON diff_step(step_id);
 
-			PRAGMA user_version = 10;
+			PRAGMA user_version = 11;
 
 			COMMIT;
 			""";
@@ -273,6 +306,35 @@ public class TurnLanesRepositoryConfiguration {
 		return new JdbcTemplate(ds);
 	}
 
+	/** the counts of the assessments made before revision 11: a second or two each */
+	private static void countPairs(Connection c) throws SQLException {
+		List<long[]> pairs = new ArrayList<>();
+		try (Statement st = c.createStatement(); ResultSet rs = st.executeQuery("SELECT DISTINCT run_a, run_b FROM assessment")) {
+			while (rs.next()) {
+				pairs.add(new long[] {rs.getLong(1), rs.getLong(2)});
+			}
+		}
+		String sql = TurnLanesAssessmentRepository.PAIR_COUNTS.replace(":a", "?1").replace(":b", "?2");
+		try (PreparedStatement count = c.prepareStatement(sql); PreparedStatement set = c.prepareStatement(
+				"UPDATE assessment SET nodes = ?, instructions_a = ?, instructions_b = ?, segments_a = ?, segments_b = ? "
+						+ "WHERE run_a = ? AND run_b = ?")) {
+			for (long[] p : pairs) {
+				count.setLong(1, p[0]);
+				count.setLong(2, p[1]);
+				try (ResultSet rs = count.executeQuery()) {
+					rs.next();
+					for (int i = 1; i <= 5; i++) {
+						set.setObject(i, rs.getObject(i));
+					}
+				}
+				set.setLong(6, p[0]);
+				set.setLong(7, p[1]);
+				set.executeUpdate();
+			}
+		}
+		LOG.info("Turn-lanes: counted " + pairs.size() + " pairs of runs for revision 11");
+	}
+
 	/** creates the tables of a new file; what ran when the server stopped is not going to finish */
 	public static void initialize(DataSource ds) throws SQLException {
 		try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
@@ -288,6 +350,9 @@ public class TurnLanesRepositoryConfiguration {
 					for (String sql : UPGRADES[from - 3]) {
 						st.executeUpdate(sql);
 					}
+				}
+				if (version < 11) {
+					countPairs(c);
 				}
 				c.commit();
 				c.setAutoCommit(true);

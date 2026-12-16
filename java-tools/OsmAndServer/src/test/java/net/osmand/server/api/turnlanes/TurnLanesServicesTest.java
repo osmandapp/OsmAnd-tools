@@ -178,6 +178,11 @@ public class TurnLanesServicesTest {
 			Assert.assertEquals(Verdict.GREEN, service.label(x.id, null, label("TL:+TL|+C"), "me").diff().verdict);
 		}
 		Assessment listed = service.list().get(0);
+		Assert.assertEquals("two steps a trip", 80, gen.getDataset(d.id).nodes);
+		Run ra = runService.list(d.id).get(1);
+		Assert.assertEquals(List.of(80, 40, 80), List.of(ra.nodes, ra.instructions, ra.segments));
+		Assert.assertEquals(List.of(80, 40, 40, 80, 80), List.of(listed.nodes, listed.instructionsA, listed.instructionsB,
+				listed.segmentsA, listed.segmentsB));
 		Assert.assertEquals("without opening it", 0.25, listed.estimation, 1e-9);
 		Assert.assertEquals("FAIL", listed.zone);
 		Assert.assertEquals(List.of(4, 40, 0, 4, 0), List.of(listed.diffs, listed.weight, listed.t1, listed.t2, listed.t3));
@@ -381,6 +386,7 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals("trips, rerouted, lost by A alone, by B alone, diffs", List.of(6, 4, 0, 3, 0),
 				List.of(s.trips, s.rerouted, s.lostA, s.lostB, s.diffs));
 		Assert.assertEquals("LOST", s.zone);
+		Assert.assertEquals("of the two trips neither lost", List.of(4, 2, 2), List.of(s.nodes, s.instructionsA, s.instructionsB));
 		Assert.assertEquals(TurnLanesEstimate.Zone.LOST, v.estimate().zone());
 		Assert.assertTrue(v.estimate().explanation().toString(), v.estimate().explanation().get(1).contains("B alone lost 3"));
 		Assert.assertEquals(List.of(new LostTrip(1, 2, null, "x"), new LostTrip(2, 2, null, "x"),
@@ -625,7 +631,9 @@ public class TurnLanesServicesTest {
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v9 = schema.replaceAll("(?m)^  segment_start .*\n", "").replace("user_version = 10", "user_version = 9");
+		String v10 = schema.replaceAll("(?m)^  (nodes|instructions|segments|instructions_a|instructions_b|segments_a|segments_b) .*\n", "")
+				.replaceAll("(?m)^  -- of the trips neither run lost.*\n", "").replace("user_version = 11", "user_version = 10");
+		String v9 = v10.replaceAll("(?m)^  segment_start .*\n", "").replace("user_version = 10", "user_version = 9");
 		String v8 = v9.replaceAll("(?m)^  max_steps .*\n", "").replaceAll("(?m)^  started .*\n", "")
 				.replace("user_version = 9", "user_version = 8");
 		String v7 = v8.replace("run_step", "run_result").replace("run_trip", "run_control")
@@ -637,7 +645,7 @@ public class TurnLanesServicesTest {
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9}) {
+		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9, v10}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));
@@ -657,6 +665,7 @@ public class TurnLanesServicesTest {
 			Assert.assertTrue("a run of before searched its routes", new TurnLanesRunRepository(file).findAll().get(0).ownRoutes);
 			Assert.assertNull("not known", new TurnLanesRunRepository(file).findAll().get(0).started);
 			Assert.assertNull(d.maxSteps);
+			Assert.assertNull("driven before segments were known", new TurnLanesRunRepository(file).findAll().get(0).segments);
 			Assert.assertEquals("the same indexes and tables as in a new file", objects(jdbc), objects(file));
 		}
 	}

@@ -50,6 +50,10 @@ public class TurnLanesRunRepository {
 		public Long updated;
 		/** the build searched the routes itself, else it was given the ones of the dataset */
 		public boolean ownRoutes;
+		/** counted as it drives: the steps, the ones with an instruction, the segments its route began; segments null of a run before revision 10 */
+		public int nodes;
+		public int instructions;
+		public Integer segments;
 		/** not stored: the trips it was given a route of and drove on its own one too, and how many of them went another way */
 		public int controlled;
 		public int ownDiffers;
@@ -99,6 +103,9 @@ public class TurnLanesRunRepository {
 		r.dataset = rs.getString("dataset");
 		r.updated = Sql.bigint(rs, "updated");
 		r.ownRoutes = rs.getBoolean("own_routes");
+		r.nodes = rs.getInt("nodes");
+		r.instructions = rs.getInt("instructions");
+		r.segments = Sql.integer(rs, "segments");
 		r.trips = rs.getInt("trips");
 		r.controlled = rs.getInt("controlled");
 		r.ownDiffers = rs.getInt("own_differs");
@@ -158,7 +165,7 @@ public class TurnLanesRunRepository {
 	/** a run that has no results yet, to be driven from the start */
 	public void restart(long id, Run.Source source, boolean ownRoutes, long created) {
 		jdbc.update("UPDATE run SET source = ?, own_routes = ?, status = ?, progress = 0, error = NULL, "
-				+ "created = ?, started = NULL, updated = ? WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
+				+ "created = ?, started = NULL, updated = ?, nodes = 0, instructions = 0, segments = 0 WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
 	}
 
 	public void setStatus(long id, Status status, String error) {
@@ -182,7 +189,9 @@ public class TurnLanesRunRepository {
 		jdbc.batchUpdate("INSERT INTO run_step(run_id, step_id, turn, lanes, mute, dist_to, trace, error, "
 				+ "segment_start) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", results, 500, (ps, r) -> Sql.set(ps, r.runId(),
 				r.stepId(), r.turn(), r.lanes(), r.mute(), r.distTo(), r.trace(), r.error(), r.segmentStart()));
-		jdbc.update("UPDATE run SET progress = ? WHERE id = ?", progress, runId);
+		jdbc.update("UPDATE run SET progress = ?, nodes = nodes + ?, instructions = instructions + ?, segments = segments + ? "
+				+ "WHERE id = ?", progress, results.size(), results.stream().filter(r -> r.turn() != null).count(),
+				results.stream().filter(r -> Boolean.TRUE.equals(r.segmentStart())).count(), runId);
 	}
 
 	public void insertControl(long runId, Control c) {
