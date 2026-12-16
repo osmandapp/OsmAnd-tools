@@ -253,9 +253,14 @@ if [ -n "$DATA" ]; then
 		local c="" ie="$DATA/src/ireland" fr="$DATA/src/france" uk="$DATA/src/uk" nl="$DATA/src/netherlands"
 		# the coverage of a detailed map is the area of its own data, not the footprint of the source: the
 		# source may reach further than the map publishes (the INFOMAR grids go far west of Ireland, where
-		# the map has no data), and the gap is filled by the wider map (EMODnet, GEBCO)
+		# the map has no data), and the gap is filled by the wider map (EMODnet, GEBCO). The region
+		# contour closes the cells without data inside the detailed map: the Europe coastal fill puts
+		# its 0-2 m band there, and the gaps of the coverage would let those cells through on top of
+		# the detailed map (square cells of the drying bank, 16.12.2026).
 		if [ -f "$ie/fill/ireland_emodnet_base.vrt" ] && [ -f "$ie/fill/ireland_filled.vrt" ]; then
-			coverage ireland "--shrink 0" "$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt"
+			ie_src=("$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt")
+			[ -f "$ie/ireland_emodnet_region.gpkg" ] && ie_src+=("$ie/ireland_emodnet_region.gpkg")
+			coverage ireland "--shrink 0" "${ie_src[@]}"
 		else
 			coverage ireland "--shrink 0" "$ie/ireland.vrt"
 		fi
@@ -280,7 +285,9 @@ if [ -n "$DATA" ]; then
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$nl/fill/netherlands_emodnet_base.vrt" ] && [ -f "$nl/fill/netherlands_filled.vrt" ]; then
-			coverage netherlands "--shrink 0" "$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt"
+			nl_src=("$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt")
+			[ -f "$nl/netherlands_emodnet_region.gpkg" ] && nl_src+=("$nl/netherlands_emodnet_region.gpkg")
+			coverage netherlands "--shrink 0" "${nl_src[@]}"
 		else
 			coverage netherlands "--shrink 0" "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif"
 		fi

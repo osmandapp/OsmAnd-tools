@@ -352,6 +352,35 @@ EOF
 		else fail "$c: the UK coverage is wrong: $v"; fi
 	fi
 done
+# the coverage of a detailed map closes the cells without data inside the map: the Europe coastal
+# fill writes 0-2 m squares into such holes, and the holes of the coverage let them through on top
+# of the detailed map (Magheraroarty, 16.12.2026)
+for c in ireland netherlands; do
+	if [ -f "$SRC/coverage/$c.gpkg" ]; then
+		v=$(python3 - "$SRC/coverage/$c.gpkg" <<'EOF' 2>/dev/null
+import sys
+from osgeo import ogr
+ogr.UseExceptions()
+ds = ogr.Open(sys.argv[1])
+holes = parts = 0
+for f in ds.GetLayer(0):
+    g = f.GetGeometryRef()
+    polys = [g] if ogr.GT_Flatten(g.GetGeometryType()) == ogr.wkbPolygon \
+        else [g.GetGeometryRef(i) for i in range(g.GetGeometryCount())]
+    for p in polys:
+        parts += 1
+        holes += p.GetGeometryCount() - 1
+if holes:
+    print(f"{holes} holes in {parts} polygons")
+    sys.exit(1)
+print("ok")
+EOF
+)
+		if [ $? -eq 0 ]; then ok "$c: the detailed coverage has no gaps inside the map"
+		else fail "$c: the detailed coverage has gaps: $v"; fi
+	fi
+done
+
 leftovers ireland "$SRC/ireland"
 
 echo "== france"
