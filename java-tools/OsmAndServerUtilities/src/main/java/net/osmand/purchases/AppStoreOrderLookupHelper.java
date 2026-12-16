@@ -44,7 +44,7 @@ import javax.annotation.Nullable;
 public class AppStoreOrderLookupHelper {
 
 	public static final String LOOKUP_URL = "https://api.storekit.itunes.apple.com/inApps/v1/lookup/";
-	private static final String PRODUCTION_URL = "https://api.storekit.apple.com/inApps/v1/";
+	private static final String EXTEND_URL = "https://api.storekit.apple.com/inApps/v1/subscriptions/extend/";
 
 	// https://developer.apple.com/documentation/appstoreserverapi/orderlookupstatus
 	public static final int ORDER_VALID = 0;
@@ -132,7 +132,7 @@ public class AppStoreOrderLookupHelper {
 		request.addProperty("extendByDays", days);
 		request.addProperty("extendReasonCode", reasonCode);
 		request.addProperty("requestIdentifier", UUID.randomUUID().toString());
-		HttpResponse response = send("PUT", PRODUCTION_URL + "subscriptions/extend/" + originalTransactionId, getToken(), request.toString());
+		HttpResponse response = send("PUT", EXTEND_URL + originalTransactionId, getToken(), request.toString());
 		if (response.code() != HttpURLConnection.HTTP_OK) {
 			throw toException(response);
 		}

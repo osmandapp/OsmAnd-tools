@@ -296,12 +296,8 @@ public class OrderManagementController {
 		try {
 			// asks the store and changes nothing: Google checks the extension with validateOnly, Apple only returns the current date
 			return ResponseEntity.ok(orderManagementService.previewSubscriptionExtension(orderId.trim(), sku.trim(), days));
-		} catch (IllegalArgumentException e) {
-			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
-		} catch (IOException | IllegalStateException e) {
-			return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(e.getMessage());
-		} catch (RuntimeException e) {
-			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(e.toString());
+		} catch (IOException | RuntimeException e) {
+			return extensionError("preview", sku, orderId, e);
 		}
 	}
 
@@ -313,22 +309,30 @@ public class OrderManagementController {
 	                                            @RequestParam String orderId,
 	                                            @RequestParam int days,
 	                                            @RequestParam int reason,
-	                                            @RequestParam String note) {
+	                                            @RequestParam String note,
+	                                            @RequestParam long previewedExpireTime) {
 		if (StringUtils.isBlank(sku) || StringUtils.isBlank(orderId)) {
 			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("sku and orderId are required");
 		}
 		OrderManagementService.SubscriptionExtensionResult extension;
 		try {
-			extension = orderManagementService.extendSubscription(orderId.trim(), sku.trim(), days, reason, note);
-		} catch (IllegalArgumentException e) {
-			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
-		} catch (IOException | IllegalStateException e) {
-			return ResponseEntity.status(HttpStatus.BAD_GATEWAY).body(e.getMessage());
-		} catch (RuntimeException e) {
-			return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(e.toString());
+			extension = orderManagementService.extendSubscription(orderId.trim(), sku.trim(), days, reason, note, previewedExpireTime);
+		} catch (IOException | RuntimeException e) {
+			return extensionError("extend", sku, orderId, e);
 		}
 		LOG.info("extend: " + EmailSenderService.shortenEmail(auth.getName()) + " extended " + sku + " / " + orderId + " by " + days + " days");
 
 		return ResponseEntity.ok(extension);
+	}
+
+	// 5xx answers under /admin/ don't reach the page, so the error text goes back as 400
+	private static ResponseEntity<String> extensionError(String action, String sku, String orderId, Exception e) {
+		if (e instanceof IllegalArgumentException) {
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+		}
+		LOG.error(action + ": " + sku + " / " + orderId + " failed: " + e.getMessage(), e);
+		String message = e instanceof IOException || e instanceof IllegalStateException ? e.getMessage() : e.toString();
+
+		return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(message);
 	}
 }

@@ -19,6 +19,7 @@ import net.osmand.server.api.repo.DeviceSubscriptionsRepository;
 import net.osmand.server.api.repo.OrderInfoRepository;
 import net.osmand.server.api.repo.CloudUsersRepository;
 import net.osmand.server.controllers.pub.UserdataController;
+import net.osmand.util.Algorithms;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.jetbrains.annotations.Nullable;
@@ -36,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import static net.osmand.purchases.UpdateSubscription.MINIMUM_WAIT_TO_REVALIDATE;
+import static net.osmand.purchases.UpdateSubscription.simplifyOrderId;
 
 @Service
 public class OrderManagementService {
@@ -68,7 +70,7 @@ public class OrderManagementService {
 
 	static final String MANUALLY_VALIDATED = "manually-validated";
 
-	// the App Store limit, Google Play documents none and gets the same one
+	// the App Store limit, Google Play allows up to a year per call and gets the same one
 	private static final int MAX_EXTENSION_DAYS = 90;
 	// keys are Apple extendReasonCode: https://developer.apple.com/documentation/appstoreserverapi/extendreasoncode
 	private static final Map<Integer, String> EXTENSION_REASONS = Map.of(
@@ -78,6 +80,7 @@ public class OrderManagementService {
 	private static final String EXTEND_ACTION = "extend";
 	// Apple: "you can extend the renewal date twice within a year (365 days) per customer"
 	private static final int APPLE_MAX_EXTENSIONS_PER_YEAR = 2;
+	private static final String RENEWAL_DATE_CHANGED = "The renewal date has changed since Preview, run Preview again";
 
 	private final Gson gson = new Gson();
 
@@ -564,7 +567,7 @@ public class OrderManagementService {
 	public SubscriptionExtensionResult previewSubscriptionExtension(String orderId, String sku, int days) throws IOException {
 		checkExtensionDays(days);
 
-		return requestExtension(findSubscription(orderId, sku), days, null, true);
+		return requestExtension(findSubscription(orderId, sku), days, null, null, true);
 	}
 
 	// saved to the order's Info history
@@ -572,18 +575,19 @@ public class OrderManagementService {
 	                                        String newExpireTime) {
 	}
 
-	public SubscriptionExtensionResult extendSubscription(String orderId, String sku, int days, int reasonCode, String note) throws IOException {
+	public SubscriptionExtensionResult extendSubscription(String orderId, String sku, int days, int reasonCode, String note,
+	                                                      long previewedExpireTime) throws IOException {
 		checkExtensionDays(days);
 		String reason = EXTENSION_REASONS.get(reasonCode);
 		if (reason == null) {
 			throw new IllegalArgumentException("Unknown reason: " + reasonCode);
 		}
-		if (note == null || note.isBlank()) {
+		if (Algorithms.isBlank(note)) {
 			throw new IllegalArgumentException("Note is required");
 		}
 
 		DeviceSubscriptionsRepository.SupporterDeviceSubscription sub = findSubscription(orderId, sku);
-		SubscriptionExtensionResult extension = requestExtension(sub, days, reasonCode, false);
+		SubscriptionExtensionResult extension = requestExtension(sub, days, reasonCode, previewedExpireTime, false);
 		if (extension.refusal() != null) {
 			throw new IllegalArgumentException(extension.refusal());
 		}
@@ -592,7 +596,7 @@ public class OrderManagementService {
 			SubscriptionExtensionLog extensionLog = new SubscriptionExtensionLog(EXTEND_ACTION, days, reason, note.trim(),
 					extension.expireTime().toInstant().toString(), extension.newExpireTime().toInstant().toString());
 			saveNewOrderVersion(sku, orderId, gson.toJson(extensionLog));
-			// Apple doesn't document whether the receipt shows the extension, so the new date is written here
+			// the store's new date reaches this row only with the next subscription check
 			if (sub.expiretime == null || sub.expiretime.before(extension.newExpireTime())) {
 				sub.expiretime = extension.newExpireTime();
 				sub.valid = System.currentTimeMillis() < extension.newExpireTime().getTime();
@@ -628,23 +632,23 @@ public class OrderManagementService {
 	}
 
 	private SubscriptionExtensionResult requestExtension(DeviceSubscriptionsRepository.SupporterDeviceSubscription sub, int days,
-	                                                     Integer appleReasonCode, boolean dryRun) throws IOException {
+	                                                     Integer appleReasonCode, Long previewedExpireTime, boolean dryRun) throws IOException {
 		if (MANUALLY_VALIDATED.equals(sub.purchaseToken)) {
 			throw new IllegalArgumentException("A manually registered purchase is not in the store, it can't be extended");
 		}
 		String platform = PurchaseHelper.getPlatformBySku(sub.sku);
 		if (PurchaseHelper.PLATFORM_GOOGLE.equals(platform)) {
-			return requestGoogleExtension(sub, days, dryRun);
+			return requestGoogleExtension(sub, days, previewedExpireTime, dryRun);
 		}
 		if (PurchaseHelper.PLATFORM_APPLE.equals(platform)) {
-			return requestAppleExtension(sub, days, appleReasonCode, dryRun);
+			return requestAppleExtension(sub, days, appleReasonCode, previewedExpireTime, dryRun);
 		}
 
 		throw new IllegalArgumentException("Only Google Play and App Store subscriptions can be extended");
 	}
 
 	private SubscriptionExtensionResult requestGoogleExtension(DeviceSubscriptionsRepository.SupporterDeviceSubscription sub, int days,
-	                                                           boolean dryRun) throws IOException {
+	                                                           Long previewedExpireTime, boolean dryRun) throws IOException {
 		GoogleIAPHelper googleIAPHelper = userSubService.getGoogleIAPHelper();
 		if (googleIAPHelper == null) {
 			throw new IllegalStateException("Google Play Developer API is not configured on the server");
@@ -662,12 +666,23 @@ public class OrderManagementService {
 		}
 		String stateName = state != null ? state.replace("SUBSCRIPTION_STATE_", "").toLowerCase(Locale.ROOT) : null;
 		Date expireTime = new Date(expiryTime);
+		String googleOrderId = GoogleIAPHelper.getOrderId(subscription, sub.sku);
+		// absent until the first payment
+		if (googleOrderId != null && !sub.orderId.equals(simplifyOrderId(googleOrderId))) {
+			return new SubscriptionExtensionResult(stateName, expireTime, null,
+					"The purchase token belongs to another Google Play order: " + googleOrderId);
+		}
 		if ("SUBSCRIPTION_STATE_EXPIRED".equals(state)) {
 			return new SubscriptionExtensionResult(stateName, expireTime, null,
 					"The subscription has expired or was refunded, it can't be extended");
 		}
+		if (previewedExpireTime != null && !previewedExpireTime.equals(expiryTime)) {
+			return new SubscriptionExtensionResult(stateName, expireTime, null, RENEWAL_DATE_CHANGED);
+		}
+		long newExpiryTime = expiryTime + TimeUnit.DAYS.toMillis(days);
+		Long extendedExpiryTime;
 		try {
-			googleIAPHelper.extendSubscription(sub.sku, sub.purchaseToken, subscription.getEtag(), days, dryRun);
+			extendedExpiryTime = googleIAPHelper.extendSubscription(sub.sku, sub.purchaseToken, subscription.getEtag(), days, dryRun);
 		} catch (HttpResponseException e) {
 			String error = "Google Play: " + getGoogleErrorMessage(e);
 			if (!dryRun) {
@@ -681,9 +696,12 @@ public class OrderManagementService {
 			}
 			throw noAnswerAfterExtension("Google Play");
 		}
-		Date newExpireTime = new Date(expiryTime + TimeUnit.DAYS.toMillis(days));
+		// Google doesn't document the answer of a validateOnly call
+		if (!dryRun && extendedExpiryTime != null) {
+			newExpiryTime = extendedExpiryTime;
+		}
 
-		return new SubscriptionExtensionResult(stateName, expireTime, newExpireTime, null);
+		return new SubscriptionExtensionResult(stateName, expireTime, new Date(newExpiryTime), null);
 	}
 
 	// the exception message has the purchase token in the request url, the status and the details do not
@@ -696,7 +714,7 @@ public class OrderManagementService {
 	}
 
 	private SubscriptionExtensionResult requestAppleExtension(DeviceSubscriptionsRepository.SupporterDeviceSubscription sub, int days,
-	                                                          Integer reasonCode, boolean dryRun) throws IOException {
+	                                                          Integer reasonCode, Long previewedExpireTime, boolean dryRun) throws IOException {
 		JsonObject receipt = userSubService.loadIosReceipt(sub);
 		if (receipt == null) {
 			throw new IOException("Apple did not answer or rejected the receipt of this subscription");
@@ -711,6 +729,9 @@ public class OrderManagementService {
 		String refusal = getAppleRefusal(receipt, transaction, sub.sku, sub.orderId);
 		if (refusal != null) {
 			return new SubscriptionExtensionResult(state, expireTime, null, refusal);
+		}
+		if (previewedExpireTime != null && !previewedExpireTime.equals(expiryTime)) {
+			return new SubscriptionExtensionResult(state, expireTime, null, RENEWAL_DATE_CHANGED);
 		}
 		long newExpiryTime = expiryTime + TimeUnit.DAYS.toMillis(days);
 		if (!dryRun) {
@@ -786,8 +807,11 @@ public class OrderManagementService {
 	private long countRecentExtensions(String sku, String orderId) {
 		long since = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(365);
 
+		// an edited copy of an extension record keeps its new date
 		return orderInfoRepository.findBySkuAndOrderIdOrderByUpdateTimeDesc(sku, orderId).stream()
 				.filter(oi -> oi.updateTime != null && oi.updateTime.getTime() > since && isExtensionRecord(oi))
+				.map(oi -> oi.details.get("newExpireTime"))
+				.distinct()
 				.count();
 	}
 
