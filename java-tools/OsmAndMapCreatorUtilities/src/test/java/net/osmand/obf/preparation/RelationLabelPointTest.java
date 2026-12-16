@@ -1,7 +1,6 @@
 package net.osmand.obf.preparation;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import java.io.File;
@@ -179,10 +178,14 @@ public class RelationLabelPointTest {
 		try (InputStream is = RelationLabelPointTest.class.getResourceAsStream("/net/osmand/osm/rendering_types.xml")) {
 			renderingTypes = new String(is.readAllBytes(), StandardCharsets.UTF_8);
 		}
-		String withFlag = renderingTypes.replace(
-				"<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\"/>",
-				"<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\" relationLabel=\"true\"/>");
-		assertNotEquals("place=locality is not in the default rendering types", renderingTypes, withFlag);
+		// the default rendering types mark place=locality with relationLabel="true" (Irish townlands);
+		// patch a snapshot from before that change so the test works with both
+		String patched = "<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\" relationLabel=\"true\"/>";
+		String withFlag = renderingTypes.contains(patched) ? renderingTypes
+				: renderingTypes.replace(
+						"<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\"/>", patched);
+		assertTrue("place=locality with relationLabel is not in the default rendering types",
+				withFlag.contains(patched));
 		File rtFile = new File(dir, "rendering_types.xml");
 		Files.writeString(rtFile.toPath(), withFlag, StandardCharsets.UTF_8);
 
