@@ -7,6 +7,7 @@ import java.time.Period;
 import java.util.Currency;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.annotation.Nullable;
 
@@ -16,6 +17,8 @@ import com.google.api.client.util.DateTime;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
 import com.google.api.services.androidpublisher.model.BasePlan;
+import com.google.api.services.androidpublisher.model.DeferSubscriptionPurchaseRequest;
+import com.google.api.services.androidpublisher.model.DeferralContext;
 import com.google.api.services.androidpublisher.model.Money;
 import com.google.api.services.androidpublisher.model.OfferDetails;
 import com.google.api.services.androidpublisher.model.RegionalSubscriptionOfferPhaseConfig;
@@ -43,6 +46,15 @@ public class GoogleIAPHelper {
 
 	public SubscriptionPurchaseV2 getSubscription(String sku, String purchaseToken) throws IOException {
 		return publisher.purchases().subscriptionsv2().get(getPackageName(sku), purchaseToken).execute();
+	}
+
+	public void extendSubscription(String sku, String purchaseToken, String etag, int days, boolean validateOnly) throws IOException {
+		DeferralContext context = new DeferralContext()
+				.setEtag(etag)
+				.setDeferDuration(TimeUnit.DAYS.toSeconds(days) + "s")
+				.setValidateOnly(validateOnly);
+		DeferSubscriptionPurchaseRequest request = new DeferSubscriptionPurchaseRequest().setDeferralContext(context);
+		publisher.purchases().subscriptionsv2().defer(getPackageName(sku), purchaseToken, request).execute();
 	}
 
 	@Nullable

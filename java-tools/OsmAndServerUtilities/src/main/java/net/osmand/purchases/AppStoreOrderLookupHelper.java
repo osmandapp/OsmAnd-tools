@@ -2,12 +2,14 @@ package net.osmand.purchases;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -18,9 +20,12 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.UUID;
+
+import javax.annotation.Nullable;
 
 /**
- * Client for the App Store Server API "Look Up Order ID" endpoint:
+ * Client for the App Store Server API: "Look Up Order ID" and renewal date extension.
  * https://developer.apple.com/documentation/appstoreserverapi/look-up-order-id
  * <p>
  * Apple emails the customer a receipt that contains an order id (looks like MXXXXXXXXX). That id is
@@ -39,6 +44,7 @@ import java.util.List;
 public class AppStoreOrderLookupHelper {
 
 	public static final String LOOKUP_URL = "https://api.storekit.itunes.apple.com/inApps/v1/lookup/";
+	private static final String PRODUCTION_URL = "https://api.storekit.apple.com/inApps/v1/";
 
 	// https://developer.apple.com/documentation/appstoreserverapi/orderlookupstatus
 	public static final int ORDER_VALID = 0;
@@ -82,6 +88,9 @@ public class AppStoreOrderLookupHelper {
 		public Integer revocationReason;
 	}
 
+	private record HttpResponse(int code, String body) {
+	}
+
 	public boolean isConfigured() {
 		return !isEmpty(System.getenv(ENV_KEY)) && !isEmpty(System.getenv(ENV_KEY_ID))
 				&& !isEmpty(System.getenv(ENV_ISSUER_ID));
@@ -96,17 +105,7 @@ public class AppStoreOrderLookupHelper {
 		if (isEmpty(orderId)) {
 			throw new IllegalArgumentException("Order id is empty");
 		}
-		if (!isConfigured()) {
-			throw new IllegalStateException(String.format("App Store Server API is not configured (%s, %s, %s)",
-					ENV_KEY, ENV_KEY_ID, ENV_ISSUER_ID));
-		}
-		String token;
-		try {
-			token = generateToken();
-		} catch (Exception e) {
-			throw new IOException("Cannot sign App Store Server API token: " + e.getMessage(), e);
-		}
-		JsonObject response = httpGet(LOOKUP_URL + orderId.trim(), token);
+		JsonObject response = httpGet(LOOKUP_URL + orderId.trim(), getToken());
 		OrderLookupResult result = new OrderLookupResult();
 		JsonElement status = response.get("status");
 		result.status = status != null && !status.isJsonNull() ? status.getAsInt() : ORDER_INVALID;
@@ -124,6 +123,26 @@ public class AppStoreOrderLookupHelper {
 			}
 		}
 		return result;
+	}
+
+	// https://developer.apple.com/documentation/appstoreserverapi/extend-a-subscription-renewal-date
+	@Nullable
+	public Long extendSubscription(String originalTransactionId, int days, int reasonCode) throws IOException {
+		JsonObject request = new JsonObject();
+		request.addProperty("extendByDays", days);
+		request.addProperty("extendReasonCode", reasonCode);
+		request.addProperty("requestIdentifier", UUID.randomUUID().toString());
+		HttpResponse response = send("PUT", PRODUCTION_URL + "subscriptions/extend/" + originalTransactionId, getToken(), request.toString());
+		if (response.code() != HttpURLConnection.HTTP_OK) {
+			throw toException(response);
+		}
+		JsonObject result = parseJson(response.body());
+		JsonElement success = result.get("success");
+		if (success != null && !success.isJsonNull() && !success.getAsBoolean()) {
+			throw new IOException("Apple did not extend the subscription: " + response.body());
+		}
+
+		return getLong(result, "effectiveDate");
 	}
 
 	private AppStoreTransaction parseTransaction(JsonObject payload) {
@@ -165,6 +184,18 @@ public class AppStoreOrderLookupHelper {
 		return parsed.isJsonObject() ? parsed.getAsJsonObject() : null;
 	}
 
+	private String getToken() throws IOException {
+		if (!isConfigured()) {
+			throw new IllegalStateException(String.format("App Store Server API is not configured (%s, %s, %s)",
+					ENV_KEY, ENV_KEY_ID, ENV_ISSUER_ID));
+		}
+		try {
+			return generateToken();
+		} catch (Exception e) {
+			throw new IOException("Cannot sign App Store Server API token: " + e.getMessage(), e);
+		}
+	}
+
 	private String generateToken() throws Exception {
 		String keyId = System.getenv(ENV_KEY_ID);
 		String issuerId = System.getenv(ENV_ISSUER_ID);
@@ -203,34 +234,69 @@ public class AppStoreOrderLookupHelper {
 	}
 
 	private JsonObject httpGet(String url, String token) throws IOException {
+		HttpResponse response = send("GET", url, token, null);
+		if (response.code() == HttpURLConnection.HTTP_OK) {
+			return parseJson(response.body());
+		}
+		// 404 with errorCode 4040005 is Apple's answer for an order id it has no transactions for
+		if (response.code() == HttpURLConnection.HTTP_NOT_FOUND) {
+			JsonObject notFound = new JsonObject();
+			notFound.addProperty("status", ORDER_INVALID);
+
+			return notFound;
+		}
+		throw new IOException(String.format("App Store Server API error %d: %s", response.code(), response.body()));
+	}
+
+	private HttpResponse send(String method, String url, String token, @Nullable String json) throws IOException {
 		HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
 		try {
-			connection.setRequestMethod("GET");
+			connection.setRequestMethod(method);
 			connection.setRequestProperty("Authorization", "Bearer " + token);
 			connection.setRequestProperty("Accept", "application/json");
 			connection.setConnectTimeout(TIMEOUT_MS);
 			connection.setReadTimeout(TIMEOUT_MS);
+			if (json != null) {
+				connection.setDoOutput(true);
+				connection.setRequestProperty("Content-Type", "application/json");
+				try (OutputStream out = connection.getOutputStream()) {
+					out.write(json.getBytes(StandardCharsets.UTF_8));
+				}
+			}
 
 			int code = connection.getResponseCode();
-			// 404 with errorCode 4040005 is Apple's answer for an order id it has no transactions for
 			InputStream in = code == HttpURLConnection.HTTP_OK ? connection.getInputStream() : connection.getErrorStream();
-			String body = in != null ? read(in) : "";
-			if (code == HttpURLConnection.HTTP_OK) {
-				JsonElement parsed = new JsonParser().parse(body);
-				if (!parsed.isJsonObject()) {
-					throw new IOException("Unexpected App Store Server API response: " + body);
-				}
-				return parsed.getAsJsonObject();
-			}
-			if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-				JsonObject notFound = new JsonObject();
-				notFound.addProperty("status", ORDER_INVALID);
-				return notFound;
-			}
-			throw new IOException(String.format("App Store Server API error %d: %s", code, body));
+
+			return new HttpResponse(code, in != null ? read(in) : "");
 		} finally {
 			connection.disconnect();
 		}
+	}
+
+	private static JsonObject parseJson(String body) throws IOException {
+		JsonElement parsed = new JsonParser().parse(body);
+		if (!parsed.isJsonObject()) {
+			throw new IOException("Unexpected App Store Server API response: " + body);
+		}
+
+		return parsed.getAsJsonObject();
+	}
+
+	private static IOException toException(HttpResponse response) {
+		String message = null;
+		try {
+			JsonElement parsed = new JsonParser().parse(response.body());
+			if (parsed.isJsonObject()) {
+				message = getString(parsed.getAsJsonObject(), "errorMessage");
+			}
+		} catch (JsonParseException e) {
+			// the body is not Apple's JSON error, it goes to the message as is
+		}
+		if (message == null) {
+			message = String.format("App Store Server API error %d: %s", response.code(), response.body());
+		}
+
+		return new IOException(message);
 	}
 
 	private static String read(InputStream in) throws IOException {
