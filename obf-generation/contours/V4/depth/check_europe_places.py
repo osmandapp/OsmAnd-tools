@@ -7,6 +7,11 @@
   surveys): the point is 0-2 m (areatype=0). EMODnet has land (positive) cells in the
   intertidal zone, so the last negative depth is 2.7 km from the point; the shore fill
   must reach it, otherwise the band is missing and the map shows plain sea colour there.
+- -8.17/55.14 (Magheraroarty, the drying bank of the Ireland map): no areas of the wider
+  map inside the detailed coverage. The EMODnet grid has cells without data there; the
+  Europe coastal fill put 0-2 m squares in them, and the holes of the detailed coverage let
+  the squares through over the detailed map (16.12.2026). The region contour of the
+  detailed coverage closes the holes, so the whole box must be empty.
 
 Exits with 1 when a check fails.
 """
@@ -21,6 +26,7 @@ from check_france_places import area_objects, count_tag, covers, dump, read_osm
 # name, west, north, east, south (the order of inspector.sh -bbox), zoom
 PLACES = (
     ('st-germain', -1.6250, 49.2110, -1.6040, 49.2000, 16),
+    ('magheraroarty', -8.2000, 55.1800, -8.1300, 55.1200, 16),
 )
 
 # place: (lon, lat, expected areatype)
@@ -29,6 +35,19 @@ POINTS = {
         (-1.6146076, 49.205734, '0'),
     ),
 }
+
+# cells of the EMODnet grid without data inside the Ireland detailed coverage: the Europe
+# coastal fill wrote a 0-2 m square in each of them over the drying bank of the detailed map
+SQUARE_BAND_POINTS = (
+    (-8.1885, 55.1755),
+    (-8.1715, 55.1675),
+    (-8.1695, 55.1435),
+    (-8.1580, 55.1445),
+    (-8.1530, 55.1455),
+    (-8.1470, 55.1475),
+    (-8.1455, 55.1545),
+    (-8.1355, 55.1235),
+)
 
 
 def main():
@@ -80,6 +99,18 @@ def main():
                 else:
                     fail('%s: %.6f/%.6f has %s, expected areatype=%s' % (
                         name, lon, lat, ','.join(sorted(hit)) or 'no band', cls))
+            if name == 'magheraroarty':
+                if objects:
+                    fail('%s: %d depth areas inside the detailed Ireland coverage' % (name, len(objects)))
+                else:
+                    ok('%s: no depth areas inside the detailed Ireland coverage' % name)
+                for lon, lat in SQUARE_BAND_POINTS:
+                    hit = covers(objects, lon, lat)
+                    if hit:
+                        fail('%s: %.4f/%.4f has areatype=%s, expected no band' % (
+                            name, lon, lat, ','.join(sorted(hit))))
+                    else:
+                        ok('%s: %.4f/%.4f is empty' % (name, lon, lat))
     finally:
         if not args.keep:
             shutil.rmtree(out_dir, ignore_errors=True)

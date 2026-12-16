@@ -253,9 +253,14 @@ if [ -n "$DATA" ]; then
 		local c="" ie="$DATA/src/ireland" fr="$DATA/src/france" uk="$DATA/src/uk" nl="$DATA/src/netherlands"
 		# the coverage of a detailed map is the area of its own data, not the footprint of the source: the
 		# source may reach further than the map publishes (the INFOMAR grids go far west of Ireland, where
-		# the map has no data), and the gap is filled by the wider map (EMODnet, GEBCO)
+		# the map has no data), and the gap is filled by the wider map (EMODnet, GEBCO). The region
+		# contour closes the cells without data inside the detailed map: the Europe coastal fill puts
+		# its 0-2 m band there, and the gaps of the coverage would let those cells through on top of
+		# the detailed map (square cells of the drying bank, 16.12.2026).
 		if [ -f "$ie/fill/ireland_emodnet_base.vrt" ] && [ -f "$ie/fill/ireland_filled.vrt" ]; then
-			coverage ireland "--shrink 0" "$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt"
+			ie_src=("$ie/fill/ireland_emodnet_base.vrt" "$ie/fill/ireland_filled.vrt")
+			[ -f "$ie/ireland_emodnet_region.gpkg" ] && ie_src+=("$ie/ireland_emodnet_region.gpkg")
+			coverage ireland "--shrink 0" "${ie_src[@]}"
 		else
 			coverage ireland "--shrink 0" "$ie/ireland.vrt"
 		fi
@@ -280,7 +285,9 @@ if [ -n "$DATA" ]; then
 		fi
 		c+=",$COVERAGE"
 		if [ -f "$nl/fill/netherlands_emodnet_base.vrt" ] && [ -f "$nl/fill/netherlands_filled.vrt" ]; then
-			coverage netherlands "--shrink 0" "$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt"
+			nl_src=("$nl/fill/netherlands_emodnet_base.vrt" "$nl/fill/netherlands_filled.vrt")
+			[ -f "$nl/netherlands_emodnet_region.gpkg" ] && nl_src+=("$nl/netherlands_emodnet_region.gpkg")
+			coverage netherlands "--shrink 0" "${nl_src[@]}"
 		else
 			coverage netherlands "--shrink 0" "$NL/bathymetrie_ncp_juni_2019.tif" "$NL/bodemhoogte_20mtr_2024.tif"
 		fi
@@ -416,6 +423,13 @@ if [ -n "$DATA" ]; then
 					"$DATA/src/uk/emodnet_home.vrt" "$DATA/src/uk/uk_filled.vrt"
 				: "${EXCLUDE:=$COVERAGE}"
 			fi
+			# Depth areas are the faces between the map's own 0/2/5/10 m lines and the water
+			# outline, not the cells of the grid: the cells leave a stepped edge and an empty
+			# strip along the shore, where the coastal fill writes exactly 0 m. BAND_DRY traces
+			# the 0 m line of the drying banks from the raster, BAND_CELL and BAND_SPLIT
+			# classify a face by the raster median, DRY_MIN_AREA drops drying patches below
+			# the survey resolution (a stray green box on the beach).
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10; DRY_MIN_AREA=1e-7
 			: "${RESAMPLING:=auto}"; : "${CELL:=0.0002}"; : "${LEVELS:=2,5,10,15,20,25,30,35,40,45,50,100,200}"
 			: "${SMOOTH_FROM:=5}"
 			: "${TIERS:=0.01:11-12 0.005:13 0.0025:14-}"; [ "$TILE" != 0 ] || TILE=1 ;;
@@ -453,6 +467,10 @@ if [ -n "$DATA" ]; then
 					"$DATA/src/uk/emodnet_home.vrt" "$DATA/src/uk/uk_filled.vrt"
 				: "${EXCLUDE:=$COVERAGE}"
 			fi
+			# Depth areas are the faces between the map's own 0/2/5/10 m lines and the water
+			# outline, as in France and Great Britain: the cells leave a stepped edge and an
+			# empty strip along the shore, where the coastal fill writes exactly 0 m.
+			FILL_BANDS=1; BAND_CELL=0.1; BAND_SPLIT=1; BAND_DRY=1; BAND_HOLES=10; DRY_MIN_AREA=1e-7
 			: "${RESAMPLING:=auto}"; : "${CELL:=0.0002}"; : "${LEVELS:=2,5,10,15,20,25,30,35,40,45,50,100,200}"; : "${SMOOTH_FROM:=5}"
 			: "${TIERS:=0.01:11-12 0.005:13 0.0025:14-}"; [ "$TILE" != 0 ] || TILE=1 ;;
 		France_contours)
