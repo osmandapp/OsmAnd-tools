@@ -832,11 +832,13 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 				TransportStop ts = forwardStops.get(i);
 				if (ts.getId() == getTransportStopId(insertNode)) {
 					int insertInd = before ? i  : i + 1;
+					// a hole needs a pair <A, MISSING, MISSING, B>: a missing stop next to this one may be the one of
+					// the previous / next stop
 					boolean alreadyExistMissing = false;
-					if(before && i > 0 && forwardStops.get(i - 1).isMissingStop()) {
-						alreadyExistMissing = true;
-					} else if(!before && i < forwardStops.size() - 1 && forwardStops.get(i + 1).isMissingStop()) {
-						alreadyExistMissing = true;
+					if (before && i > 0 && forwardStops.get(i - 1).isMissingStop()) {
+						alreadyExistMissing = i == 1 || forwardStops.get(i - 2).isMissingStop();
+					} else if (!before && i < forwardStops.size() - 1 && forwardStops.get(i + 1).isMissingStop()) {
+						alreadyExistMissing = i == forwardStops.size() - 2 || forwardStops.get(i + 2).isMissingStop();
 					}
 					if (!alreadyExistMissing) {
 						forwardStops.add(insertInd, stp);
