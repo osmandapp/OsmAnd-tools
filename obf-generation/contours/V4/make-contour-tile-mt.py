@@ -210,10 +210,11 @@ def process_tile(tiff_path, args_dict):
             xres = 0.0002776235424764020234  # standard SRTM 1 arcsec
             print(f"   Using standard resolution: {xres:.10f}")
 
+        # 32768 px/deg highres 3x3 merges exceed the 4 GiB classic TIFF limit.
         # Merge neighbors
         subprocess.run(['gdalwarp', '-overwrite', '-t_srs', 'EPSG:4326',
                         '-tr', str(xres), str(xres), '-tap', '-ot', 'Int16',
-                        '-of', 'GTiff', '-co', 'COMPRESS=LZW'] + neighbors + [str(merged)],
+                        '-of', 'GTiff', '-co', 'COMPRESS=LZW', '-co', 'BIGTIFF=YES'] + neighbors + [str(merged)],
                        check=True, capture_output=True)
         if args_dict.get('debug'):
             save_debug_file(merged, 1, "merged", debug_dir)
@@ -236,7 +237,7 @@ def process_tile(tiff_path, args_dict):
         clipped = tmp / f"{filename}.tif"
         subprocess.run(['gdalwarp', '-overwrite', '-t_srs', 'EPSG:4326',
                         '-tr', str(xres), str(xres), '-tap', '-ot', 'Int16',
-                        '-of', 'GTiff', '-co', 'COMPRESS=LZW',
+                        '-of', 'GTiff', '-co', 'COMPRESS=LZW', '-co', 'BIGTIFF=YES',
                         '-te', str(new_xmin), str(new_ymin), str(new_xmax), str(new_ymax),
                         str(merged), str(clipped)], check=True, capture_output=True)
         if args_dict.get('debug'):
@@ -247,7 +248,7 @@ def process_tile(tiff_path, args_dict):
         if args_dict.get('feet'):
             feet_tif = tmp / f"{filename}_ft.tif"
             subprocess.run(['gdal_calc.py', '-A', str(src), '--outfile', str(feet_tif),
-                            '--calc=A/0.3048', '--quiet'], check=True)
+                            '--calc=A/0.3048', '--quiet', '--co', 'BIGTIFF=YES'], check=True)
             src = feet_tif
             if args_dict.get('debug'):
                 save_debug_file(src, 3, "feet", debug_dir)
@@ -262,22 +263,8 @@ def process_tile(tiff_path, args_dict):
 
             if not no_smooth:
                 smooth_tif = tmp / f"{filename}_smooth.tif"
-                if int(lat) >= 65:
-                    info = subprocess.check_output(['gdalinfo', str(src)]).decode()
-                    size_match = re.search(r'Size is (\d+), (\d+)', info)
-                    if size_match:
-                        w, h = int(size_match.group(1)), int(size_match.group(2))
-                        temp = tmp / "temp_smooth.tif"
-                        subprocess.run(['gdalwarp', '-overwrite', '-ts', str(w // 2), str(h // 2),
-                                        '-r', 'cubicspline', '-co', 'COMPRESS=LZW', '-ot', 'Float32',
-                                        '-wo', 'NUM_THREADS=4', '-multi', str(src), str(temp)], check=True)
-                        subprocess.run(['gdalwarp', '-overwrite', '-ts', str(w), str(h),
-                                        '-r', 'cubicspline', '-co', 'COMPRESS=LZW', '-ot', 'Float32',
-                                        '-wo', 'NUM_THREADS=4', '-multi', str(temp), str(smooth_tif)], check=True)
-                else:
-                    subprocess.run(['gdalwarp', '-overwrite', '-r', 'cubicspline',
-                                    '-co', 'COMPRESS=LZW', '-ot', 'Float32',
-                                    '-wo', 'NUM_THREADS=4', '-multi', str(src), str(smooth_tif)], check=True)
+                subprocess.run(['python3', f"{args_dict['working_dir']}/smooth_dem.py", str(src), str(smooth_tif)],
+                               check=True)
                 src = smooth_tif
                 print("Smoothing applied")
                 if args_dict.get('debug'):

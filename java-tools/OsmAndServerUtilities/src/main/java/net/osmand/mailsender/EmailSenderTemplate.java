@@ -1,5 +1,7 @@
 package net.osmand.mailsender;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.sendgrid.*;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
@@ -10,8 +12,12 @@ import javax.annotation.Nullable;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.Year;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DecimalStyle;
+import java.time.format.FormatStyle;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -49,11 +55,14 @@ Public methods:
 	load() - load template from file (+lang)
 
 	set() - set template variable (@TOKEN@ etc)
+	setDate() - set a date variable in the format of the loaded language
 
 	from() / name() - set From: email / name (optional)
 	subject() - set Subject: (optional)
 
 	to() - add email(s) To:
+	bypassSendgridUnsubscribes() - SendGrid delivers to unsubscribed addresses too (optional)
+	bypassSendgridSpamReports() - SendGrid delivers to addresses that reported spam too (optional)
 	send() - send emails
 
 	isSuccess() - return boolean status (true if all emails sent)
@@ -84,6 +93,8 @@ public class EmailSenderTemplate {
 	private final HashMap<String, String> vars = new HashMap<>(); // set by set()
 	private String fromEmail, fromName, subject, body; // read from the template
 	private final HashMap<String, String> headers = new HashMap<>(); // optional email headers (read from the template)
+	private boolean bypassSendgridUnsubscribes;
+	private boolean bypassSendgridSpamReports;
 
 	private final String defaultEngine = System.getenv("DEFAULT_ENGINE");
 	private final String excludedDomains = System.getenv("EXCLUDE_DOMAINS");
@@ -131,19 +142,7 @@ public class EmailSenderTemplate {
 		}
 
 		for (String to : toList) {
-			String html = fillBody(to);
-
-			// build SendGrid-compatible objects
-
-			Email toObject = new Email(to);
-
-			Email fromObject = new Email(fill(fromEmail));
-			fromObject.setName(fill(fromName));
-
-			Content contentObject = new Content("text/html", html);
-
-			Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
-			mailObject.from = fromObject;
+			Mail mailObject = sendGridMail(to);
 
 			try {
 				Response response = sender.send(mailObject);
@@ -156,6 +155,27 @@ public class EmailSenderTemplate {
 			}
 		}
 		return this;
+	}
+
+	Mail sendGridMail(String to) {
+		String html = fillBody(to);
+
+		// build SendGrid-compatible objects
+
+		Email toObject = new Email(to);
+
+		Email fromObject = new Email(fill(fromEmail));
+		fromObject.setName(fill(fromName));
+
+		Content contentObject = new Content("text/html", html);
+
+		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
+		mailObject.from = fromObject;
+		mailObject.setTrackingSettings(disabledTracking());
+		if (bypassSendgridUnsubscribes || bypassSendgridSpamReports) {
+			mailObject.setMailSettings(new BypassSettings(bypassSendgridUnsubscribes, bypassSendgridSpamReports));
+		}
+		return mailObject;
 	}
 
 	// lang comes from request parameters (e.g. the public /mapapi/auth/register) and becomes part of a translations
@@ -237,6 +257,22 @@ public class EmailSenderTemplate {
 
 	public EmailSenderTemplate set(Map<String, String> keyval) {
 		vars.putAll(keyval);
+		return this;
+	}
+
+	public EmailSenderTemplate setDate(String key, LocalDate date, FormatStyle style) {
+		Locale locale = Locale.forLanguageTag(vars.getOrDefault("HTML_LANG", EmailTemplate.DEFAULT_LANG));
+		return set(key, date.format(DateTimeFormatter.ofLocalizedDate(style).withLocale(locale)
+				.withDecimalStyle(DecimalStyle.of(locale))));
+	}
+
+	public EmailSenderTemplate bypassSendgridUnsubscribes() {
+		bypassSendgridUnsubscribes = true;
+		return this;
+	}
+
+	public EmailSenderTemplate bypassSendgridSpamReports() {
+		bypassSendgridSpamReports = true;
 		return this;
 	}
 
@@ -328,6 +364,38 @@ public class EmailSenderTemplate {
 		return email.replace("\u200F", "").replace("\u2028", "").trim().toLowerCase(Locale.ROOT);
 	}
 
+	// SendGrid does not send email to unsubscribed addresses or to addresses that reported spam. These settings tell SendGrid to send it.
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private static class BypassSettings extends MailSettings {
+		@JsonProperty("bypass_unsubscribe_management")
+		private final Setting bypassUnsubscribeManagement;
+		@JsonProperty("bypass_spam_management")
+		private final Setting bypassSpamManagement;
+
+		BypassSettings(boolean unsubscribes, boolean spamReports) {
+			bypassUnsubscribeManagement = unsubscribes ? enabledSetting() : null;
+			bypassSpamManagement = spamReports ? enabledSetting() : null;
+		}
+
+		private static Setting enabledSetting() {
+			Setting setting = new Setting();
+			setting.setEnable(true);
+			return setting;
+		}
+	}
+
+	private static TrackingSettings disabledTracking() {
+		OpenTrackingSetting open = new OpenTrackingSetting();
+		open.setEnable(false);
+		ClickTrackingSetting click = new ClickTrackingSetting();
+		click.setEnable(false);
+		TrackingSettings tracking = new TrackingSettings();
+		tracking.setOpenTrackingSetting(open);
+		tracking.setClickTrackingSetting(click);
+
+		return tracking;
+	}
+
 	// compatible with SendGrid
 	// derived from EmailSenderService
 	private class SmtpSendGridSender {
@@ -410,8 +478,8 @@ public class EmailSenderTemplate {
 			return firstTryEngine == Engine.SMTP ? sendWithSendGrid() : sendWithSmtp();
 		}
 
-		// this.headers are not passed to SendGrid
 		private Response sendWithSendGrid() throws IOException {
+			headers.forEach((key, value) -> mail.addHeader(key, fill(value)));
 			Request request = new Request();
 			request.setMethod(Method.POST);
 			request.setEndpoint("mail/send");

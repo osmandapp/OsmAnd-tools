@@ -48,6 +48,7 @@ public class OperationRegistry {
 	@EventListener(ApplicationReadyEvent.class)
 	public void onApplicationReady() {
 		if (dbConfig.isOperationDataSourceInitialized()) {
+			repository.failInterruptedRuns();
 			discover();
 		}
 	}

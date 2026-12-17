@@ -472,7 +472,12 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 			}
 			Boundary boundary = new Boundary(m);
 			boundary.setName(bname);
-			boundary.setAltName(e.getTag("short_name")); // Goteborg, Esslingen
+			// Goteborg, Esslingen; Greek municipalities: name 'Δήμος Περιστερίου', alt_name 'Περιστέρι'
+			String altName = e.getTag("short_name");
+			if (Algorithms.isEmpty(altName) && !Algorithms.isEmpty(e.getTag("alt_name"))) {
+				altName = e.getTag("alt_name").split(";")[0].trim();
+			}
+			boundary.setAltName(altName);
 			int adminLevel = extractBoundaryAdminLevel(e);
 			boundary.setAdminLevel(adminLevel);
 			boundary.setNames(getOtherNames(e));

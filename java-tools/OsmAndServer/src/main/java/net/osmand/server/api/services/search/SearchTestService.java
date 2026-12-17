@@ -56,7 +56,8 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Supplier;
+
+import static net.osmand.server.utils.SqliteRetry.retryWhileLocked;
 
 @Service
 public class SearchTestService implements ReportService, DataService, DetectorService, InspectorService, AnalystService, TokenAnalystService, AddressPOIAnalystService {
@@ -912,38 +913,6 @@ public class SearchTestService implements ReportService, DataService, DetectorSe
 			}
 		}, SAVE_EXECUTOR);
 		runResultBatchTasks.computeIfAbsent(run.id, k -> Collections.synchronizedList(new ArrayList<>())).add(f);
-	}
-
-	private static final int LOCKED_RETRIES = 10;
-
-	// SQLite answers SQLITE_BUSY while another connection writes (results of a run, the run page polling the status):
-	// without a retry a 100-row chunk or a 10-row batch of results is lost and its rows show up as missing
-	private static <T> T retryWhileLocked(Supplier<T> call) {
-		for (int attempt = 1; ; attempt++) {
-			try {
-				return call.get();
-			} catch (RuntimeException e) {
-				if (!isLocked(e) || attempt >= LOCKED_RETRIES) {
-					throw e;
-				}
-				try {
-					Thread.sleep(100L * attempt);
-				} catch (InterruptedException ie) {
-					Thread.currentThread().interrupt();
-					throw e;
-				}
-			}
-		}
-	}
-
-	private static boolean isLocked(Throwable e) {
-		for (Throwable t = e; t != null; t = t.getCause()) {
-			String m = t.getMessage();
-			if (m != null && (m.contains("SQLITE_BUSY") || m.contains("database is locked"))) {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	@Async

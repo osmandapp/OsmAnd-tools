@@ -3,10 +3,12 @@
 #
 #   build_depth_all.sh -D DATA_DIR -c MAP_CREATOR_DIR [-j JOBS] [-P PARALLEL] [-k] REGION...
 #
-#   -D DATA_DIR  folder of download_all.sh; logs go to DATA_DIR/build/logs/REGION.log
+#   -D DATA_DIR  folder of download_all.sh; logs go to DATA_DIR/tmp/logs/REGION.log
 #   -c MAP_CREATOR_DIR  unzipped OsmAndMapCreator
-#   -j JOBS      tiles built at a time inside every region (build_depth_region.sh -j), default 4
-#   -P PARALLEL  regions built at a time, default all of them
+#   -j JOBS      tiles built at a time inside every region (build_depth_region.sh -j), default 4;
+#                JOBS is also the CPU/thread budget of the whole run
+#   -P PARALLEL  regions built at a time, default all of them; the Jenkins job uses 1, so JOBS is the
+#                total concurrency, -P is an advanced override for manual runs
 #   -k           keep: a region whose OBF exists is skipped
 #   REGION       names known to build_depth_region.sh, e.g. Netherlands_contours Europe_contours World_contours
 #                World_Northern_hemisphere_points
@@ -19,6 +21,7 @@
 set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
+source "$HERE/depth_cpu.sh"
 DATA=""; MAP_CREATOR=""; JOBS=4; PARALLEL=0; KEEP=""
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -33,8 +36,11 @@ while [ $# -gt 0 ]; do
 	esac
 done
 [ -n "$DATA" ] && [ -n "$MAP_CREATOR" ] && [ $# -gt 0 ] || { echo "Missing -D, -c or regions, see --help" >&2; exit 1; }
-LOGS="$DATA/build/logs"; mkdir -p "$LOGS"
+LOGS="${DEPTH_LOGS:-$DATA/tmp/logs}"; mkdir -p "$LOGS"
 [ "$PARALLEL" -gt 0 ] || PARALLEL=$#
+JOBS=$(depth_cpu_clamp "$JOBS")
+PARALLEL=$(depth_cpu_clamp "$PARALLEL")
+depth_cpu_apply
 
 START=$(date +%s)
 build() {

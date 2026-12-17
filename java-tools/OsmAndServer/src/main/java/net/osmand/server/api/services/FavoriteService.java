@@ -40,6 +40,7 @@ public class FavoriteService {
     private static final String DEFAULT_GROUP_NAME = "favorites";
     public static final String ERROR_FILE_WAS_CHANGED_MSG = "File was changed!";
     public static final String ERROR_READING_GPX_MSG = "Error reading gpx!";
+    public static final String ERROR_GROUP_NOT_FOUND_MSG = "Favorites group not found!";
     
     @Autowired
     UserdataService userdataService;

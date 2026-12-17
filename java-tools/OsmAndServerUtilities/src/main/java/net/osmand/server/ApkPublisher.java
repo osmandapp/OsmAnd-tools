@@ -118,6 +118,7 @@ public class ApkPublisher {
 								if (line.startsWith("-")) {
 									line = "•" + line.substring(1);
 								}
+								line = stripBulletEmoji(line);
 								if (res.length() + line.length() > MAX_RELEASE_SYMBOLS) {
 									break;
 								}
@@ -146,6 +147,27 @@ public class ApkPublisher {
 		}
 		return releaseNotes;
 //		System.out.println(releaseNotes);
+	}
+
+	// "• 🗺️ Free version: ..." -> "• Free version: ...": the emoji is the icon of the in-app "What's new", not for Google Play
+	static String stripBulletEmoji(String line) {
+		if (!line.startsWith("•")) {
+			return line;
+		}
+		String rest = line.substring(1).trim();
+		int end = 0;
+		while (end < rest.length()) {
+			int cp = rest.codePointAt(end);
+			boolean emojiPart = Character.getType(cp) == Character.OTHER_SYMBOL
+					|| cp == 0x200D // zero width joiner
+					|| (cp >= 0xFE00 && cp <= 0xFE0F) // variation selectors
+					|| (cp >= 0x1F3FB && cp <= 0x1F3FF); // skin tones
+			if (!emojiPart || (end == 0 && Character.getType(cp) != Character.OTHER_SYMBOL)) {
+				break;
+			}
+			end += Character.charCount(cp);
+		}
+		return end == 0 ? line : "• " + rest.substring(end).trim();
 	}
 
 	public static void main(String[] args) throws JSONException, IOException, GeneralSecurityException {

@@ -37,6 +37,12 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
 
     int deleteByUserid(int userid);
 
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE user_account_devices SET udpatetime = :now WHERE id = :id " +
+            "AND (udpatetime IS NULL OR udpatetime < :staleBefore)", nativeQuery = true)
+    void updateSyncTime(int id, Date now, Date staleBefore);
+
     // only this column: saving the whole row could bring back a token that was changed meanwhile
     @Transactional
     @Modifying

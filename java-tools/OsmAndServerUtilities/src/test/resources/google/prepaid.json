@@ -1,0 +1,16 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "acknowledgementState": "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+  "externalAccountIdentifiers": { "obfuscatedExternalAccountId": "100012 200012" },
+  "lineItems": [ {
+    "prepaidPlan": { "allowExtendAfterTime": "2027-11-24T10:00:00Z" },
+    "expiryTime": "2027-12-01T10:00:00Z",
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00012",
+    "offerDetails": { "basePlanId": "p1y-prepaid" },
+    "offerPhase": { "basePrice": { } },
+    "productId": "osmand_pro_annual_free_v1"
+  } ],
+  "regionCode": "DE",
+  "startTime": "2026-12-01T10:00:02Z",
+  "subscriptionState": "SUBSCRIPTION_STATE_ACTIVE"
+}

@@ -150,6 +150,7 @@ public class UserdataService {
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
+    private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
     public static final int ERROR_CODE_PRO_USERS = 100;
     static final long MB = 1024 * 1024;
     public static final int BUFFER_SIZE = 1024 * 512;
@@ -1822,6 +1823,15 @@ public class UserdataService {
         }
     }
 
+    public void updateDeviceSyncTime(CloudUserDevicesRepository.CloudUserDevice dev) {
+        long now = System.currentTimeMillis();
+        Date staleBefore = new Date(now - TimeUnit.DAYS.toMillis(DEVICE_SYNC_TIME_UPDATE_DAYS));
+        // Web dev is from the login session and its udpatetime can be stale
+        if (dev.udpatetime == null || dev.udpatetime.before(staleBefore)) {
+            devicesRepository.updateSyncTime(dev.id, new Date(now), staleBefore);
+        }
+    }
+
 	public Map<String, GpxFile> getGpxFilesMap(CloudUserDevicesRepository.CloudUserDevice dev,
 	                                           List<String> names, List<UserFile> selectedFiles) throws IOException {
 		Map<String, GpxFile> files = new HashMap<>();
@@ -1844,12 +1854,14 @@ public class UserdataService {
 		return files;
 	}
 
-	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, boolean allVersions, String[] tiles) {
+	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, String[] tiles) {
 		String query = "SELECT u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.storagename " +
 				"FROM user_files u " +
 				"WHERE u.userid = ? " +
 				"AND u.type = 'GPX' " +
 				"AND u.shortlinktiles && CAST(? AS text[]) " +
+				"AND NOT EXISTS (SELECT 1 FROM user_files n " +
+				"WHERE n.userid = u.userid AND n.type = u.type AND n.name = u.name AND n.updatetime > u.updatetime) " +
 				"ORDER BY u.updatetime DESC";
 
 
@@ -1874,7 +1886,7 @@ public class UserdataService {
 
 		sanitizeFileNames(userFileNoDataList);
 
-		return getUserFilesResults(userFileNoDataList, userId, allVersions);
+		return getUserFilesResults(userFileNoDataList, userId, false);
 	}
 
 	private void processGpxFile(CloudUserDevicesRepository.CloudUserDevice dev, UserFile userFile,

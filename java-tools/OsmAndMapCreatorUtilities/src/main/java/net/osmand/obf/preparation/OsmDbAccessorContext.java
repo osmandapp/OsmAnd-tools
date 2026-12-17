@@ -1,6 +1,7 @@
 package net.osmand.obf.preparation;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Map;
 
 import net.osmand.osm.edit.Entity;
@@ -24,4 +25,11 @@ public interface OsmDbAccessorContext {
     public Map<Long, Node> retrieveAllRelationNodes(Relation e) throws SQLException;
     
     public long convertId(Entity e);
+
+	/**
+	 * Id of a way that is not in this extract (fetched from Overpass): the id an extract with this way gives it
+	 * @param id OSM id
+	 * @param nodes all nodes of the way with coordinates
+	 */
+	public long convertMissingWayId(long id, List<Node> nodes);
 }

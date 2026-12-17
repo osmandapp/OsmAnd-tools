@@ -147,6 +147,22 @@ public class EmailTemplateTest {
 		assertNull(trimLowerCaseEmail(null));
 	}
 
+	@Test
+	public void bypassSendgridUnsubscribesReachesSendGridRequest() throws IOException {
+		String bypass = "\"mail_settings\":{\"bypass_unsubscribe_management\":{\"enable\":true}}";
+
+		assertTrue(load("cloud/account/welcome").bypassSendgridUnsubscribes().sendGridMail("b@b.com").build().contains(bypass));
+		assertFalse(load("cloud/account/welcome").sendGridMail("b@b.com").build().contains("mail_settings"));
+	}
+
+	@Test
+	public void sendGridRequestTurnsOffOpenAndClickTracking() throws IOException {
+		String request = load("cloud/account/welcome").sendGridMail("b@b.com").build();
+
+		assertTrue(request.contains("\"open_tracking\":{\"enable\":false}"));
+		assertTrue(request.contains("\"click_tracking\":{\"enable\":false"));
+	}
+
 	@Test(expected = IllegalStateException.class)
 	public void missingTemplateFails() {
 		load("cloud/account/missing");
