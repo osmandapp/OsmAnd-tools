@@ -19,16 +19,12 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.Date;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import org.apache.commons.codec.digest.DigestUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.core.JsonParser;
@@ -76,22 +72,8 @@ public class RestoreKeyService {
 	@Autowired
 	CloudUsersRepository usersRepository;
 
-	private Set<String> allowedOrigins = Set.of();
-
 	private final ObjectMapper jsonMapper = new ObjectMapper();
 	private final ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
-
-	// comma separated android:apk-key-hash:<sha256 of signing certificate> origins; empty accepts any Android app origin
-	@Value("${osmand.cloud.restore-key.origins:}")
-	void setAllowedOrigins(String origins) {
-		Set<String> allowed = new HashSet<>();
-		for (String origin : origins.split(",")) {
-			if (!origin.isBlank()) {
-				allowed.add(origin.trim());
-			}
-		}
-		allowedOrigins = allowed;
-	}
 
 	// one restore key per app on a device: a new key replaces the old one
 	public void register(CloudUserDevice dev, String responseJson) {
@@ -99,25 +81,6 @@ public class RestoreKeyService {
 		devicesRepository.updateRestoreKey(dev.id, Base64.getEncoder().encodeToString(key.getEncoded()));
 		LOG.info(String.format("restore-key: registered for device %d", dev.id));
 		dropOldestKeys(dev);
-	}
-
-	// key-limit rotation for keys of removed apps: https://developer.android.com/identity/sign-in/restore-credentials-implementation#server-side-guidelines
-	private void dropOldestKeys(CloudUserDevice dev) {
-		List<CloudUserDevice> others = devicesRepository.findByUserid(dev.userid).stream()
-				.filter(d -> d.id != dev.id && !Algorithms.isEmpty(d.restorekey))
-				.sorted(Comparator.comparing((CloudUserDevice d) -> d.udpatetime,
-						Comparator.nullsLast(Comparator.<Date>reverseOrder())))
-				.toList();
-		for (CloudUserDevice d : others.subList(Math.min(others.size(), MAX_RESTORE_KEYS - 1), others.size())) {
-			devicesRepository.clearRestoreKey(d.id);
-			LOG.info(String.format("restore-key: dropped the oldest key of device %d", d.id));
-		}
-	}
-
-	// on logout, after a transition TTL for a phone moved just before: https://developer.android.com/identity/sign-in/restore-credentials-implementation#server-side-guidelines
-	public void logout(CloudUserDevice dev) {
-		devicesRepository.expireRestoreKey(dev.id, new Date(System.currentTimeMillis() + LOGOUT_KEY_TTL_MS));
-		LOG.info(String.format("restore-key: expires for device %d", dev.id));
 	}
 
 	// returns the user the key belongs to; the caller creates the new device
@@ -131,11 +94,30 @@ public class RestoreKeyService {
 		return user;
 	}
 
-	PublicKey verifyRegistration(String responseJson) {
+	// on logout, after a transition TTL for a phone moved just before: https://developer.android.com/identity/sign-in/restore-credentials-implementation#server-side-guidelines
+	public void logout(CloudUserDevice dev) {
+		devicesRepository.expireRestoreKey(dev.id, new Date(System.currentTimeMillis() + LOGOUT_KEY_TTL_MS));
+		LOG.info(String.format("restore-key: expires for device %d", dev.id));
+	}
+
+	// key-limit rotation for keys of removed apps: https://developer.android.com/identity/sign-in/restore-credentials-implementation#server-side-guidelines
+	private void dropOldestKeys(CloudUserDevice dev) {
+		devicesRepository.findByUserid(dev.userid).stream()
+				.filter(d -> d.id != dev.id && !Algorithms.isEmpty(d.restorekey))
+				.sorted(Comparator.comparing((CloudUserDevice d) -> d.udpatetime,
+						Comparator.nullsLast(Comparator.<Date>reverseOrder())))
+				.skip(MAX_RESTORE_KEYS - 1)
+				.forEach(d -> {
+					devicesRepository.clearRestoreKey(d.id);
+					LOG.info(String.format("restore-key: dropped the oldest key of device %d", d.id));
+				});
+	}
+
+	private PublicKey verifyRegistration(String responseJson) {
 		try {
 			JsonNode response = jsonMapper.readTree(responseJson);
 			JsonNode body = response.path("response");
-			checkClientData(decodeBase64Url(body.path("clientDataJSON").asText()), "webauthn.create");
+			parseClientData(decodeBase64Url(body.path("clientDataJSON").asText()), "webauthn.create");
 
 			JsonNode attestation = cborMapper.readTree(decodeBase64Url(body.path("attestationObject").asText()));
 			byte[] authData = attestation.path("authData").binaryValue();
@@ -156,10 +138,9 @@ public class RestoreKeyService {
 				coseKey = cborMapper.readTree(parser);
 			}
 			return es256PublicKey(coseKey);
+		} catch (OsmAndPublicApiException e) {
+			throw e;
 		} catch (IOException | GeneralSecurityException | RuntimeException e) {
-			if (e instanceof OsmAndPublicApiException pe) {
-				throw pe;
-			}
 			LOG.warn("restore-key: registration rejected: " + e.getMessage());
 			throw invalid("restore key registration is not valid");
 		}
@@ -179,18 +160,18 @@ public class RestoreKeyService {
 		try {
 			JsonNode response = jsonMapper.readTree(responseJson);
 			JsonNode body = response.path("response");
-			byte[] clientData = decodeBase64Url(body.path("clientDataJSON").asText());
-			checkChallengeTime(checkClientData(clientData, "webauthn.get"));
+			byte[] clientDataBytes = decodeBase64Url(body.path("clientDataJSON").asText());
+			JsonNode clientData = parseClientData(clientDataBytes, "webauthn.get");
+			checkChallengeTime(clientData);
 			byte[] authData = decodeBase64Url(body.path("authenticatorData").asText());
 			checkRpIdHash(authData);
 
 			int userId = parseUserHandle(body.path("userHandle").asText(""));
 			byte[] signatureBytes = decodeBase64Url(body.path("signature").asText());
-			return new Assertion(userId, authData, DigestUtils.sha256(clientData), signatureBytes);
+			return new Assertion(userId, authData, DigestUtils.sha256(clientDataBytes), signatureBytes);
+		} catch (OsmAndPublicApiException e) {
+			throw e;
 		} catch (IOException | RuntimeException e) {
-			if (e instanceof OsmAndPublicApiException pe) {
-				throw pe;
-			}
 			LOG.warn("restore-key: sign-in rejected: " + e.getMessage());
 			throw invalid("restore key sign-in is not valid");
 		}
@@ -215,13 +196,13 @@ public class RestoreKeyService {
 		}
 	}
 
-	private JsonNode checkClientData(byte[] clientDataJson, String type) throws IOException {
+	private JsonNode parseClientData(byte[] clientDataJson, String type) throws IOException {
 		JsonNode clientData = jsonMapper.readTree(clientDataJson);
 		if (!type.equals(clientData.path("type").asText())) {
 			throw invalid("wrong client data type");
 		}
 		String origin = clientData.path("origin").asText();
-		if (!isAllowedOrigin(origin)) {
+		if (!origin.startsWith(ANDROID_ORIGIN_PREFIX)) {
 			LOG.warn("restore-key: origin is not allowed: " + origin);
 			throw invalid("origin is not allowed");
 		}
@@ -239,10 +220,6 @@ public class RestoreKeyService {
 			LOG.warn("restore-key: challenge time is off by " + (System.currentTimeMillis() - time) + " ms");
 			throw invalid("challenge is expired, check the device time");
 		}
-	}
-
-	private boolean isAllowedOrigin(String origin) {
-		return origin.startsWith(ANDROID_ORIGIN_PREFIX) && (allowedOrigins.isEmpty() || allowedOrigins.contains(origin));
 	}
 
 	private void checkRpIdHash(byte[] authData) {

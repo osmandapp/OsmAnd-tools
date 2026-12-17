@@ -78,7 +78,6 @@ public class RestoreKeyServiceTest {
 		oldPhone.userid = user.id;
 
 		service = new RestoreKeyService();
-		service.setAllowedOrigins("");
 		service.devicesRepository = mock(CloudUserDevicesRepository.class);
 		service.usersRepository = mock(CloudUsersRepository.class);
 		// another device of the user with a key of its own, and one without a key
