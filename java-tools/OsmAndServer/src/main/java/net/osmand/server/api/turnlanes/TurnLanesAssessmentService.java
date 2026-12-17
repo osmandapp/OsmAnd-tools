@@ -162,10 +162,13 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		return open(runA, runB, s.rulesVer);
 	}
 
-	/** with its diffs and everything people marked on them */
+	/**
+	 * With its diffs and everything people marked on them. A decision under the old rules can not be taken off, so such
+	 * an assessment goes with it: else it would hold its runs for good.
+	 */
 	public synchronized void delete(long runA, long runB, Integer rulesVer) {
 		Assessment s = get(runA, runB, rulesVer);
-		checkState(s.approved == null, "The assessment is decided: open it again first");
+		checkState(s.approved == null || s.rulesVer != TurnLanesRules.VERSION, "The assessment is decided: open it again first");
 		tx.executeWithoutResult(t -> assessments.delete(s));
 	}
 

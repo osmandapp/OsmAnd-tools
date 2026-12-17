@@ -372,6 +372,29 @@ public class TurnLanesServicesTest {
 		Assert.assertTrue(service.decide(a.id, b.id, decision(true, "all are fine"), "me").assessment().approved);
 	}
 
+	/** its decision can not be taken off under new rules: it is deleted with it, and its runs can go then, not the dataset */
+	@Test
+	public void decidedUnderOldRulesIsDeleted() {
+		Dataset d = dataset(3, 1);
+		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
+		service.create(a.id, b.id);
+		service.decide(a.id, b.id, decision(false, "not ready"), "me");
+		conflict(() -> service.delete(a.id, b.id, null));
+		int old = TurnLanesRules.VERSION - 1;
+		// as if the rules changed after it was decided
+		jdbc.update("INSERT INTO assessment(run_a, run_b, rules_ver, approved, comment, author, created, updated) "
+				+ "SELECT run_a, run_b, ?, approved, comment, author, created, updated FROM assessment", old);
+		jdbc.update("UPDATE diff SET rules_ver = ?", old);
+		jdbc.update("DELETE FROM assessment WHERE rules_ver = ?", TurnLanesRules.VERSION);
+		conflict(() -> service.decide(a.id, b.id, decision(null, null), "me"));
+		conflict(() -> runService.delete(a.id));
+		service.delete(a.id, b.id, old);
+		Assert.assertEquals(List.of(0, 0), List.of(count("assessment"), count("diff")));
+		runService.delete(a.id);
+		runService.delete(b.id);
+		Assert.assertEquals("the dataset stays", 1, gen.list().size());
+	}
+
 	/** the builds answer the same where both drove, and B drives a third of the trips only: it is not "no diffs" */
 	@Test
 	public void lostTripsWithoutDiffs() {
