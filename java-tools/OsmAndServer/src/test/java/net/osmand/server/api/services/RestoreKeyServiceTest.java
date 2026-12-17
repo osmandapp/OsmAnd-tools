@@ -2,8 +2,10 @@ package net.osmand.server.api.services;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
-import static org.junit.Assert.fail;
+import static org.junit.Assert.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
@@ -17,16 +19,20 @@ import java.nio.charset.StandardCharsets;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.security.Signature;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Date;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Before;
 import org.junit.Test;
+import org.springframework.dao.DataAccessResourceFailureException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -44,6 +50,9 @@ public class RestoreKeyServiceTest {
 
 	private static final String ORIGIN = "android:apk-key-hash:test-hash";
 	private static final Base64.Encoder B64URL = Base64.getUrlEncoder().withoutPadding();
+	private static final SecureRandom RANDOM = new SecureRandom();
+	private static final String EXPIRED = "challenge is expired, check the device time";
+	private static final String NOT_REGISTERED = "restore key is not registered or no longer valid";
 
 	private final ObjectMapper json = new ObjectMapper();
 	private final CBORFactory cborFactory = new CBORFactory();
@@ -69,7 +78,7 @@ public class RestoreKeyServiceTest {
 		oldPhone.userid = user.id;
 
 		service = new RestoreKeyService();
-		service.allowedOrigins = "";
+		service.setAllowedOrigins("");
 		service.devicesRepository = mock(CloudUserDevicesRepository.class);
 		service.usersRepository = mock(CloudUsersRepository.class);
 		// another device of the user with a key of its own, and one without a key
@@ -86,13 +95,24 @@ public class RestoreKeyServiceTest {
 		devices.add(web);
 		devices.add(oldPhone);
 		doAnswer(inv -> {
-			for (CloudUserDevice d : devices) {
-				if (d.id == (int) inv.getArgument(0)) {
-					d.restorekey = inv.getArgument(1);
-				}
-			}
+			CloudUserDevice d = device(inv.getArgument(0));
+			d.restorekey = inv.getArgument(1);
+			d.restorekeyexpire = null;
 			return null;
 		}).when(service.devicesRepository).updateRestoreKey(anyInt(), anyString());
+		doAnswer(inv -> {
+			CloudUserDevice d = device(inv.getArgument(0));
+			if (d.restorekey != null) {
+				d.restorekeyexpire = inv.getArgument(1);
+			}
+			return null;
+		}).when(service.devicesRepository).expireRestoreKey(anyInt(), any(Date.class));
+		doAnswer(inv -> {
+			CloudUserDevice d = device(inv.getArgument(0));
+			d.restorekey = null;
+			d.restorekeyexpire = null;
+			return null;
+		}).when(service.devicesRepository).clearRestoreKey(anyInt());
 		when(service.devicesRepository.findByUserid(user.id)).thenAnswer(inv -> new ArrayList<>(devices));
 		when(service.usersRepository.findById(user.id)).thenReturn(user);
 	}
@@ -101,7 +121,7 @@ public class RestoreKeyServiceTest {
 	public void newPhoneSignsInWithRestoredKey() throws Exception {
 		register();
 		assertNotNull(oldPhone.restorekey);
-		assertEquals(oldPhone.id, service.verifyAssertion(assertion(challenge(0), ORIGIN, false)).id);
+		assertEquals(oldPhone.id, service.findSigningDevice(assertion(challenge(0), ORIGIN, false)).id);
 
 		CloudUser signedIn = service.login(assertion(challenge(0), ORIGIN, false));
 		assertSame(user, signedIn);
@@ -118,49 +138,105 @@ public class RestoreKeyServiceTest {
 	@Test
 	public void oldChallengeIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(-RestoreKeyService.CHALLENGE_MAX_AGE_MS - 60_000), ORIGIN, false));
+		expectRejected(assertion(challenge(-RestoreKeyService.CHALLENGE_MAX_AGE_MS - 60_000), ORIGIN, false), EXPIRED);
 	}
 
 	@Test
 	public void futureChallengeIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(RestoreKeyService.CHALLENGE_MAX_AGE_MS + 60_000), ORIGIN, false));
+		expectRejected(assertion(challenge(RestoreKeyService.CHALLENGE_MAX_AGE_MS + 60_000), ORIGIN, false), EXPIRED);
 	}
 
 	@Test
 	public void shortChallengeIsRejected() throws Exception {
 		register();
 		expectRejected(assertion(B64URL.encodeToString(ByteBuffer.allocate(8)
-				.putLong(System.currentTimeMillis()).array()), ORIGIN, false));
+				.putLong(System.currentTimeMillis()).array()), ORIGIN, false), "challenge is too short");
 	}
 
 	@Test
 	public void wrongSignatureIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(0), ORIGIN, true));
+		expectRejected(assertion(challenge(0), ORIGIN, true), NOT_REGISTERED);
 	}
 
 	@Test
 	public void webOriginIsRejected() throws Exception {
 		register();
-		expectRejected(assertion(challenge(0), "https://osmand.net", false));
+		expectRejected(assertion(challenge(0), "https://osmand.net", false), "origin is not allowed");
 	}
 
 	@Test
 	public void registrationDataCannotSignIn() throws Exception {
 		register();
-		expectRejected(assertion("webauthn.create", challenge(0), ORIGIN, false));
+		expectRejected(assertion("webauthn.create", challenge(0), ORIGIN, false), "wrong client data type");
 	}
 
 	@Test
-	public void keyOfLoggedOutDeviceIsRejected() throws Exception {
+	public void keyOfDeletedDeviceIsRejected() throws Exception {
 		register();
 		devices.remove(oldPhone);
-		expectRejected(assertion(challenge(0), ORIGIN, false));
+		expectRejected(assertion(challenge(0), ORIGIN, false), NOT_REGISTERED);
+	}
+
+	@Test
+	public void keyWorksForTransitionAfterLogout() throws Exception {
+		register();
+		service.logout(oldPhone);
+		assertNotNull(oldPhone.restorekeyexpire);
+		assertSame(user, service.login(assertion(challenge(0), ORIGIN, false)));
+	}
+
+	@Test
+	public void keyExpiresAfterLogoutTtl() throws Exception {
+		register();
+		service.logout(oldPhone);
+		oldPhone.restorekeyexpire = new Date(System.currentTimeMillis() - 1);
+		expectRejected(assertion(challenge(0), ORIGIN, false), NOT_REGISTERED);
+	}
+
+	@Test
+	public void oldestKeysAreDroppedOverLimit() throws Exception {
+		long now = System.currentTimeMillis();
+		for (int i = 0; i < RestoreKeyService.MAX_RESTORE_KEYS; i++) {
+			CloudUserDevice d = new CloudUserDevice();
+			d.id = 100 + i;
+			d.userid = user.id;
+			d.restorekey = "key" + i;
+			d.udpatetime = new Date(now - i * 1000L);
+			devices.add(d);
+		}
+		register();
+		assertEquals(RestoreKeyService.MAX_RESTORE_KEYS, devices.stream().filter(d -> d.restorekey != null).count());
+		assertNotNull(oldPhone.restorekey);
+		assertNotNull(device(100).restorekey);
+		assertNull(device(100 + RestoreKeyService.MAX_RESTORE_KEYS - 1).restorekey);
+	}
+
+	@Test
+	public void registrationIgnoresDeviceClock() throws Exception {
+		register(challenge(-TimeUnit.HOURS.toMillis(1)));
+		assertSame(user, service.login(assertion(challenge(0), ORIGIN, false)));
+	}
+
+	@Test
+	public void dbErrorIsNotRejection() throws Exception {
+		register();
+		String response = assertion(challenge(0), ORIGIN, false);
+		when(service.devicesRepository.findByUserid(user.id)).thenThrow(new DataAccessResourceFailureException("db"));
+		assertThrows(DataAccessResourceFailureException.class, () -> service.login(response));
 	}
 
 	private void register() throws Exception {
-		byte[] clientData = clientData("webauthn.create", challenge(0), ORIGIN);
+		register(challenge(0));
+	}
+
+	private CloudUserDevice device(int id) {
+		return devices.stream().filter(d -> d.id == id).findFirst().orElseThrow();
+	}
+
+	private void register(String challenge) throws Exception {
+		byte[] clientData = clientData("webauthn.create", challenge, ORIGIN);
 		ByteArrayOutputStream authData = new ByteArrayOutputStream();
 		authData.write(sha256(RestoreKeyService.RP_ID.getBytes(StandardCharsets.UTF_8)));
 		authData.write(0x45); // UP, UV, AT
@@ -259,7 +335,7 @@ public class RestoreKeyServiceTest {
 	// what the app sends: its current time (shifted by skewMs) and 16 random bytes
 	private static String challenge(long skewMs) {
 		byte[] random = new byte[16];
-		new java.security.SecureRandom().nextBytes(random);
+		RANDOM.nextBytes(random);
 		return B64URL.encodeToString(ByteBuffer.allocate(24)
 				.putLong(System.currentTimeMillis() + skewMs).put(random).array());
 	}
@@ -268,12 +344,8 @@ public class RestoreKeyServiceTest {
 		return MessageDigest.getInstance("SHA-256").digest(data);
 	}
 
-	private void expectRejected(String response) {
-		try {
-			service.login(response);
-			fail("expected the restore key sign-in to be rejected");
-		} catch (OsmAndPublicApiException expected) {
-			// rejected
-		}
+	private void expectRejected(String response, String message) {
+		OsmAndPublicApiException e = assertThrows(OsmAndPublicApiException.class, () -> service.login(response));
+		assertEquals(message, e.getMessage());
 	}
 }

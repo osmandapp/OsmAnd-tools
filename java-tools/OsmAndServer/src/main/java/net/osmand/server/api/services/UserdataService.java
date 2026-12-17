@@ -709,8 +709,7 @@ public class UserdataService {
         return ResponseEntity.ok(gson.toJson(device));
     }
 
-    // A new device row with its own access token, for a user who has proved who they are
-    // (email code, web password or a restore key)
+    // a new device with its own access token, after the email code, web password or a restore key
     public CloudUserDevicesRepository.CloudUserDevice createDevice(CloudUser pu, String deviceId, String accessToken,
                                                                    String lang, String brand, String model) {
         String email = pu.email;

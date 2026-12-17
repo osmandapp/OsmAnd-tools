@@ -43,11 +43,24 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
             "AND (udpatetime IS NULL OR udpatetime < :staleBefore)", nativeQuery = true)
     void updateSyncTime(int id, Date now, Date staleBefore);
 
-    // only this column: saving the whole row could bring back a token that was changed meanwhile
+    // only these columns: a whole-row save would write back udpatetime and lang/brand/model read at request start
     @Transactional
     @Modifying
-    @Query(value = "UPDATE user_account_devices SET restorekey = :restorekey WHERE id = :id", nativeQuery = true)
+    @Query(value = "UPDATE user_account_devices SET restorekey = :restorekey, restorekeyexpire = NULL WHERE id = :id",
+            nativeQuery = true)
     void updateRestoreKey(int id, String restorekey);
+
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE user_account_devices SET restorekeyexpire = :expire WHERE id = :id AND restorekey IS NOT NULL",
+            nativeQuery = true)
+    void expireRestoreKey(int id, Date expire);
+
+    @Transactional
+    @Modifying
+    @Query(value = "UPDATE user_account_devices SET restorekey = NULL, restorekeyexpire = NULL WHERE id = :id",
+            nativeQuery = true)
+    void clearRestoreKey(int id);
 
     @Entity
     @Table(name = "user_account_devices")
@@ -76,10 +89,14 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
         @Column(name = "model")
         public String model;
 
-        // Android Restore Credentials: base64 X.509 EC P-256 public key of the restore key this device created
-        // (RestoreKeyService); null if none. Removed together with the device.
+        // public key of the restore key this device created (RestoreKeyService)
         @Column(name = "restorekey")
         public String restorekey;
+
+        // set on logout: the key still signs in a new phone until then
+        @Column(name = "restorekeyexpire")
+        @Temporal(TemporalType.TIMESTAMP)
+        public Date restorekeyexpire;
 
         // TYPO don't fix unless fixed on client side
         @Column(name = "udpatetime")

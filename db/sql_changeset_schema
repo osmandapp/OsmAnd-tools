@@ -52,6 +52,7 @@ CREATE UNIQUE INDEX user_oauth_grants_accesshash_idx on user_oauth_grants(access
 CREATE UNIQUE INDEX user_oauth_grants_refreshhash_idx on user_oauth_grants(refreshhash);
 -- Android Restore Credentials: zero-tap Cloud sign-in on a new phone (RestoreKeyService)
 ALTER TABLE user_account_devices ADD COLUMN restorekey text;
+ALTER TABLE user_account_devices ADD COLUMN restorekeyexpire timestamp;
 ---
 --- alter table user_files add column storage text;
 --- alter table user_files alter column filesize type bigint;
