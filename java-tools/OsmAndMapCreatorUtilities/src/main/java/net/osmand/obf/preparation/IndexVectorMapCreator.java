@@ -772,12 +772,16 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         return checkBelongsToSea(nodes);
     }
 
+    SeaCoastline createSeaCoastline() throws IOException {
+        return new SeaCoastline();
+    }
+
     private void initSeaFilter() {
         if (checkSeaTile == null) {
             checkSeaTile = new BasemapProcessor();
             checkSeaTile.constructBitSetInfo(null);
             try {
-                seaCoastline = new SeaCoastline();
+                seaCoastline = createSeaCoastline();
             } catch (IOException e) {
                 throw new IllegalStateException("Sea coastline is not available", e);
             }
