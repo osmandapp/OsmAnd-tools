@@ -38,6 +38,7 @@ import net.osmand.search.rules.SearchModRules;
 import net.osmand.search.rules.SearchModRules.SearchModRuleOwner;
 import net.osmand.util.Algorithms;
 import net.osmand.util.SearchAlgorithms;
+import net.osmand.util.TransliterationHelper;
 
 public class NameIndexCreator<T> {
 
@@ -715,7 +716,12 @@ public class NameIndexCreator<T> {
 		for (Map.Entry<String, String> e : o.getNamesMap(true).entrySet()) {
 			langs.putIfAbsent(e.getValue(), e.getKey());
 		}
-		for (String oName : o.getOtherNames(true, name, nameIndex.getMapName())) {
+		List<String> otherNames = o.getOtherNames(false, name);
+		if (Algorithms.isEmpty(o.getEnName(false)) && !Algorithms.isEmpty(name)) {
+			// latin name by the rules of the country of the map, as the apps transliterate it
+			otherNames.add(0, TransliterationHelper.transliterate(name, nameIndex.getMapName()));
+		}
+		for (String oName : otherNames) {
 			if (!oName.equalsIgnoreCase(name)) {
 				String indexed = removeBraces(oName);
 				// an alternative name of a street with another number of words becomes its own object for the search

@@ -70,7 +70,7 @@ public class IndexPoiCreatorRegionalTranslitTest {
 			List<Amenity> found = reader.searchPoiByName(BinaryMapIndexReader.buildSearchPoiRequest(0, 0, query,
 					0, Integer.MAX_VALUE, 0, Integer.MAX_VALUE, null));
 			for (Amenity a : found) {
-				names.add(a.getName("en", true, obf.getName()));
+				names.add(a.getName("en", true)); // the POI knows its map
 			}
 		} finally {
 			reader.close();
