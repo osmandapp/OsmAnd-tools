@@ -43,7 +43,7 @@ public interface CloudUserDevicesRepository extends JpaRepository<CloudUserDevic
             "AND (udpatetime IS NULL OR udpatetime < :staleBefore)", nativeQuery = true)
     void updateSyncTime(int id, Date now, Date staleBefore);
 
-    // only these columns: a whole-row save would write back udpatetime and lang/brand/model read at request start
+    // only these columns: a whole-row save would write back the udpatetime that list-files may update meanwhile
     @Transactional
     @Modifying
     @Query(value = "UPDATE user_account_devices SET restorekey = :restorekey, restorekeyexpire = NULL WHERE id = :id",

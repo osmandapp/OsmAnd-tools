@@ -322,12 +322,12 @@ public class UserdataController {
 	@PostMapping(value = "/restore-key/register")
 	public ResponseEntity<String> restoreKeyRegister(@RequestParam(name = "deviceid") int deviceId,
 	                                                 @RequestParam(name = "accessToken") String accessToken,
-	                                                 @RequestParam(name = "response") String response) {
+	                                                 @RequestParam(name = "response") String responseJson) {
 		CloudUserDevice dev = checkToken(deviceId, accessToken);
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
-		restoreKeyService.register(dev, response);
+		restoreKeyService.register(dev, responseJson);
 		return userdataService.ok();
 	}
 
@@ -344,12 +344,12 @@ public class UserdataController {
 
 	// a new device row with a new access token; the device that created the key keeps its own
 	@PostMapping(value = "/restore-key/login")
-	public ResponseEntity<String> restoreKeyLogin(@RequestParam(name = "response") String response,
+	public ResponseEntity<String> restoreKeyLogin(@RequestParam(name = "response") String responseJson,
 	                                              @RequestParam(name = "deviceid", required = false) String deviceId,
 	                                              @RequestParam(name = "brand", required = false) String brand,
 	                                              @RequestParam(name = "model", required = false) String model,
 	                                              @RequestParam(name = "lang", required = false) String lang) {
-		CloudUser user = restoreKeyService.login(response);
+		CloudUser user = restoreKeyService.login(responseJson);
 		CloudUserDevice device = userdataService.createDevice(user, deviceId, UUID.randomUUID().toString(),
 				lang, brand, model);
 		JsonObject result = gson.toJsonTree(device).getAsJsonObject();

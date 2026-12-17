@@ -78,8 +78,8 @@ public class RestoreKeyService {
 
 	private Set<String> allowedOrigins = Set.of();
 
-	private final ObjectMapper json = new ObjectMapper();
-	private final ObjectMapper cbor = new ObjectMapper(new CBORFactory());
+	private final ObjectMapper jsonMapper = new ObjectMapper();
+	private final ObjectMapper cborMapper = new ObjectMapper(new CBORFactory());
 
 	// comma separated android:apk-key-hash:<sha256 of signing certificate> origins; empty accepts any Android app origin
 	@Value("${osmand.cloud.restore-key.origins:}")
@@ -133,11 +133,11 @@ public class RestoreKeyService {
 
 	PublicKey verifyRegistration(String responseJson) {
 		try {
-			JsonNode response = json.readTree(responseJson);
+			JsonNode response = jsonMapper.readTree(responseJson);
 			JsonNode body = response.path("response");
 			checkClientData(decodeBase64Url(body.path("clientDataJSON").asText()), "webauthn.create");
 
-			JsonNode attestation = cbor.readTree(decodeBase64Url(body.path("attestationObject").asText()));
+			JsonNode attestation = cborMapper.readTree(decodeBase64Url(body.path("attestationObject").asText()));
 			byte[] authData = attestation.path("authData").binaryValue();
 			checkRpIdHash(authData);
 			if ((authData[FLAGS_OFFSET] & FLAG_ATTESTED_CREDENTIAL_DATA) == 0) {
@@ -152,8 +152,8 @@ public class RestoreKeyService {
 				throw invalid("credential id mismatch");
 			}
 			JsonNode coseKey;
-			try (JsonParser parser = cbor.getFactory().createParser(authData, buf.position(), buf.remaining())) {
-				coseKey = cbor.readTree(parser);
+			try (JsonParser parser = cborMapper.getFactory().createParser(authData, buf.position(), buf.remaining())) {
+				coseKey = cborMapper.readTree(parser);
 			}
 			return es256PublicKey(coseKey);
 		} catch (IOException | GeneralSecurityException | RuntimeException e) {
@@ -177,7 +177,7 @@ public class RestoreKeyService {
 
 	private Assertion parseAssertion(String responseJson) {
 		try {
-			JsonNode response = json.readTree(responseJson);
+			JsonNode response = jsonMapper.readTree(responseJson);
 			JsonNode body = response.path("response");
 			byte[] clientData = decodeBase64Url(body.path("clientDataJSON").asText());
 			checkChallengeTime(checkClientData(clientData, "webauthn.get"));
@@ -185,8 +185,8 @@ public class RestoreKeyService {
 			checkRpIdHash(authData);
 
 			int userId = parseUserHandle(body.path("userHandle").asText(""));
-			byte[] signed = decodeBase64Url(body.path("signature").asText());
-			return new Assertion(userId, authData, DigestUtils.sha256(clientData), signed);
+			byte[] signatureBytes = decodeBase64Url(body.path("signature").asText());
+			return new Assertion(userId, authData, DigestUtils.sha256(clientData), signatureBytes);
 		} catch (IOException | RuntimeException e) {
 			if (e instanceof OsmAndPublicApiException pe) {
 				throw pe;
@@ -204,11 +204,11 @@ public class RestoreKeyService {
 		try {
 			PublicKey publicKey = KeyFactory.getInstance("EC")
 					.generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(restoreKey)));
-			Signature signature = Signature.getInstance("SHA256withECDSA");
-			signature.initVerify(publicKey);
-			signature.update(assertion.authData());
-			signature.update(assertion.clientDataHash());
-			return signature.verify(assertion.signed());
+			Signature verifier = Signature.getInstance("SHA256withECDSA");
+			verifier.initVerify(publicKey);
+			verifier.update(assertion.authData());
+			verifier.update(assertion.clientDataHash());
+			return verifier.verify(assertion.signatureBytes());
 		} catch (GeneralSecurityException | IllegalArgumentException e) {
 			LOG.warn("restore-key: signature check failed: " + e.getMessage());
 			return false;
@@ -216,7 +216,7 @@ public class RestoreKeyService {
 	}
 
 	private JsonNode checkClientData(byte[] clientDataJson, String type) throws IOException {
-		JsonNode clientData = json.readTree(clientDataJson);
+		JsonNode clientData = jsonMapper.readTree(clientDataJson);
 		if (!type.equals(clientData.path("type").asText())) {
 			throw invalid("wrong client data type");
 		}
@@ -228,7 +228,7 @@ public class RestoreKeyService {
 		return clientData;
 	}
 
-	// sign-in only: register is protected by the device token
+	// sign-in only: register data is not signed (attestation none), the device token protects it
 	private void checkChallengeTime(JsonNode clientData) {
 		byte[] challenge = decodeBase64Url(clientData.path("challenge").asText());
 		if (challenge.length < CHALLENGE_MIN_BYTES) {
@@ -292,6 +292,6 @@ public class RestoreKeyService {
 		return new OsmAndPublicApiException(UserdataService.ERROR_CODE_PROVIDED_TOKEN_IS_NOT_VALID, message);
 	}
 
-	private record Assertion(int userId, byte[] authData, byte[] clientDataHash, byte[] signed) {
+	private record Assertion(int userId, byte[] authData, byte[] clientDataHash, byte[] signatureBytes) {
 	}
 }
