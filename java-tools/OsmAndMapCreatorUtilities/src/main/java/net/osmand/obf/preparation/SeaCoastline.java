@@ -18,38 +18,40 @@ import net.osmand.ResultMatcher;
 import net.osmand.binary.BinaryMapDataObject;
 import net.osmand.binary.BinaryMapIndexReader;
 import net.osmand.binary.BinaryMapIndexReader.SearchRequest;
-import net.osmand.binary.BinaryMapIndexReader.TagValuePair;
 import net.osmand.util.Algorithms;
 import net.osmand.util.MapUtils;
 
 /**
  * Coastline of the world basemap, used to keep seamarks that lie at sea or near the coast
- * (keepOnlySeaObjects): an object is near the coast when it is within the given distance of a coastline segment.
+ * (keepOnlySeaObjects): an object is near the coast when it is within 15 km of a coastline segment.
  */
-public class SeaCoastline {
+public class SeaCoastline implements ResultMatcher<BinaryMapDataObject> {
 
 	private static final Log LOG = PlatformUtil.getLog(SeaCoastline.class);
 
-	public static final String BASEMAP_MINI_FILE = "World_basemap_mini_2.obf";
-	public static final String BASEMAP_MINI_URL = "https://download.osmand.net/download?standard=yes&file=" + BASEMAP_MINI_FILE + ".zip";
+	private static final String BASEMAP_MINI_FILE = "World_basemap_mini_2.obf";
+	private static final String BASEMAP_MINI_URL = "https://download.osmand.net/download?standard=yes&file=" + BASEMAP_MINI_FILE + ".zip";
 	private static final int COASTLINE_ZOOM = 13;
 	// grid of z9 tiles in 31-bit coordinates
 	private static final int CELL_SHIFT = 31 - 9;
 	private static final double EQUATOR_METERS = 40075016.686;
+	private static final double DISTANCE_METERS = 15000;
 
 	private final TLongObjectHashMap<TIntArrayList> cells = new TLongObjectHashMap<>();
-	private final double distanceMeters;
 	private int segments;
 
-	public SeaCoastline(File basemap, double distanceKm) throws IOException {
-		this.distanceMeters = distanceKm * 1000;
+	public SeaCoastline() throws IOException {
+		this(new File(BASEMAP_MINI_FILE));
+	}
+
+	SeaCoastline(File basemap) throws IOException {
 		long time = System.currentTimeMillis();
 		if (!basemap.exists()) {
 			download(basemap);
 		}
 		load(basemap);
-		LOG.info(String.format("Sea coastline: %d segments, %d cells, %.1f km, %d ms", segments, cells.size(),
-				distanceKm, System.currentTimeMillis() - time));
+		LOG.info(String.format("Sea coastline: %d segments, %d cells, 15 km, %d ms", segments, cells.size(),
+				System.currentTimeMillis() - time));
 	}
 
 	public boolean isNearCoastline(int x31, int y31) {
@@ -59,19 +61,20 @@ public class SeaCoastline {
 		if (metersPerUnit <= 0) {
 			return false;
 		}
-		double radius = distanceMeters / metersPerUnit;
+		double radius = DISTANCE_METERS / metersPerUnit;
 		double radius2 = radius * radius;
-		long cx1 = Math.max(0, (long) (x31 - radius)) >> CELL_SHIFT;
-		long cx2 = Math.min(Integer.MAX_VALUE, (long) (x31 + radius)) >> CELL_SHIFT;
-		long cy1 = Math.max(0, (long) (y31 - radius)) >> CELL_SHIFT;
-		long cy2 = Math.min(Integer.MAX_VALUE, (long) (y31 + radius)) >> CELL_SHIFT;
-		for (long cx = cx1; cx <= cx2; cx++) {
-			for (long cy = cy1; cy <= cy2; cy++) {
+		int cx1 = (int) (Math.max(0, (long) (x31 - radius)) >> CELL_SHIFT);
+		int cx2 = (int) (Math.min(Integer.MAX_VALUE, (long) (x31 + radius)) >> CELL_SHIFT);
+		int cy1 = (int) (Math.max(0, (long) (y31 - radius)) >> CELL_SHIFT);
+		int cy2 = (int) (Math.min(Integer.MAX_VALUE, (long) (y31 + radius)) >> CELL_SHIFT);
+		for (int cx = cx1; cx <= cx2; cx++) {
+			for (int cy = cy1; cy <= cy2; cy++) {
 				TIntArrayList list = cells.get(cellKey(cx, cy));
 				if (list == null) {
 					continue;
 				}
-				for (int i = 0; i < list.size(); i += 4) {
+				int size = list.size();
+				for (int i = 0; i < size; i += 4) {
 					if (distance2(x31, y31, list.get(i), list.get(i + 1), list.get(i + 2), list.get(i + 3)) <= radius2) {
 						return true;
 					}
@@ -90,13 +93,17 @@ public class SeaCoastline {
 		return ex * ex + ey * ey;
 	}
 
-	private static long cellKey(long cx, long cy) {
-		return (cx << 32) | cy;
+	private static long cellKey(int cx, int cy) {
+		return ((long) cx << 32) | cy;
 	}
 
 	private void addSegment(int x1, int y1, int x2, int y2) {
-		for (long cx = Math.min(x1, x2) >> CELL_SHIFT; cx <= Math.max(x1, x2) >> CELL_SHIFT; cx++) {
-			for (long cy = Math.min(y1, y2) >> CELL_SHIFT; cy <= Math.max(y1, y2) >> CELL_SHIFT; cy++) {
+		int cx1 = Math.min(x1, x2) >> CELL_SHIFT;
+		int cx2 = Math.max(x1, x2) >> CELL_SHIFT;
+		int cy1 = Math.min(y1, y2) >> CELL_SHIFT;
+		int cy2 = Math.max(y1, y2) >> CELL_SHIFT;
+		for (int cx = cx1; cx <= cx2; cx++) {
+			for (int cy = cy1; cy <= cy2; cy++) {
 				long key = cellKey(cx, cy);
 				TIntArrayList list = cells.get(key);
 				if (list == null) {
@@ -116,23 +123,7 @@ public class SeaCoastline {
 		try (RandomAccessFile raf = new RandomAccessFile(basemap, "r")) {
 			BinaryMapIndexReader reader = new BinaryMapIndexReader(raf, basemap);
 			SearchRequest<BinaryMapDataObject> req = BinaryMapIndexReader.buildSearchRequest(0, Integer.MAX_VALUE, 0,
-					Integer.MAX_VALUE, COASTLINE_ZOOM, null, new ResultMatcher<BinaryMapDataObject>() {
-						@Override
-						public boolean publish(BinaryMapDataObject o) {
-							if (isCoastline(o)) {
-								for (int i = 1; i < o.getPointsLength(); i++) {
-									addSegment(o.getPoint31XTile(i - 1), o.getPoint31YTile(i - 1),
-											o.getPoint31XTile(i), o.getPoint31YTile(i));
-								}
-							}
-							return false;
-						}
-
-						@Override
-						public boolean isCancelled() {
-							return false;
-						}
-					});
+					Integer.MAX_VALUE, COASTLINE_ZOOM, null, this);
 			reader.searchMapIndex(req);
 			reader.close();
 		}
@@ -141,13 +132,19 @@ public class SeaCoastline {
 		}
 	}
 
-	private boolean isCoastline(BinaryMapDataObject o) {
-		for (int type : o.getTypes()) {
-			TagValuePair tv = o.getMapIndex().decodeType(type);
-			if (tv != null && "natural".equals(tv.tag) && "coastline".equals(tv.value)) {
-				return true;
+	@Override
+	public boolean publish(BinaryMapDataObject o) {
+		if (o.containsType(o.getMapIndex().coastlineEncodingType)) {
+			for (int i = 1; i < o.getPointsLength(); i++) {
+				addSegment(o.getPoint31XTile(i - 1), o.getPoint31YTile(i - 1), o.getPoint31XTile(i),
+						o.getPoint31YTile(i));
 			}
 		}
+		return false;
+	}
+
+	@Override
+	public boolean isCancelled() {
 		return false;
 	}
 
