@@ -58,7 +58,7 @@ import net.osmand.search.rules.SearchModRules;
 import net.osmand.util.Algorithms;
 import net.osmand.util.MapUtils;
 import net.osmand.util.TopTagValuesAnalyzer;
-import net.sf.junidecode.Junidecode;
+import net.osmand.util.TransliterationHelper;
 
 
 public class IndexPoiCreator extends AbstractIndexPartCreator {
@@ -1207,7 +1207,7 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 			namesIndex.addToNameIndex(name, obj, settings.charsToBuildPoiNameIndex, false);
 			mainWords = NameIndexCreator.countWords(name);
 			if (Algorithms.isEmpty(nameEn)) {
-				nameEn = Junidecode.unidecode(name);
+				nameEn = TransliterationHelper.transliterate(name, namesIndex.getMapName());
 			}
 		}
 		int[] variant = new int[1];
