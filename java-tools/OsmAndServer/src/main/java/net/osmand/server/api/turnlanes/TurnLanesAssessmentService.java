@@ -10,6 +10,7 @@ import java.util.Objects;
 
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
@@ -23,6 +24,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Verdic
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Check;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunStep;
@@ -58,7 +60,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 	}
 
 	public static class Label {
-		/** the verdict by expect when null */
+		/** given by a person only, nothing is saved without it */
 		public Verdict verdict;
 		/** the right answer, "none" when there must be no instruction */
 		public String expect;
@@ -78,9 +80,13 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 	 *
 	 * @param byExpect  the verdict the expected answer gives
 	 * @param stage     the first stage the traces of A and B differ after, null when they do not or there is none
+	 * @param checksA   the collisions of A at the step, checksB of B, checksData of the data there: a warning, as
+	 *                  "Looks like RED"
+	 * @param explain   what the model of the collisions sees there, see TurnLanesCollisions.explain
 	 */
 	public record Card(Diff diff, boolean readOnly, Trip trip, Step step, Answer a, Answer b,
-	                   TurnLanesDistance.Parts parts, TurnLanesDistance.Level level, Verdict byExpect, String stage) {
+	                   TurnLanesDistance.Parts parts, TurnLanesDistance.Level level, Verdict byExpect, String stage,
+	                   List<Check> checksA, List<Check> checksB, List<Check> checksData, @JsonRawValue String explain) {
 	}
 
 	// ---------------------------------------------------------------- assessment
@@ -116,6 +122,7 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 			tx.executeWithoutResult(t -> {
 				assessments.insert(s);
 				assessments.insertDiffs(diffs);
+				assessments.countChanged(s);
 			});
 		}
 		return open(runA, runB, TurnLanesRules.VERSION);
@@ -199,7 +206,10 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 						.max(Comparator.comparingInt(d -> d.weight)).ifPresent(d -> g.steps.stream()
 								.filter(x -> !byStep.containsKey(x.stepId())).forEach(d.steps::add));
 			}
-			tx.executeWithoutResult(t -> assessments.insertSteps(diffs));
+			tx.executeWithoutResult(t -> {
+				assessments.insertSteps(diffs);
+				assessments.countChanged(s);
+			});
 		}
 		stepsFilled = true;
 	}
@@ -230,12 +240,20 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 
 		/** the one with more known about it is shown */
 		boolean isBetter(Diff d, Known k) {
-			return change == null || before == null && d != null || before != null && before.verdict == null && d != null
-					&& d.verdict != null || before == null && known == null && k != null;
+			return change == null || before == null && d != null || before != null && !isGiven(before) && d != null
+					&& isGiven(d) || before == null && known == null && k != null;
 		}
 	}
 
-	/** the new diffs of a pair with the sample drawn, and what is known about them from earlier fixes and rules */
+	/** by a person, for these two answers */
+	private static boolean isGiven(Diff d) {
+		return d.verdict != null && !d.carried;
+	}
+
+	/**
+	 * The new diffs of a pair with the sample drawn, and what is known about them from earlier fixes and rules. The right
+	 * answer of a place is known from any fix; the verdict is of these two answers, so a person gives it for each pair.
+	 */
 	private List<Diff> diffs(Run a, Run b) {
 		Map<Long, Known> known = new HashMap<>();
 		assessments.findKnown(a.datasetId).forEach(k -> known.put(k.stepId(), k)); // the latest is the last
@@ -251,21 +269,21 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 			d.leaf = TurnLanesRules.classOf(TurnLanesRules.DiffType.valueOf(d.type),
 					TurnLanesRules.change(d.turnA, d.lanesA, d.turnB, d.lanesB), g.rules);
 			Diff old = g.before;
-			if (old != null && (old.verdict != null || g.known == null)) {
+			if (old != null && (isGiven(old) || g.known == null)) {
 				d.prob = old.prob != null && old.prob == 1 ? old.prob : null;
 				d.comment = old.comment;
 				d.author = old.author;
 				d.updated = old.updated;
 				expect(d, old.expect);
-				d.verdict = old.verdict;
+				d.verdict = isGiven(old) ? old.verdict : null;
 			} else if (g.known != null) {
-				// it costs no label, so it is in without being drawn
+				// the right answer is there already, so it is in without being drawn
 				d.prob = 1.0;
 				d.comment = g.known.comment();
 				d.author = g.known.author();
 				d.updated = g.known.updated();
 				expect(d, g.known.expect());
-				d.verdict = byExpect(d);
+				d.carried = true;
 			}
 			diffs.add(d);
 		}
@@ -407,22 +425,30 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		RunStep b = found(runs.findStep(d.runB, at), "result", at);
 		d.suspect = TurnLanesSuspect.of(d);
 		String ta = answerA(d), tb = answerB(d);
-		return new Card(d, isReadOnly(s), found(datasets.findTrip(s.datasetId, step.tripNum()), "trip", step.tripNum()),
-				step, new Answer(ta, a, d.expect == null ? null : TurnLanesDistance.parts(d.expect, ta)),
+		Trip trip = found(datasets.findTrip(s.datasetId, step.tripNum()), "trip", step.tripNum());
+		JsonObject explain = TurnLanesCollisions.explain(contexts(datasets.findSteps(s.datasetId, step.tripNum())),
+				step.num() - 1, trip.leftSide());
+		return new Card(d, isReadOnly(s), trip, step,
+				new Answer(ta, a, d.expect == null ? null : TurnLanesDistance.parts(d.expect, ta)),
 				new Answer(tb, b, d.expect == null ? null : TurnLanesDistance.parts(d.expect, tb)),
-				TurnLanesDistance.parts(ta, tb), TurnLanesDistance.level(d.dist), byExpect(d), firstDiffering(a, b));
+				TurnLanesDistance.parts(ta, tb), TurnLanesDistance.level(d.dist), byExpect(d), firstDiffering(a, b),
+				runs.findChecks(d.runA, at), runs.findChecks(d.runB, at), runs.findDatasetChecks(at),
+				explain == null ? null : GSON.toJson(explain));
 	}
 
-	/** of the whole diff, at whatever step it is shown; nothing in it takes the label away */
+	/** of the whole diff, at whatever step it is shown: nothing is saved without the verdict a person has chosen */
 	public synchronized Card label(long diffId, Long stepId, Label label, String author) {
 		Diff d = found(assessments.findDiff(diffId), "diff", diffId);
 		writable(get(d.runA, d.runB, d.rulesVer));
 		String expect = text(label.expect);
 		check(expect.isEmpty() || TurnLanesDistance.isAnswer(expect),
 				"Not an instruction: " + expect + "; e.g. [MUTE] TL:+TL|C,TR or none");
+		String comment = text(label.comment);
+		check(label.verdict != null, "No verdict: RED, YELLOW or GREEN is needed");
 		expect(d, expect.isEmpty() ? null : expect);
-		d.verdict = label.verdict != null ? label.verdict : byExpect(d);
-		d.comment = text(label.comment).isEmpty() ? null : text(label.comment);
+		d.verdict = label.verdict;
+		d.carried = false;
+		d.comment = comment.isEmpty() ? null : comment;
 		d.author = author;
 		d.updated = System.currentTimeMillis();
 		assessments.setLabel(d);

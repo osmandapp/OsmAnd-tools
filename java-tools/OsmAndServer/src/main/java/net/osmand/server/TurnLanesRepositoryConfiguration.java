@@ -33,7 +33,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 11;
+	static final int SCHEMA_VERSION = 14;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -92,11 +92,35 @@ public class TurnLanesRepositoryConfiguration {
 			"UPDATE run SET (nodes, instructions, segments) = (SELECT COUNT(*), COUNT(x.turn), SUM(x.segment_start) "
 					+ "FROM run_step x WHERE x.run_id = run.id)",
 			"PRAGMA user_version = 11"};
-	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9, FROM_10};
+	/** of revision 11 one of revision 12: the runs before it and their datasets are checked on request */
+	private static final String[] FROM_11 = {
+			"CREATE TABLE run_check (run_id INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE, "
+					+ "step_id INTEGER NOT NULL REFERENCES step(id), code TEXT NOT NULL, lane INTEGER, "
+					+ "level TEXT CHECK (level IN ('PROOF','LEAD')), stage TEXT, other INTEGER)",
+			"CREATE INDEX run_check_idx ON run_check(run_id, code)",
+			"CREATE INDEX run_check_step_idx ON run_check(step_id)",
+			"CREATE TABLE dataset_check (dataset_id INTEGER NOT NULL REFERENCES dataset(id) ON DELETE CASCADE, "
+					+ "step_id INTEGER NOT NULL REFERENCES step(id) ON DELETE CASCADE, code TEXT NOT NULL, lane INTEGER)",
+			"CREATE INDEX dataset_check_idx ON dataset_check(dataset_id, code)",
+			"CREATE INDEX dataset_check_step_idx ON dataset_check(step_id)",
+			"ALTER TABLE dataset ADD COLUMN exits_of INTEGER",
+			"PRAGMA user_version = 12"};
+	/** of revision 12 one of revision 13: which of the ones known before a person has confirmed was not kept */
+	private static final String[] FROM_12 = {
+			"ALTER TABLE diff ADD COLUMN carried INTEGER NOT NULL DEFAULT 0 CHECK (carried IN (0,1))",
+			"UPDATE diff SET carried = 1 WHERE prob = 1 AND verdict IS NOT NULL",
+			"PRAGMA user_version = 13"};
+	/** of revision 13 one of revision 14: the trips with a difference, counted for every look at the list before */
+	private static final String[] FROM_13 = {
+			"ALTER TABLE assessment ADD COLUMN changed INTEGER NOT NULL DEFAULT 0",
+			TurnLanesAssessmentRepository.COUNT_CHANGED,
+			"PRAGMA user_version = 14"};
+	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9, FROM_10, FROM_11,
+			FROM_12, FROM_13};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 11; 9 tables.
+			-- Turn-lanes: SQLite schema, revision 14; 11 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -135,6 +159,8 @@ public class TurnLanesRepositoryConfiguration {
 			  error          TEXT,
 			  updated        INTEGER,          -- the last change of status, name or labels
 			  nodes          INTEGER NOT NULL DEFAULT 0,   -- steps of its trips
+			  exits_of       INTEGER,          -- all exits: the run whose places its trips go through to every road out, see
+			                                   -- TurnLanesExits; limit_trips is of places then. NULL: trips between buildings
 			  CHECK (min_km IS NULL OR max_km IS NULL OR min_km <= max_km)
 			);
 
@@ -233,6 +259,7 @@ public class TurnLanesRepositoryConfiguration {
 			  instructions_b INTEGER NOT NULL DEFAULT 0,
 			  segments_a     INTEGER,          -- NULL: a run driven before revision 10
 			  segments_b     INTEGER,
+			  changed        INTEGER NOT NULL DEFAULT 0,   -- trips with a difference: the different trips of its diff_step
 			  PRIMARY KEY (run_a, run_b, rules_ver),
 			  CHECK (run_a <> run_b)
 			);
@@ -260,6 +287,7 @@ public class TurnLanesRepositoryConfiguration {
 			  class     TEXT    NOT NULL,
 			  prob      REAL    CHECK (prob > 0 AND prob <= 1),        -- NULL: not in the sample
 			  verdict   TEXT    CHECK (verdict IN ('GREEN','YELLOW','RED')),
+			  carried   INTEGER NOT NULL DEFAULT 0 CHECK (carried IN (0,1)),   -- 1: expect, comment, author, updated are of another pair, nobody gave a verdict here
 			  expect    TEXT,
 			  comment   TEXT,
 			  author    TEXT,
@@ -278,7 +306,31 @@ public class TurnLanesRepositoryConfiguration {
 			) WITHOUT ROWID;
 			CREATE INDEX diff_step_step_idx ON diff_step(step_id);
 
-			PRAGMA user_version = 11;
+			-- What no way of giving the arrows of turn:lanes to the roads ahead allows, see TurnLanesCollisions: of what the run
+			-- said at a step with turn:lanes, of two trips through one place. Made as the run drives.
+			CREATE TABLE run_check (
+			  run_id  INTEGER NOT NULL REFERENCES run(id) ON DELETE CASCADE,
+			  step_id INTEGER NOT NULL REFERENCES step(id),
+			  code    TEXT    NOT NULL,        -- TurnLanesCollisions.Code
+			  lane    INTEGER,                 -- 0 is the leftmost lane; NULL: the place as a whole
+			  level   TEXT    CHECK (level IN ('PROOF','LEAD')),   -- of an answer: whether it holds even when a lane only has to lead past the node
+			  stage   TEXT,                    -- the first stage of the trace that has it
+			  other   INTEGER                  -- CROSSING: the step of the route to the right
+			);
+			CREATE INDEX run_check_idx ON run_check(run_id, code);
+			CREATE INDEX run_check_step_idx ON run_check(step_id);
+
+			-- The same of the data of a step with turn:lanes, whatever a build says there. Made by the first run of the dataset.
+			CREATE TABLE dataset_check (
+			  dataset_id INTEGER NOT NULL REFERENCES dataset(id) ON DELETE CASCADE,
+			  step_id    INTEGER NOT NULL REFERENCES step(id) ON DELETE CASCADE,
+			  code       TEXT    NOT NULL,     -- TurnLanesCollisions.Code: NO_EXIT, NO_ENTRY, ORDER, LANE_COUNT
+			  lane       INTEGER               -- 0 is the leftmost lane; NULL: the place as a whole
+			);
+			CREATE INDEX dataset_check_idx ON dataset_check(dataset_id, code);
+			CREATE INDEX dataset_check_step_idx ON dataset_check(step_id);
+
+			PRAGMA user_version = 14;
 
 			COMMIT;
 			""";

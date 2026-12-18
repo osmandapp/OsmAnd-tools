@@ -11,6 +11,7 @@ import java.security.NoSuchAlgorithmException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
@@ -19,7 +20,9 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
+import java.util.TreeMap;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -31,25 +34,34 @@ import com.google.gson.JsonObject;
 import net.osmand.binary.BinaryMapIndexReader;
 import net.osmand.data.LatLon;
 import net.osmand.map.OsmandRegions;
+import net.osmand.router.RoutePlannerFrontEnd;
 import net.osmand.router.RouteSegmentResult;
+import net.osmand.router.RoutingConfiguration;
 import net.osmand.router.RoutingContext;
 import net.osmand.server.api.turnlanes.TurnLanesContext.Place;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
+import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.ExitPlace;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.TripRow;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.tester.GenerateTurnLanesTest;
 import net.osmand.util.Algorithms;
 
 /**
- * Stage 1: a dataset, trips between random buildings of the maps, and every step of them with the facts of its place.
+ * Stage 1: a dataset, trips between random buildings of the maps or, all exits, from the places of a run to every road
+ * out of them, and every step of them with the facts of its place.
  * The steps are written once; what the builds say there comes from {@link TurnLanesRunService}.
  */
 @Service
 public class TurnLanesGenService extends TurnLanesBaseService {
 
 	public static final int LIMIT_TRIPS = 400;
+	/** of a dataset of all exits */
+	public static final int EXIT_PLACES = 3000;
+	/** places driven to their exits in one routing context */
+	private static final int CONTEXT_PLACES = 200;
 
 	public static class DatasetRequest {
 		public String name;
@@ -68,6 +80,8 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		public String level;
 		public Double minKm;
 		public Double maxKm;
+		/** all exits: the run whose places the trips go through to every road out; limitTrips is of places then */
+		public Long exitsOf;
 	}
 
 	public record ObfFile(String name, long size) {
@@ -113,6 +127,9 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		d.name = text(req.name);
 		check(!d.name.isEmpty(), "Name is not set");
 		d.labels = text(req.labels);
+		if (req.exitsOf != null) {
+			return createExits(d, req);
+		}
 		d.limitTrips = req.limitTrips == null ? LIMIT_TRIPS : req.limitTrips;
 		check(d.limitTrips > 0, "Limit of trips: 1 or more");
 		d.maxDriveWays = req.maxDriveWays;
@@ -136,6 +153,24 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		d.status = Status.QUEUED;
 		datasets.insert(d);
 		submit(d.id, datasets::setStatus, job -> generate(d, obfs, job));
+		return getDataset(d.id);
+	}
+
+	/** all exits: of the places of a run, the maps and the profile are the ones of its dataset */
+	private Dataset createExits(Dataset d, DatasetRequest req) {
+		Run run = found(runs.find(req.exitsOf), "run", req.exitsOf);
+		checkState(run.status == Status.DONE, "Run " + run.id + " is " + run.status + ", not DONE");
+		Dataset source = getDataset(run.datasetId);
+		check(source.routes, "The trips of dataset " + source.name + " have no routes");
+		d.exitsOf = run.id;
+		d.limitTrips = req.limitTrips == null ? EXIT_PLACES : req.limitTrips;
+		check(d.limitTrips > 0, "Places: 1 or more");
+		d.profile = source.profile;
+		d.obfFolder = source.obfFolder;
+		d.created = System.currentTimeMillis();
+		d.status = Status.QUEUED;
+		datasets.insert(d);
+		submit(d.id, datasets::setStatus, job -> generateExits(d, source, job));
 		return getDataset(d.id);
 	}
 
@@ -237,6 +272,78 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		return skipped.isEmpty() ? null : skipped;
 	}
 
+	/**
+	 * All exits: the places of the run with a collision and the others in turn, each in an order of their own, and
+	 * every exit of a place, see {@link TurnLanesExits}. The message says how many there were.
+	 */
+	private String generateExits(Dataset d, Dataset source, Job job) throws Exception {
+		job.phase = "Places";
+		Random rnd = new Random(d.created);
+		List<ExitPlace> hit = new ArrayList<>(), rest = new ArrayList<>();
+		datasets.findExitPlaces(d.exitsOf, source.id).forEach(p -> (p.collided() ? hit : rest).add(p));
+		Collections.shuffle(hit, rnd);
+		Collections.shuffle(rest, rnd);
+		Map<String, List<ExitPlace>> byObf = new TreeMap<>();
+		Map<Integer, Trip> trips = new HashMap<>();
+		int picked = 0, collided = 0;
+		for (int i = 0; picked < d.limitTrips && (i < hit.size() || i < rest.size()); i++) {
+			for (ExitPlace p : i < hit.size() && i < rest.size() ? List.of(hit.get(i), rest.get(i))
+					: List.of(i < hit.size() ? hit.get(i) : rest.get(i))) {
+				Trip t = trips.computeIfAbsent(p.tripNum(), n -> datasets.findTrip(source.id, n).orElse(null));
+				if (picked < d.limitTrips && t != null && t.route() != null) {
+					byObf.computeIfAbsent(t.obf(), x -> new ArrayList<>()).add(p);
+					picked++;
+					collided += p.collided() ? 1 : 0;
+				}
+			}
+		}
+		TripWriter writer = new TripWriter(d);
+		JsonArray used = new JsonArray();
+		int found = 0, done = 0;
+		for (Map.Entry<String, List<ExitPlace>> e : byObf.entrySet()) {
+			File obf = new File(d.obfFolder, e.getKey());
+			writer.obf = obf.getName();
+			BinaryMapIndexReader reader = new BinaryMapIndexReader(new RandomAccessFile(obf, "r"), obf);
+			try {
+				TurnLanesExits exits = null;
+				int here = 0;
+				for (ExitPlace p : e.getValue()) {
+					if (job.isCancelled()) {
+						return null;
+					}
+					// a context of its own now and then: it keeps the roads it has loaded
+					if (here++ % CONTEXT_PLACES == 0) {
+						exits = new TurnLanesExits(exitsContext(d.profile, reader));
+					}
+					job.phase = obf.getName() + ", place " + ++done + " of " + picked;
+					Trip t = trips.get(p.tripNum());
+					List<TurnLanesExits.Exit> ways = exits.exits(t.route(), p.inWay(), p.node(), t.leftSide());
+					found += ways.isEmpty() ? 0 : 1;
+					for (TurnLanesExits.Exit x : ways) {
+						writer.write(x.start(), x.end(), t.leftSide(), x.route(), x.places());
+					}
+				}
+			} finally {
+				reader.close();
+			}
+			used.add(describe(obf));
+			datasets.setObfs(d.id, GSON.toJson(used));
+		}
+		check(writer.num > 0, "No trip to an exit could be made of " + picked + " places");
+		return String.format(Locale.ROOT, "Places %d (%d with collisions), driven to their exits %d, trips %d", picked,
+				collided, found, writer.num);
+	}
+
+	private static RoutingContext exitsContext(String profile, BinaryMapIndexReader reader) {
+		Map<String, String> params = new HashMap<>();
+		params.put(profile, "true");
+		RoutingConfiguration config = RoutingConfiguration.getDefault().build(profile,
+				new RoutingConfiguration.RoutingMemoryLimits(GenerateTurnLanesTest.MEMORY_ROUTING_LIMIT_MB,
+						RoutingConfiguration.DEFAULT_NATIVE_MEMORY_LIMIT), params);
+		return new RoutePlannerFrontEnd().buildRoutingContext(config, null, new BinaryMapIndexReader[] {reader},
+				RoutePlannerFrontEnd.RouteCalculationMode.NORMAL);
+	}
+
 	/** writes the trips as they are found, each in its own transaction */
 	private class TripWriter implements GenerateTurnLanesTest.TripConsumer {
 		private final Dataset dataset;
@@ -268,8 +375,13 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 				}
 				junctions.forEach(j -> driveWays.merge(j, 1, Integer::sum));
 			}
+			write(start, end, leftSide, TurnLanesContext.route(ctx), places);
+			return true;
+		}
+
+		void write(LatLon start, LatLon end, boolean leftSide, String route, List<Place> places) {
 			Trip trip = new Trip(dataset.id, num + 1, System.currentTimeMillis(), latLon(start), latLon(end), leftSide, obf,
-					TurnLanesContext.route(ctx));
+					route);
 			List<Step> steps = new ArrayList<>();
 			for (Place p : places) {
 				steps.add(new Step(0, dataset.id, trip.num(), steps.size() + 1, p.inWay(), p.outWay(), p.node(),
@@ -277,7 +389,6 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 			}
 			tx.executeWithoutResult(s -> datasets.insertTrip(trip, steps));
 			num++;
-			return true;
 		}
 
 		/** there are other roads, if only ones that can not be entered, and one of all is of the level asked or higher */

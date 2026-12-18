@@ -28,6 +28,7 @@ import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Decision;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Label;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.View;
 import net.osmand.server.api.turnlanes.TurnLanesGenService.DatasetRequest;
+import net.osmand.server.api.turnlanes.TurnLanesRunService.StepChecks;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Assessment;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Diff;
@@ -40,6 +41,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckGroup;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.ControlPair;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
@@ -89,6 +91,10 @@ public class TurnLanesServicesTest {
 
 	/** n trips of two steps, the second one at the place of the trip modulo places */
 	private Dataset dataset(int trips, int places) {
+		return dataset(trips, places, CONTEXT);
+	}
+
+	private Dataset dataset(int trips, int places, String context) {
 		Dataset d = new Dataset();
 		d.name = "test";
 		d.labels = "";
@@ -104,8 +110,8 @@ public class TurnLanesServicesTest {
 		for (int t = 1; t <= trips; t++) {
 			int place = 100 + t % places;
 			datasets.insertTrip(new Trip(d.id, t, 1, "1.000000, 1.000000", "2.000000, 2.000000", false, "x.obf", null),
-					List.of(new Step(0, d.id, t, 1, 1, 2, "1.100000, 1.100000", CONTEXT),
-							new Step(0, d.id, t, 2, 2, place, "1.200000, 1.200000", CONTEXT)));
+					List.of(new Step(0, d.id, t, 1, 1, 2, "1.100000, 1.100000", context),
+							new Step(0, d.id, t, 2, 2, place, "1.200000, 1.200000", context)));
 		}
 		datasets.setStatus(d.id, Status.DONE, null);
 		return d;
@@ -148,10 +154,60 @@ public class TurnLanesServicesTest {
 		return x;
 	}
 
-	private static Label label(String expect) {
+	private static Label label(Verdict verdict, String expect) {
 		Label l = new Label();
+		l.verdict = verdict;
 		l.expect = expect;
 		return l;
+	}
+
+	/** a lane to the left marked for the route to the right is found when a run is checked */
+	@Test
+	public void checks() throws InterruptedException {
+		// the route turns right at the second step, a road to the left there
+		Dataset d = dataset(2, 1, "{\"in\":{\"highway\":\"primary\",\"oneway\":\"yes\",\"lanes\":\"2\","
+				+ "\"turn:lanes\":\"left|right\"},\"out\":{\"highway\":\"primary\"},\"angle\":85,\"bearing_in\":0,"
+				+ "\"bearing_out\":85,\"length\":300,\"attached\":[{\"way\":7,\"angle\":-85,\"can_enter\":true}]}");
+		Run wrong = run(d, "a", "TR", "+TL|+TR"), right = run(d, "b", "TR", "TL|+TR");
+		for (Run r : List.of(wrong, right)) {
+			runService.check(r.id);
+			for (int i = 0; i < 100 && runService.isActive(r.id); i++) {
+				Thread.sleep(50);
+			}
+		}
+		Assert.assertEquals("at the second step of both trips", List.of("ACTIVE_IMPOSSIBLE 0 PROOF", "ACTIVE_IMPOSSIBLE 0 PROOF"), jdbc.queryForList(
+				"SELECT code || ' ' || lane || ' ' || level FROM run_check WHERE run_id = ?", String.class, wrong.id));
+		Assert.assertEquals(0, count("run_check WHERE run_id = " + right.id));
+		Assert.assertEquals("a check keeps the status", Status.DONE, runService.getRun(wrong.id).status);
+	}
+
+	/** what is wrong in the data goes to the dataset, once, whatever a run says; the place is explained by its exits */
+	@Test
+	public void dataChecks() throws InterruptedException {
+		// three lanes, two arrows: both steps of both trips, two places
+		Dataset d = dataset(2, 1, "{\"in\":{\"highway\":\"primary\",\"oneway\":\"yes\",\"lanes\":\"3\","
+				+ "\"turn:lanes\":\"left|right\"},\"out\":{\"highway\":\"primary\"},\"angle\":85,\"bearing_in\":0,"
+				+ "\"bearing_out\":85,\"length\":300,\"attached\":[{\"way\":7,\"angle\":-85,\"can_enter\":true}]}");
+		Run a = run(d, "a", "TR", "TL|+TR"), b = run(d, "b", "TR", "TL|+TR");
+		for (Run r : List.of(a, b)) {
+			runService.check(r.id);
+			for (int i = 0; i < 100 && runService.isActive(r.id); i++) {
+				Thread.sleep(50);
+			}
+		}
+		Assert.assertEquals("not twice for two runs", List.of("LANE_COUNT"), jdbc.queryForList(
+				"SELECT DISTINCT code FROM dataset_check WHERE dataset_id = ?", String.class, d.id));
+		Assert.assertEquals(0, count("run_check"));
+		Assert.assertEquals("[CheckCount[code=LANE_COUNT, level=null, rows=4, places=2]]", runService.collisions(b.id).data().toString());
+		List<CheckGroup> groups = runService.collisions(b.id, true, null, null, null, null, 0, 10);
+		Assert.assertEquals("two places, two trips each", List.of(2, 2), groups.stream().map(CheckGroup::trips).toList());
+		CheckGroup second = groups.stream().filter(g -> g.stepNum() == 2).findFirst().orElseThrow();
+		StepChecks x = runService.checks(b.id, second.stepId());
+		Assert.assertEquals(List.of(), x.answers());
+		Assert.assertEquals("LANE_COUNT", x.data().get(0).code());
+		JsonObject explain = new Gson().fromJson(x.explain(), JsonObject.class);
+		Assert.assertEquals("left to right, at the last step", "[\"U-turn\",\"-85°\",\"on\"]",
+				explain.get("exits").toString());
 	}
 
 	@Test
@@ -171,11 +227,11 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals(10, first.weight);
 		Assert.assertEquals("the trips of the weight", 10, first.steps.size());
 		Assert.assertTrue(first.steps.contains(new DiffStep(first.stepId, first.tripNum, 2)));
-		Card c = service.label(first.id, null, label("TL:+TL|C"), "me");
+		Card c = service.label(first.id, null, label(Verdict.RED, "TL:+TL|C"), "me");
 		Assert.assertEquals("A was right", Verdict.RED, c.diff().verdict);
 		Assert.assertEquals(0, c.diff().distA, 0);
 		for (Diff x : diffs.subList(1, 4)) {
-			Assert.assertEquals(Verdict.GREEN, service.label(x.id, null, label("TL:+TL|+C"), "me").diff().verdict);
+			Assert.assertEquals(Verdict.GREEN, service.label(x.id, null, label(Verdict.GREEN, "TL:+TL|+C"), "me").diff().verdict);
 		}
 		Assessment listed = service.list().get(0);
 		Assert.assertEquals("two steps a trip", 80, gen.getDataset(d.id).nodes);
@@ -196,7 +252,7 @@ public class TurnLanesServicesTest {
 
 		refused(() -> service.decide(a.id, b.id, decision(false, null), "me"));
 		Assert.assertTrue(service.decide(a.id, b.id, decision(false, "too many red"), "me").readOnly());
-		conflict(() -> service.label(first.id, null, label("none"), "me"));
+		conflict(() -> service.label(first.id, null, label(Verdict.RED, "none"), "me"));
 		conflict(() -> service.extend(a.id, b.id, 10));
 		conflict(() -> service.delete(a.id, b.id, null));
 		service.decide(a.id, b.id, decision(null, null), "me");
@@ -249,8 +305,8 @@ public class TurnLanesServicesTest {
 		Diff right = diffs.stream().filter(x -> x.weight == 1).findFirst().orElseThrow();
 		Assert.assertEquals(List.of(2, 3, 5), trips(left));
 		Assert.assertEquals(List.of(4), trips(right));
-		service.label(left.id, null, label("C:C|+C"), "me");
-		service.label(right.id, null, label("C:+C|C"), "me");
+		service.label(left.id, null, label(Verdict.GREEN, "C:C|+C"), "me");
+		service.label(right.id, null, label(Verdict.RED, "C:+C|C"), "me");
 		Assert.assertEquals(0.25, service.open(a.id, b.id, null).estimate().red(), 1e-9);
 	}
 
@@ -261,7 +317,7 @@ public class TurnLanesServicesTest {
 		Run a = forkRun(d, "a", "+C|C"), b = forkRun(d, "b", "C|+C"), c = forkRun(d, "c", "+C|+C");
 		service.create(a.id, b.id);
 		Diff left = service.diffs(a.id, b.id, null).stream().filter(x -> x.weight == 3).findFirst().orElseThrow();
-		service.label(left.id, null, label("C:C|+C"), "me");
+		service.label(left.id, null, label(Verdict.GREEN, "C:C|+C"), "me");
 		service.create(b.id, c.id);
 		Assert.assertEquals("one known answer is the one of all the trips", List.of(3, 1),
 				service.diffs(b.id, c.id, null).stream().map(x -> x.weight).toList());
@@ -284,13 +340,59 @@ public class TurnLanesServicesTest {
 		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C"), c = run(d, "c", "TR", "C|+TR");
 		service.create(a.id, b.id);
 		Diff marked = service.diffs(a.id, b.id, null).get(0);
-		service.label(marked.id, null, label("TL:+TL|C"), "me");
+		service.label(marked.id, null, label(Verdict.RED, "TL:+TL|C"), "me");
 		service.create(b.id, c.id);
 		Diff next = service.diffs(b.id, c.id, null).get(0);
 		Assert.assertEquals("TL:+TL|C", next.expect);
-		Assert.assertEquals(Verdict.RED, next.verdict);
+		Assert.assertEquals("where it is from", List.of("me", true), List.of(next.author, next.updated != null));
+		Assert.assertNull("only a person gives it", next.verdict);
 		Assert.assertEquals(1, next.prob, 0);
 		Assert.assertEquals("T1", next.type);
+		Assert.assertTrue("nobody gave it here", next.carried);
+		Assessment open = service.list().stream().filter(x -> x.runA == b.id).findFirst().orElseThrow();
+		Assert.assertEquals("it waits for a verdict", List.of(1, 0), List.of(open.sampled, open.labelled));
+		Assert.assertNull("nothing is marked in it", open.marked);
+		Assert.assertFalse(service.diffs(a.id, b.id, null).get(0).carried);
+		Diff confirmed = service.label(next.id, null, label(Verdict.YELLOW, "TL:+TL|C"), "you").diff();
+		Assert.assertFalse(confirmed.carried);
+		Assert.assertEquals("as given, not by the expected answer", Verdict.YELLOW, confirmed.verdict);
+		Assert.assertEquals(1, confirmed.prob, 0);
+
+		// one counted by the server before goes over to new rules without the verdict, a given one with it
+		int old = TurnLanesRules.VERSION - 1;
+		jdbc.update("INSERT INTO assessment(run_a, run_b, rules_ver, created) SELECT run_a, run_b, ?, created FROM assessment", old);
+		jdbc.update("UPDATE diff SET rules_ver = ?", old);
+		jdbc.update("DELETE FROM assessment WHERE rules_ver = ?", TurnLanesRules.VERSION);
+		service.create(b.id, c.id);
+		Assert.assertEquals(Verdict.YELLOW, service.diffs(b.id, c.id, null).get(0).verdict);
+		service.delete(b.id, c.id, TurnLanesRules.VERSION);
+		jdbc.update("UPDATE diff SET carried = 1 WHERE id = ?", next.id);
+		service.create(b.id, c.id);
+		Diff again = service.diffs(b.id, c.id, null).get(0);
+		Assert.assertNull(again.verdict);
+		Assert.assertEquals("TL:+TL|C", again.expect);
+		Assert.assertTrue(again.carried);
+	}
+
+	/** only a person gives a verdict, and nothing is saved without it */
+	@Test
+	public void verdictIsGivenNotCounted() {
+		Dataset d = dataset(3, 1);
+		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
+		service.create(a.id, b.id);
+		long diff = service.diffs(a.id, b.id, null).get(0).id;
+		refused(() -> service.label(diff, null, label(null, "TL:+TL|C"), "me"));
+		Label comment = label(null, null);
+		comment.comment = "why";
+		refused(() -> service.label(diff, null, comment, "me"));
+		Assert.assertNull(service.card(diff, null).diff().verdict);
+		Diff marked = service.label(diff, null, label(Verdict.GREEN, ""), "me").diff();
+		Assert.assertEquals(Verdict.GREEN, marked.verdict);
+		Assert.assertNull("it is optional", marked.expect);
+		refused(() -> service.label(diff, null, label(null, ""), "me"));
+		refused(() -> service.label(diff, null, label(null, null), "me"));
+		Assert.assertEquals("as it was", List.of(Verdict.GREEN, "me"),
+				List.of(service.card(diff, null).diff().verdict, service.card(diff, null).diff().author));
 	}
 
 	/** a diff is shown at the trip it was looked for in, and marked for all of them */
@@ -307,7 +409,7 @@ public class TurnLanesServicesTest {
 			Assert.assertEquals(List.of(1, 2, 3), trips(c.diff()));
 		}
 		Assert.assertEquals(diff.tripNum, service.card(diff.id, null).trip().num());
-		Assert.assertEquals(3, service.label(diff.id, diff.steps.get(2).stepId(), label("TL:+TL|C"), "me").trip().num());
+		Assert.assertEquals(3, service.label(diff.id, diff.steps.get(2).stepId(), label(Verdict.RED, "TL:+TL|C"), "me").trip().num());
 		Assert.assertEquals(Verdict.RED, service.card(diff.id, null).diff().verdict);
 		refused(() -> service.card(diff.id, datasets.findSteps(d.id, 1).get(0).id()));
 		refused(() -> service.card(999999, null));
@@ -320,10 +422,11 @@ public class TurnLanesServicesTest {
 		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
 		service.create(a.id, b.id);
 		Diff marked = service.diffs(a.id, b.id, null).get(0);
-		service.label(marked.id, null, label("TL:+TL|C"), "me");
+		service.label(marked.id, null, label(Verdict.RED, "TL:+TL|C"), "me");
 		List<List<Integer>> steps = service.diffs(a.id, b.id, null).stream().map(this::trips).toList();
 		Assert.assertEquals(5, steps.stream().mapToInt(List::size).sum());
 		jdbc.update("DELETE FROM diff_step");
+		jdbc.update("UPDATE assessment SET changed = 0");
 
 		TurnLanesAssessmentService restarted = wire(new TurnLanesAssessmentService(), jdbc.getDataSource(),
 				new TurnLanesAssessmentRepository(jdbc));
@@ -362,13 +465,13 @@ public class TurnLanesServicesTest {
 		service.create(a.id, b.id);
 		List<Diff> diffs = service.diffs(a.id, b.id, null);
 		Assert.assertEquals("trips with a difference", 3, service.list().get(0).changed);
-		service.label(diffs.get(0).id, null, label("TL:+TL|+C"), "me");
+		service.label(diffs.get(0).id, null, label(Verdict.GREEN, "TL:+TL|+C"), "me");
 		conflict(() -> service.decide(a.id, b.id, decision(true, "one is fine"), "me"));
 		Assert.assertNull("nothing of it is kept", service.list().get(0).approved);
 		Assert.assertFalse(service.decide(a.id, b.id, decision(false, "one is enough"), "me").assessment().approved);
 		service.decide(a.id, b.id, decision(null, null), "me");
-		service.label(diffs.get(1).id, null, label("TL:+TL|+C"), "me");
-		service.label(diffs.get(2).id, null, label("TL:+TL|+C"), "me");
+		service.label(diffs.get(1).id, null, label(Verdict.GREEN, "TL:+TL|+C"), "me");
+		service.label(diffs.get(2).id, null, label(Verdict.GREEN, "TL:+TL|+C"), "me");
 		Assert.assertTrue(service.decide(a.id, b.id, decision(true, "all are fine"), "me").assessment().approved);
 	}
 
@@ -449,7 +552,7 @@ public class TurnLanesServicesTest {
 		refused(() -> service.create(a.id, 777));
 		service.create(a.id, b.id);
 		long diff = service.diffs(a.id, b.id, null).get(0).id;
-		refused(() -> service.label(diff, null, label("left"), "me"));
+		refused(() -> service.label(diff, null, label(Verdict.RED, "left"), "me"));
 		runs.setStatus(b.id, Status.FAILED, "x");
 		conflict(() -> service.create(b.id, a.id));
 	}
@@ -527,7 +630,7 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals("B alone lost it", List.of(6, 1, 0, 1), List.of(s.trips, s.rerouted, s.lostA, s.lostB));
 		Diff diff = service.diffs(a.id, b.id, null).get(0);
 		Assert.assertEquals(List.of(1, 2, 4, 5), trips(diff));
-		service.label(diff.id, null, label("TL:+TL|+C"), "me");
+		service.label(diff.id, null, label(Verdict.GREEN, "TL:+TL|+C"), "me");
 		Assert.assertEquals(TurnLanesEstimate.Zone.LOST, service.open(a.id, b.id, null).estimate().zone());
 		Assert.assertEquals("without opening it", "LOST", service.list().get(0).zone);
 	}
@@ -654,7 +757,12 @@ public class TurnLanesServicesTest {
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v10 = schema.replaceAll("(?m)^  (nodes|instructions|segments|instructions_a|instructions_b|segments_a|segments_b) .*\n", "")
+		String v13 = schema.replaceAll("(?m)^  changed .*\n", "").replace("user_version = 14", "user_version = 13");
+		String v12 = v13.replaceAll("(?m)^  carried .*\n", "").replace("user_version = 13", "user_version = 12");
+		String v11 = v12.replaceAll("(?s)-- What no way of giving .*?CREATE INDEX dataset_check_step_idx [^\n]*\n", "")
+				.replaceAll("(?m)^  exits_of .*\n^ +-- TurnLanesExits.*\n", "")
+				.replace("user_version = 12", "user_version = 11");
+		String v10 = v11.replaceAll("(?m)^  (nodes|instructions|segments|instructions_a|instructions_b|segments_a|segments_b) .*\n", "")
 				.replaceAll("(?m)^  -- of the trips neither run lost.*\n", "").replace("user_version = 11", "user_version = 10");
 		String v9 = v10.replaceAll("(?m)^  segment_start .*\n", "").replace("user_version = 10", "user_version = 9");
 		String v8 = v9.replaceAll("(?m)^  max_steps .*\n", "").replaceAll("(?m)^  started .*\n", "")
@@ -668,7 +776,7 @@ public class TurnLanesServicesTest {
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9, v10}) {
+		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));
@@ -688,9 +796,25 @@ public class TurnLanesServicesTest {
 			Assert.assertTrue("a run of before searched its routes", new TurnLanesRunRepository(file).findAll().get(0).ownRoutes);
 			Assert.assertNull("not known", new TurnLanesRunRepository(file).findAll().get(0).started);
 			Assert.assertNull(d.maxSteps);
-			Assert.assertNull("driven before segments were known", new TurnLanesRunRepository(file).findAll().get(0).segments);
+			Assert.assertEquals("driven before segments were known", List.of(v11, v12, v13).contains(old) ? Integer.valueOf(0) : null,
+					new TurnLanesRunRepository(file).findAll().get(0).segments);
+			Assert.assertEquals(1, file.queryForObject("SELECT COUNT(*) FROM pragma_table_info('diff') WHERE name = 'carried'",
+					Integer.class).intValue());
 			Assert.assertEquals("the same indexes and tables as in a new file", objects(jdbc), objects(file));
 		}
+	}
+
+	/** the trips with a difference of the assessments made before they were stored */
+	@Test
+	public void changedTripsOfRevision13() throws Exception {
+		Dataset d = dataset(5, 2);
+		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
+		service.create(a.id, b.id);
+		Assert.assertEquals(5, service.list().get(0).changed);
+		jdbc.update("ALTER TABLE assessment DROP COLUMN changed");
+		jdbc.execute("PRAGMA user_version = 13");
+		TurnLanesRepositoryConfiguration.initialize(jdbc.getDataSource());
+		Assert.assertEquals(5, service.list().get(0).changed);
 	}
 
 	private static List<String> objects(JdbcTemplate file) {

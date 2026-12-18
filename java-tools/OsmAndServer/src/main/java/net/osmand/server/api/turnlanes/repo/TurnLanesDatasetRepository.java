@@ -39,6 +39,8 @@ public class TurnLanesDatasetRepository {
 		public Integer maxDriveWays;
 		/** steps of a trip at most, null: no limit */
 		public Integer maxSteps;
+		/** all exits: the run whose places the trips go through to every road out; limitTrips is of places then */
+		public Long exitsOf;
 		public String profile;
 		public String level;
 		public Double minKm;
@@ -90,6 +92,7 @@ public class TurnLanesDatasetRepository {
 		d.limitTrips = rs.getInt("limit_trips");
 		d.maxDriveWays = Sql.integer(rs, "max_drive_ways");
 		d.maxSteps = Sql.integer(rs, "max_steps");
+		d.exitsOf = Sql.bigint(rs, "exits_of");
 		d.profile = rs.getString("profile");
 		d.level = rs.getString("level");
 		d.minKm = Sql.real(rs, "min_km");
@@ -133,10 +136,10 @@ public class TurnLanesDatasetRepository {
 		GeneratedKeyHolder key = new GeneratedKeyHolder();
 		jdbc.update(c -> {
 			PreparedStatement ps = c.prepareStatement("INSERT INTO dataset(name, created, labels, obf_folder, "
-					+ "obf_prefixes, limit_trips, max_drive_ways, max_steps, profile, level, min_km, max_km, status, updated) "
-					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
+					+ "obf_prefixes, limit_trips, max_drive_ways, max_steps, profile, level, min_km, max_km, status, updated, exits_of) "
+					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
 			Sql.set(ps, d.name, d.created, d.labels, d.obfFolder, d.obfPrefixes, d.limitTrips, d.maxDriveWays, d.maxSteps,
-					d.profile, d.level, d.minKm, d.maxKm, d.status.name(), d.created);
+					d.profile, d.level, d.minKm, d.maxKm, d.status.name(), d.created, d.exitsOf);
 			return ps;
 		}, key);
 		d.id = Objects.requireNonNull(key.getKey()).longValue();
@@ -170,6 +173,21 @@ public class TurnLanesDatasetRepository {
 				+ "VALUES (?, ?, ?, ?, ?, ?, ?)", steps, 500, (ps, s) -> Sql.set(ps, s.datasetId(), s.tripNum(), s.num(),
 				s.inWay(), s.outWay(), s.node(), s.context()));
 		jdbc.update("UPDATE dataset SET progress = ?, nodes = nodes + ? WHERE id = ?", t.num(), steps.size(), t.datasetId());
+	}
+
+	/** a place for a dataset of all exits: a step where a road with turn:lanes comes to a node with other roads */
+	public record ExitPlace(int tripNum, long inWay, String node, boolean collided) {
+	}
+
+	/** the places of the dataset of a run, one step of each; collided: a collision of the run or of the data is there */
+	public List<ExitPlace> findExitPlaces(long runId, long datasetId) {
+		return jdbc.query("SELECT s.trip_num, s.in_way, s.node, EXISTS (SELECT 1 FROM step x WHERE x.dataset_id = s.dataset_id "
+				+ "AND x.in_way = s.in_way AND x.node = s.node AND (x.id IN (SELECT step_id FROM run_check WHERE run_id = ?) "
+				+ "OR x.id IN (SELECT step_id FROM dataset_check WHERE dataset_id = s.dataset_id))) AS collided "
+				+ "FROM step s WHERE s.id IN (SELECT MIN(id) FROM step WHERE dataset_id = ? "
+				+ "AND json_extract(context, '$.in.\"turn:lanes\"') IS NOT NULL AND json_array_length(context, '$.attached') > 0 "
+				+ "GROUP BY in_way, node) ORDER BY s.id", (rs, n) -> new ExitPlace(rs.getInt("trip_num"),
+				rs.getLong("in_way"), rs.getString("node"), rs.getBoolean("collided")), runId, datasetId);
 	}
 
 	public List<Trip> findTrips(long datasetId, int offset, int limit) {

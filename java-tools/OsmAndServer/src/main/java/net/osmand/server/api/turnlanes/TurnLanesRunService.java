@@ -19,14 +19,19 @@ import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import net.osmand.server.api.turnlanes.TurnLanesCollisions.Collision;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Check;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckCount;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckGroup;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
@@ -138,6 +143,70 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 				runs.findControl(runId, num).orElse(null));
 	}
 
+	/** the collisions of a run and of the data of its dataset, by code and level */
+	public record Collisions(List<CheckCount> answers, List<CheckCount> data, boolean dataChecked) {
+	}
+
+	/** the collisions at a step, explain: what the model sees there, see TurnLanesCollisions.explain */
+	public record StepChecks(List<Check> answers, List<Check> data, @JsonRawValue String explain) {
+	}
+
+	public Collisions collisions(long runId) {
+		Run r = getRun(runId);
+		return new Collisions(runs.countChecks(runId, r.datasetId, false), runs.countChecks(runId, r.datasetId, true),
+				runs.hasDatasetChecks(r.datasetId));
+	}
+
+	/** data: the ones of the data of the dataset, else of the answers of the run */
+	public List<CheckGroup> collisions(long runId, boolean data, String code, String level, String stage,
+	                                   Boolean leftSide, int offset, int limit) {
+		Run r = getRun(runId);
+		return runs.findCheckGroups(runId, r.datasetId, data, text(code).isEmpty() ? null : code,
+				text(level).isEmpty() ? null : level, text(stage).isEmpty() ? null : stage, leftSide, offset, limit);
+	}
+
+	/** of the run, or with no run of the data only */
+	public StepChecks checks(Long runId, long stepId) {
+		Step step = found(datasets.findStep(stepId), "step", stepId);
+		List<Step> steps = datasets.findSteps(step.datasetId(), step.tripNum());
+		Trip t = found(datasets.findTrip(step.datasetId(), step.tripNum()), "trip", step.tripNum());
+		JsonObject explain = TurnLanesCollisions.explain(contexts(steps), step.num() - 1, t.leftSide());
+		return new StepChecks(runId == null ? List.of() : runs.findChecks(runId, stepId), runs.findDatasetChecks(stepId),
+				explain == null ? null : GSON.toJson(explain));
+	}
+
+	/**
+	 * run_check of a run made anew, and dataset_check of its dataset, for the runs before it and after a change of the
+	 * checks; the run keeps its status
+	 */
+	public synchronized void check(long runId) {
+		Run r = getRun(runId);
+		checkState(!isActive(runId) && r.status == Status.DONE, "Run " + runId + " is " + r.status + ", not DONE");
+		submit(runId, (id, status, error) -> {
+			if (error != null) {
+				log.warn("Turn-lanes: checking run " + id + " failed: " + error);
+			}
+		}, job -> {
+			TurnLanesCollisions collisions = new TurnLanesCollisions();
+			runs.deleteChecks(runId);
+			runs.deleteDatasetChecks(r.datasetId);
+			int done = 0;
+			for (List<Trip> page; !(page = datasets.findTrips(r.datasetId, done, PAGE)).isEmpty(); done += page.size()) {
+				job.phase = "Checking trip " + done;
+				for (Trip t : page) {
+					if (job.isCancelled()) {
+						return null;
+					}
+					List<Step> steps = datasets.findSteps(r.datasetId, t.num());
+					runs.insertChecks(runId, r.datasetId, collisions.trip(steps, contexts(steps),
+							runs.findSteps(runId, t.num()), t.leftSide(), true));
+				}
+			}
+			runs.insertChecks(runId, r.datasetId, collisions.crossings());
+			return null;
+		});
+	}
+
 	// ---------------------------------------------------------------- driving
 
 	private String drive(Dataset d, Run r, Job job) throws Exception {
@@ -148,6 +217,9 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		job.phase = null;
 		String traceError = null;
 		int done = 0, untraced = 0;
+		TurnLanesCollisions collisions = new TurnLanesCollisions();
+		// the data is checked by the first run of the dataset; a cancelled one leaves a part of it, a check makes it whole
+		boolean data = !runs.hasDatasetChecks(d.id);
 		try (Driver driver = r.source == Source.server ? new OwnDriver(d.profile) : new BuildDriver(d.profile, r, job)) {
 			for (List<Trip> page; !(page = datasets.findTrips(d.id, done, PAGE)).isEmpty(); ) {
 				for (Trip t : page) {
@@ -165,8 +237,10 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 					List<RunStep> results = results(r.id, steps, answer);
 					Control control = r.ownRoutes || t.num() % CONTROL_EVERY != 1 ? null
 							: new Control(t.num(), ownRouteDiffers(results, results(r.id, steps, answer(driver, trip))));
+					List<Collision> found = collisions.trip(steps, contexts(steps), results, t.leftSide(), data);
 					tx.executeWithoutResult(s -> {
 						runs.insertSteps(r.id, t.num(), results);
+						runs.insertChecks(r.id, d.id, found);
 						if (control != null) {
 							runs.insertControl(r.id, control);
 						}
@@ -175,6 +249,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 				}
 			}
 		}
+		runs.insertChecks(r.id, d.id, collisions.crossings());
 		return untraced == 0 ? null : "No trace of " + untraced + " trips: " + traceError;
 	}
 

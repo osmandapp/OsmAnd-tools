@@ -67,7 +67,7 @@ public class TurnLanesAssessmentRepository {
 		public int lostA;
 		public int lostB;
 		public int diffs;
-		/** trips with a diff */
+		/** trips with a diff, counted when its diffs are stored: they do not change */
 		public int changed;
 		/** the same, one counted as often as it has them */
 		public int weight;
@@ -108,9 +108,14 @@ public class TurnLanesAssessmentRepository {
 		@JsonRawValue
 		public String rules;
 		public String leaf;
-		/** the probability it had to get into the sample, null out of it, 1 when its answer was known before */
+		/** the probability it had to get into the sample, null out of it, 1 when its expect was known before */
 		public Double prob;
 		public Verdict verdict;
+		/**
+		 * The expect, the comment, the author and the time are of another pair, no person gave a verdict here. One made
+		 * before revision 13 may have a verdict counted by the expect
+		 */
+		public boolean carried;
 		public String expect;
 		public String comment;
 		public String author;
@@ -204,6 +209,7 @@ public class TurnLanesAssessmentRepository {
 		d.prob = Sql.real(rs, "prob");
 		String verdict = rs.getString("verdict");
 		d.verdict = verdict == null ? null : Verdict.valueOf(verdict);
+		d.carried = rs.getBoolean("carried");
 		d.expect = rs.getString("expect");
 		d.comment = rs.getString("comment");
 		d.author = rs.getString("author");
@@ -221,15 +227,13 @@ public class TurnLanesAssessmentRepository {
 			rs.getBoolean("mute_b"));
 
 	private static final String SELECT = "SELECT s.*, a.dataset_id, d.name AS dataset, d.progress AS trips, a.branch AS branch_a, "
-			+ "a.\"commit\" AS commit_a, b.branch AS branch_b, b.\"commit\" AS commit_b, x.*, "
-			+ "(SELECT COUNT(DISTINCT t.trip_num) FROM diff f JOIN diff_step y ON y.diff_id = f.id JOIN step t ON "
-			+ "t.id = y.step_id WHERE f.run_a = s.run_a AND f.run_b = s.run_b AND f.rules_ver = s.rules_ver) AS changed "
+			+ "a.\"commit\" AS commit_a, b.branch AS branch_b, b.\"commit\" AS commit_b, x.* "
 			+ "FROM assessment s JOIN run a ON a.id = s.run_a JOIN run b ON b.id = s.run_b "
 			+ "JOIN dataset d ON d.id = a.dataset_id LEFT JOIN (SELECT run_a AS xa, run_b AS xb, rules_ver AS xv, "
 			+ "COUNT(*) AS diffs, SUM(weight) AS weight, SUM(type = 'T1') AS t1, SUM(type = 'T2') AS t2, "
 			+ "SUM(type = 'T3') AS t3, COUNT(prob) AS sampled, SUM(prob IS NOT NULL AND verdict IS NOT NULL) AS labelled, "
 			+ "SUM(prob IS NOT NULL AND verdict IS 'GREEN') AS green, SUM(prob IS NOT NULL AND verdict IS 'YELLOW') AS "
-			+ "yellow, SUM(prob IS NOT NULL AND verdict IS 'RED') AS red, MAX(updated) AS marked "
+			+ "yellow, SUM(prob IS NOT NULL AND verdict IS 'RED') AS red, MAX(CASE WHEN carried = 0 THEN updated END) AS marked "
 			+ "FROM diff GROUP BY run_a, run_b, rules_ver) x ON x.xa = s.run_a AND x.xb = s.run_b AND x.xv = s.rules_ver ";
 	private static final String SELECT_DIFF = "SELECT f.*, t.trip_num, t.num, t.in_way, t.out_way, t.node "
 			+ "FROM diff f JOIN step t ON t.id = f.step_id ";
@@ -304,6 +308,16 @@ public class TurnLanesAssessmentRepository {
 			a.segmentsA = Sql.integer(rs, "segments_a");
 			a.segmentsB = Sql.integer(rs, "segments_b");
 		});
+	}
+
+	/** sets the trips with a diff of every assessment: seconds for tens of thousands of diffs */
+	public static final String COUNT_CHANGED = "UPDATE assessment SET changed = (SELECT COUNT(DISTINCT t.trip_num) FROM diff f "
+			+ "JOIN diff_step y ON y.diff_id = f.id JOIN step t ON t.id = y.step_id WHERE f.run_a = assessment.run_a "
+			+ "AND f.run_b = assessment.run_b AND f.rules_ver = assessment.rules_ver)";
+
+	/** the same of one, after its diffs and their steps are stored */
+	public void countChanged(Assessment a) {
+		jdbc.update(COUNT_CHANGED + " WHERE run_a = ? AND run_b = ? AND rules_ver = ?", a.runA, a.runB, a.rulesVer);
 	}
 
 	public void setEstimation(Assessment a, Double estimation) {
@@ -390,11 +404,12 @@ public class TurnLanesAssessmentRepository {
 	/** with their steps */
 	public void insertDiffs(List<Diff> diffs) {
 		jdbc.batchUpdate("INSERT INTO diff(run_a, run_b, rules_ver, step_id, turn_a, lanes_a, mute_a, turn_b, lanes_b, "
-				+ "mute_b, weight, dist, dist_a, dist_b, type, rules, class, prob, verdict, expect, comment, author, "
-				+ "updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", diffs, 500,
+				+ "mute_b, weight, dist, dist_a, dist_b, type, rules, class, prob, verdict, carried, expect, comment, "
+				+ "author, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", diffs, 500,
 				(ps, d) -> Sql.set(ps, d.runA, d.runB, d.rulesVer, d.stepId, d.turnA, d.lanesA, d.muteA, d.turnB,
 						d.lanesB, d.muteB, d.weight, d.dist, d.distA, d.distB, d.type, d.rules, d.leaf, d.prob,
-						d.verdict == null ? null : d.verdict.name(), d.expect, d.comment, d.author, d.updated));
+						d.verdict == null ? null : d.verdict.name(), d.carried, d.expect, d.comment, d.author,
+						d.updated));
 		for (Diff d : diffs) {
 			jdbc.batchUpdate("INSERT INTO diff_step(diff_id, step_id) SELECT id, ? FROM diff WHERE run_a = ? AND run_b = ? "
 					+ "AND step_id = ? AND rules_ver = ?", d.steps, 500, (ps, s) -> Sql.set(ps, s.stepId(), d.runA, d.runB,
@@ -422,8 +437,8 @@ public class TurnLanesAssessmentRepository {
 	}
 
 	public void setLabel(Diff d) {
-		jdbc.update("UPDATE diff SET verdict = ?, expect = ?, dist_a = ?, dist_b = ?, comment = ?, author = ?, "
-				+ "updated = ? WHERE id = ?", d.verdict == null ? null : d.verdict.name(), d.expect, d.distA, d.distB,
-				d.comment, d.author, d.updated, d.id);
+		jdbc.update("UPDATE diff SET verdict = ?, carried = ?, expect = ?, dist_a = ?, dist_b = ?, comment = ?, author = ?, "
+				+ "updated = ? WHERE id = ?", d.verdict == null ? null : d.verdict.name(), d.carried, d.expect, d.distA,
+				d.distB, d.comment, d.author, d.updated, d.id);
 	}
 }

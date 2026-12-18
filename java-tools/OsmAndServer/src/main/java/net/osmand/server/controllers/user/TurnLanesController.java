@@ -36,7 +36,9 @@ import net.osmand.server.api.turnlanes.TurnLanesGenService.ObfTrips;
 import net.osmand.server.api.turnlanes.TurnLanesGenService.TripSteps;
 import net.osmand.server.api.turnlanes.TurnLanesRules;
 import net.osmand.server.api.turnlanes.TurnLanesRunService;
+import net.osmand.server.api.turnlanes.TurnLanesRunService.Collisions;
 import net.osmand.server.api.turnlanes.TurnLanesRunService.RunRequest;
+import net.osmand.server.api.turnlanes.TurnLanesRunService.StepChecks;
 import net.osmand.server.api.turnlanes.TurnLanesRunService.TripResults;
 import net.osmand.server.api.turnlanes.TurnLanesSuspect;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Assessment;
@@ -44,6 +46,7 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Diff;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.LostTrip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.TripRow;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckGroup;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunTrip;
 import net.osmand.tester.GenerateTurnLanesTest;
@@ -239,6 +242,39 @@ public class TurnLanesController {
 	@ResponseBody
 	public void cancelRun(@PathVariable long id) {
 		cancelled(runs.cancel(id), "Run " + id);
+	}
+
+	/** finds the collisions of a run anew, see TurnLanesCollisions */
+	@PostMapping("/runs/{id}/check")
+	@ResponseBody
+	public void checkRun(@PathVariable long id) {
+		runs.check(id);
+	}
+
+	@GetMapping("/runs/{id}/collisions")
+	@ResponseBody
+	public Collisions runCollisions(@PathVariable long id) {
+		return runs.collisions(id);
+	}
+
+	/** data: of the data of the dataset, else of the answers of the run; by place and road out */
+	@GetMapping("/runs/{id}/collisions/groups")
+	@ResponseBody
+	public List<CheckGroup> runCollisionGroups(@PathVariable long id, @RequestParam(defaultValue = "false") boolean data,
+	                                           @RequestParam(required = false) String code,
+	                                           @RequestParam(required = false) String level,
+	                                           @RequestParam(required = false) String stage,
+	                                           @RequestParam(required = false) Boolean leftSide,
+	                                           @RequestParam(defaultValue = "0") int offset,
+	                                           @RequestParam(defaultValue = "500") int limit) {
+		return runs.collisions(id, data, code, level, stage, leftSide, offset, page(limit));
+	}
+
+	/** the collisions at a step: of the run, of the data, and what the model sees there */
+	@GetMapping("/steps/{stepId}/checks")
+	@ResponseBody
+	public StepChecks stepChecks(@PathVariable long stepId, @RequestParam(required = false) Long run) {
+		return runs.checks(run, stepId);
 	}
 
 	@GetMapping("/runs/{id}/trips")
