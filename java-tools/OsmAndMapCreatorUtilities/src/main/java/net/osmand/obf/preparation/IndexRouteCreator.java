@@ -69,8 +69,10 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	private static final String LOW_EMISSION_ZONE = "low_emission_zone";
 	private static final String LIMITED_TRAFFIC_ZONE = "limited_traffic_zone";
-	// access keys of a limited traffic zone that are copied to the roads inside it
-	private static final String[] TRAFFIC_ZONE_ACCESS_KEYS = { "vehicle", "motor_vehicle", "motorcar" };
+	// access keys of a limited traffic zone -> keys written on the roads inside it;
+	// the zone restricts motor traffic, so its "vehicle" goes to "motor_vehicle" and bicycles keep their access
+	private static final String[][] TRAFFIC_ZONE_ACCESS_KEYS = { { "motorcar", "motorcar" },
+			{ "motor_vehicle", "motor_vehicle" }, { "vehicle", "motor_vehicle" } };
 	// only values that close a road: a copied "yes" or "destination" would open footways to cars
 	private static final Set<String> TRAFFIC_ZONE_CLOSING_VALUES = new HashSet<>(Arrays.asList("no", "private", "permit"));
 
@@ -219,8 +221,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		if (LOW_EMISSION_ZONE.equals(e.getTag("boundary"))) {
 			wayTags.put(LOW_EMISSION_ZONE, "true");
 		} else {
-			for (String key : TRAFFIC_ZONE_ACCESS_KEYS) {
-				addTrafficZoneAccess(e, key, wayTags);
+			for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
+				addTrafficZoneAccess(e, keys[0], keys[1], wayTags);
 			}
 		}
 		if (wayTags.isEmpty()) {
@@ -242,7 +244,11 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
-	private static void addTrafficZoneAccess(Entity zone, String key, Map<String, String> wayTags) {
+	private static void addTrafficZoneAccess(Entity zone, String key, String wayKey, Map<String, String> wayTags) {
+		if (!key.equals(wayKey) && (zone.getTag(wayKey) != null || zone.getTag(wayKey + ":conditional") != null)) {
+			// the zone's own more specific key decides
+			return;
+		}
 		String value = zone.getTag(key);
 		String conditional = zone.getTag(key + ":conditional");
 		if (conditional != null) {
@@ -254,10 +260,10 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				}
 			}
 			// the router reads conditional values as they are, and it knows "private", not "permit"
-			wayTags.put(key + ":conditional", conditional.replaceAll("(^|;)(\\s*)permit(\\s*@)", "$1$2private$3"));
+			wayTags.put(wayKey + ":conditional", conditional.replaceAll("(^|;)(\\s*)permit(\\s*@)", "$1$2private$3"));
 		}
 		if (value != null && TRAFFIC_ZONE_CLOSING_VALUES.contains(value)) {
-			wayTags.put(key, value);
+			wayTags.put(wayKey, value);
 		}
 	}
 
@@ -287,6 +293,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 		List<TrafficZone> zones = trafficZones.queryInBox(flipBbox(bbox), new ArrayList<>(0));
 		boolean copied = false;
+		// the road's own access tags for motor traffic win over the zone
+		boolean ownMotorAccess = hasOwnMotorAccess(tags);
 		for (TrafficZone zone : zones) {
 			// a road belongs to a zone when most of its nodes are inside, not one end that touches the border
 			int inside = 0;
@@ -299,9 +307,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				continue;
 			}
 			for (Entry<String, String> t : zone.wayTags.entrySet()) {
-				String baseKey = t.getKey().replace(":conditional", "");
-				// the road's own access tags win over the zone
-				if (!tags.containsKey(baseKey) && !tags.containsKey(baseKey + ":conditional")) {
+				if ((t.getKey().equals(LOW_EMISSION_ZONE) || !ownMotorAccess) && !tags.containsKey(t.getKey())) {
 					if (!copied) {
 						tags = new LinkedHashMap<String, String>(tags);
 						copied = true;
@@ -311,6 +317,15 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			}
 		}
 		return tags;
+	}
+
+	private static boolean hasOwnMotorAccess(Map<String, String> tags) {
+		for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
+			if (tags.containsKey(keys[0]) || tags.containsKey(keys[0] + ":conditional")) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public void iterateMainEntity(Entity es, OsmDbAccessorContext ctx) throws SQLException {
