@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class TileMemoryCache<T extends TileCacheProvider> {
+public class TileMemoryCache<T extends TileCacheProvider & Comparable<T>> {
 	private final Map<String, T> cacheMap = new ConcurrentHashMap<>();
 	private final Map<String, Object> lockMap = new ConcurrentHashMap<>();
 	private final AtomicInteger cacheTouch = new AtomicInteger(0);
@@ -49,7 +49,8 @@ public class TileMemoryCache<T extends TileCacheProvider> {
 		// so with atomic only 1 thread will get % X == 0
 		if (version % MAX_RUNTIME_IMAGE_CACHE_SIZE == 0 && version > 0) {
 			cacheTouch.set(0);
-			SortedSet<T> sortedCache = Collections.synchronizedSortedSet(new TreeSet<>(cacheMap.values()));
+			List<T> sortedCache = new ArrayList<>(cacheMap.values());
+			Collections.sort(sortedCache);
 			List<T> imageTiles = new ArrayList<>();
 			for (T tile : sortedCache) {
 				if (tile.getTile() != null) {
