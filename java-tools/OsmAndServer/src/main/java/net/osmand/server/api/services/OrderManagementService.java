@@ -60,6 +60,7 @@ public class OrderManagementService {
 	private final Gson gson = new Gson();
 
 	public List<AdminService.Purchase> searchPurchases(String q, int limit) {
+		String purchaseToken = q;
 		q = q
 				.replace("\\", "\\\\")
 				.replace("_",  "\\_")
@@ -71,7 +72,6 @@ public class OrderManagementService {
 		String email = q + "%";
 		String order = q + "%";
 		String sku = "%" + q + "%";
-		String purchaseToken = q;
 		
 
 		String sql =
