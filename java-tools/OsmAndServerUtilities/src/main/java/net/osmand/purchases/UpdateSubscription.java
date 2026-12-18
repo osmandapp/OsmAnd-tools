@@ -740,7 +740,7 @@ public class UpdateSubscription {
 		return subscription;
 	}
 
-	private String simplifyOrderId(String orderId) {
+	public static String simplifyOrderId(String orderId) {
 		int i = orderId.indexOf("..");
 		if (i >= 0) {
 			return orderId.substring(0, i);
