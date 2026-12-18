@@ -58,6 +58,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.gson.Gson;
@@ -93,6 +96,9 @@ public class UserdataService {
 	@Lazy
 	@Autowired
 	ShareFileService shareFileService;
+
+	@Autowired
+	NfcFileNameService nfcFileNameService;
 
 	@Lazy
 	@Autowired
@@ -148,6 +154,7 @@ public class UserdataService {
 
     public static final String ERROR_MESSAGE_FILE_IS_NOT_AVAILABLE = "File is not available";
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
+    public static final String BRAND_DEVICE_APPLE = "Apple";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
     private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
@@ -186,6 +193,8 @@ public class UserdataService {
     public static final Set<String> FREE_TYPES = Set.of(FILE_TYPE_FAVOURITES, FILE_TYPE_GLOBAL, FILE_TYPE_PROFILE, FILE_TYPE_OSM_EDITS, FILE_TYPE_OSM_NOTES);
     public static final String EMPTY_FILE_NAME = "__folder__.info";
     public static final String INFO_EXT = ".info";
+    public static final String INFO_FILE_FIELD = "file";
+    private static final ObjectMapper INFO_MAPPER = new ObjectMapper();
 
 	public static final String FILE_NOT_FOUND = "File not found";
 	public static final String FILE_WAS_DELETED = "File was deleted";
@@ -350,8 +359,7 @@ public class UserdataService {
         res.userid = userId;
         Set<String> fileIds = new TreeSet<>();
         for (UserFileNoData sf : files) {
-            String fileId = sf.type + "____" + sf.name;
-	        boolean isNewestFile = fileIds.add(fileId);
+	        boolean isNewestFile = fileIds.add(getFileId(sf));
 
 	        if (sf.filesize >= 0) {
 		        res.totalFileVersions++;
@@ -407,19 +415,19 @@ public class UserdataService {
         }
     }
 
-    public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, String type, Long clienttime) throws IOException {
-		return uploadMultipartFile(file, dev, name, type, clienttime, null);
+	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime, HttpSession session) throws IOException {
+		return uploadMultipartFile(file, dev, name, type, clienttime, session, false);
 	}
 
 	public ResponseEntity<String> uploadMultipartFile(MultipartFile file, CloudUserDevicesRepository.CloudUserDevice dev,
-			String name, String type, Long clienttime, HttpSession session) throws IOException {
+			String name, String type, Long clienttime, HttpSession session, boolean normalizeName) throws IOException {
 		if (cloudMapFilesService.isDeletedMapFile(name, type)) {
 			return cloudMapFilesService.handleDeletedMapUpload(name, type, clienttime, dev);
 		}
 		try (InternalZipFile zipfile = getUploadZipFile(file, name, type, session)) {
 			validateUserForUpload(dev, type, zipfile.getSize());
-			return uploadFile(zipfile, dev, name, type, clienttime);
+			return uploadFile(zipfile, dev, name, type, clienttime, normalizeName);
 		} catch (OsmAndPublicApiException e) {
 			LOG.warn(String.format("Upload rejected for user %d, file %s/%s: %s", dev.userid, type, name, e.getMessage()));
 			throw e;
@@ -471,6 +479,23 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
+		return uploadFile(zipfile, dev, name, type, clienttime, false);
+	}
+
+	ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime, boolean normalizeName) throws IOException {
+		CloudUserFilesRepository.UserFile usf = storeFile(zipfile, dev, name, type, clienttime, normalizeName);
+		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+	}
+
+	private CloudUserFilesRepository.UserFile storeFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime, boolean normalizeName) throws IOException {
+		return nfcFileNameService.upload(dev, normalizeName, name, type, zipfile,
+				(fileName, content) -> saveNewFile(content, dev, fileName, type, clienttime));
+	}
+
+	private CloudUserFilesRepository.UserFile saveNewFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime) throws IOException {
 		CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
 		usf.name = name;
 		usf.type = type;
@@ -488,7 +513,16 @@ public class UserdataService {
 			usf.data = zipfile.getBytes();
 		}
 		filesRepository.saveAndFlush(usf);
-		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+		return usf;
+	}
+
+	public static byte[] writeInfoJson(JsonNode json) throws JsonProcessingException {
+		return INFO_MAPPER.writeValueAsString(json).replace("/", "\\/").getBytes(StandardCharsets.UTF_8);
+	}
+
+	// cloud name of the gpx the info file belongs to, folder included: "Folder/Track.gpx.info" -> "Folder/Track.gpx"
+	public static String removeInfoExt(String name) {
+		return name.endsWith(INFO_EXT) ? name.substring(0, name.length() - INFO_EXT.length()) : name;
 	}
 
 
@@ -558,6 +592,14 @@ public class UserdataService {
         }
         fl.storagename = bounded;
         filesRepository.save(fl);
+    }
+
+    public static boolean hasContent(UserFile file) {
+        return file.filesize != null && file.filesize >= 0;
+    }
+
+    public static String getFileId(UserFileNoData file) {
+        return file.type + "____" + file.name;
     }
 
     public synchronized void updateSecureEmailToken(CloudUser user) {
@@ -856,7 +898,6 @@ public class UserdataService {
         if (prevFile == null || prevFile.zipfilesize <= 0) {
             return ResponseEntity.badRequest().body("Previous version of file not found");
         }
-        CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
         try (InternalZipFile zipFile = getZipFile(prevFile, prevFile.name)) {
             if (zipFile == null) {
                 return ResponseEntity.badRequest().body("Error restore file");
@@ -866,26 +907,15 @@ public class UserdataService {
             } catch (OsmAndPublicApiException e) {
                 return ResponseEntity.badRequest().body(e.getMessage());
             }
-            usf.name = prevFile.name;
-            usf.type = type;
-            usf.updatetime = new Date();
-            usf.clienttime = prevFile.clienttime;
-            usf.userid = dev.userid;
-            usf.deviceid = dev.id;
-            usf.filesize = zipFile.getContentSize();
-            usf.zipfilesize = zipFile.getSize();
-            usf.storagename = computeStorageName(usf.type, usf.name, usf.updatetime);
-            usf.storage = storageService.save(userFolder(usf), storageFileName(usf), zipFile);
-            if (storageService.storeLocally()) {
-                usf.data = zipFile.getBytes();
-            }
-            filesRepository.saveAndFlush(usf);
+            Long clienttime = prevFile.clienttime == null ? null : prevFile.clienttime.getTime();
+            CloudUserFilesRepository.UserFile usf = storeFile(zipFile, dev, prevFile.name, type, clienttime, false);
             return ResponseEntity.ok(gson.toJson(new UserFileNoData(usf)));
         }
     }
     
     public boolean checkIfRestoredVersionExists(String name, String type, Long updatetime, CloudUserDevicesRepository.CloudUserDevice dev) {
-        UserFile file = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeGreaterThanOrderByUpdatetimeDesc(dev.userid, name, type, new Date(updatetime));
+        UserFile file = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeGreaterThanOrderByUpdatetimeDesc(dev.userid,
+                nfcFileNameService.getStoredName(dev.userid, name, type), type, new Date(updatetime));
         return file != null;
     }
     
@@ -970,7 +1000,7 @@ public class UserdataService {
 		if (name.contains("/../")) {
 			return null; // just ../ or /.. is valid
 		}
-        name = sanitizeDecode(name);
+        name = nfcFileNameService.getStoredName(dev.userid, sanitizeDecode(name), type);
         if (updatetime != null) {
             return filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(dev.userid, name, type,
                     new Date(updatetime));
@@ -983,8 +1013,8 @@ public class UserdataService {
         if (dev == null) {
             return null;
         }
-        return filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeLessThanOrderByUpdatetimeDesc(dev.userid, name, type,
-                new Date(updatetime));
+        return filesRepository.findTopByUseridAndNameAndTypeAndUpdatetimeLessThanOrderByUpdatetimeDesc(dev.userid,
+                nfcFileNameService.getStoredName(dev.userid, name, type), type, new Date(updatetime));
     }
     
     public InputStream getInputStream(CloudUserFilesRepository.UserFile userFile) {
@@ -1011,7 +1041,41 @@ public class UserdataService {
 	}
 
 	@Transactional
-    public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
+    public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev,
+                           boolean normalizeName) {
+        nfcFileNameService.lockNames(dev.userid, name);
+        String mergeTarget = nfcFileNameService.getLiveFormToMergeInto(dev, normalizeName, name, type);
+        if (mergeTarget != null) {
+            // old iOS takes a file as deleted when any form is, so the dropped form joins the other one
+            for (UserFile v : filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(dev.userid, name, type)) {
+                renameKeepingStorageKey(v, mergeTarget);
+            }
+            shareFileService.renameShareFile(name, mergeTarget, dev.userid);
+            return;
+        }
+        for (String fileName : nfcFileNameService.getNamesToDelete(dev, normalizeName, name, type)) {
+            saveDeletionMarker(fileName, type, deviceId, clienttime, dev);
+        }
+    }
+
+	/** The storage key is built from the name, so the old key is saved before the rename. */
+	public void renameKeepingStorageKey(UserFile v, String newName) {
+		if (hasContent(v) && Algorithms.isEmpty(v.storagename)) {
+			v.storagename = storageFileName(v);
+		}
+		v.name = newName;
+		filesRepository.save(v);
+	}
+
+	@Transactional
+    public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
+        nfcFileNameService.lockNames(dev.userid, oldName);
+        for (String fileName : nfcFileNameService.getNamesToDeleteOnRename(dev.userid, oldName, newName, type)) {
+            saveDeletionMarker(fileName, type, null, null, dev);
+        }
+    }
+
+    private void saveDeletionMarker(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
         CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
         usf.name = name;
         usf.type = type;
@@ -1025,15 +1089,15 @@ public class UserdataService {
             usf.clienttime = new Date(clienttime);
         }
         filesRepository.saveAndFlush(usf);
-		shareFileService.deleteShareFile(name, dev.userid);
+		shareFileService.deleteShareFile(usf.name, dev.userid);
     }
 
     //delete entry from database!
     public ResponseEntity<String> deleteFileVersion(Long updatetime, int userid, String fileName, String fileType, UserFile file) {
         UserFile userFile = file;
         if (updatetime != null && userFile == null) {
-            userFile = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(userid, fileName, fileType,
-                    new Date(updatetime));
+            userFile = filesRepository.findTopByUseridAndNameAndTypeAndUpdatetime(userid,
+                    nfcFileNameService.getStoredName(userid, fileName, fileType), fileType, new Date(updatetime));
         }
         if (userFile == null) {
             throw new OsmAndPublicApiException(UserdataService.ERROR_CODE_FILE_NOT_AVAILABLE, ERROR_MESSAGE_FILE_IS_NOT_AVAILABLE);
@@ -1077,8 +1141,9 @@ public class UserdataService {
 	}
 
 	private FileVersionsForDeletion prepareVersionsForDeletion(int userid, String fileName, String fileType) {
+		String storedName = nfcFileNameService.getStoredName(userid, fileName, fileType);
 		List<UserFile> primaryVersions = filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(
-				userid, fileName, fileType);
+				userid, storedName, fileType);
 		Map<Long, UserFile> allVersions = new LinkedHashMap<>();
 		for (UserFile file : primaryVersions) {
 			allVersions.put(file.id, file);
@@ -1086,7 +1151,7 @@ public class UserdataService {
 		// GPX analysis is stored as a separate companion file and must not survive the source GPX.
 		if (FILE_TYPE_GPX.equals(fileType) && !fileName.endsWith(INFO_EXT)) {
 			List<UserFile> infoVersions = filesRepository.findAllByUseridAndNameAndTypeOrderByUpdatetimeDesc(
-					userid, fileName + INFO_EXT, fileType);
+					userid, nfcFileNameService.getStoredName(userid, fileName + INFO_EXT, fileType), fileType);
 			for (UserFile file : infoVersions) {
 				allVersions.put(file.id, file);
 			}
@@ -1217,7 +1282,7 @@ public class UserdataService {
 
     @Transactional
     public ResponseEntity<String> renameFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev, boolean saveCopy) throws IOException {
-        CloudUserFilesRepository.UserFile file = getLastFileVersion(dev.userid, oldName, type);
+        CloudUserFilesRepository.UserFile file = nfcFileNameService.getNewestLiveVersion(dev.userid, oldName, type);
         if (file != null) {
             try (InternalZipFile zipFile = getZipFile(file, newName)) {
                 if (zipFile != null) {
@@ -1231,7 +1296,7 @@ public class UserdataService {
                     if (res.getStatusCode().is2xxSuccessful()) {
                         if (!saveCopy) {
                             //delete file with old name
-                            deleteFile(oldName, type, null, null, dev);
+                            deleteRenamedFile(oldName, newName, type, dev);
                         }
                         return ok();
                     }
@@ -1277,7 +1342,7 @@ public class UserdataService {
         Iterable<UserFile> files = filesRepository.findLatestFilesByFolderName(dev.userid, folderName + "/", type);
         for (UserFile file : files) {
             if (file.filesize != -1) {
-                deleteFile(file.name, type, null, null, dev);
+                deleteFile(file.name, type, null, null, dev, false);
             }
         }
         return ok();
@@ -1288,7 +1353,7 @@ public class UserdataService {
     }
 
     public UserFile getLastFileVersion(int id, String fileName, String fileType) {
-        return filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(id, fileName, fileType);
+        return filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(id, nfcFileNameService.getStoredName(id, fileName, fileType), fileType);
     }
 
 	public void updateFileSize(UserFileNoData ufnd) {
@@ -1376,7 +1441,7 @@ public class UserdataService {
             JSONArray itemsJson = new JSONArray();
 			zs = new ZipOutputStream(new FileOutputStream(tmpFile));
 			for (CloudUserFilesRepository.UserFileNoData sf : files) {
-				String fileId = sf.type + "____" + sf.name;
+				String fileId = getFileId(sf);
                 if (shouldSkipFile(filterTypes, sf, null)) {
                     continue;
                 }
