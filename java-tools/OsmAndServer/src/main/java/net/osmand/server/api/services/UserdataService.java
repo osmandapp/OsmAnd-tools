@@ -790,38 +790,14 @@ public class UserdataService {
 
 			// Simplify GPX file, add extensions
 			if ((simplified || !gpxExtensions.isEmpty()) && "GPX".equalsIgnoreCase(type) && bin != null) {
-				InputStream sourceStream = gzin ? new GZIPInputStream(bin) : bin;
-				GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(Okio.source(sourceStream));
-				boolean written = false;
-				if (gpxFile.getError() == null) {
-					GpxFile resultGpx = simplified ? gpxService.createSimplifiedGpxFile(gpxFile) : gpxFile;
-					resultGpx.getExtensionsToWrite().putAll(gpxExtensions);
-					resultGpx.setPath(userFile.name);
-					File tmpGpx = File.createTempFile("download_", ".gpx");
-					Exception exception = GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), resultGpx);
-					if (exception == null) {
-						if (fileToDelete != null) {
-							try {
-								Files.delete(fileToDelete.toPath());
-							} catch (IOException e) {
-								LOG.warn("Could not delete temp file: " + fileToDelete.getAbsolutePath(), e);
-							}
-						}
-						fileToDelete = tmpGpx;
-						bin.close();
-						bin = new FileInputStream(tmpGpx);
-						gzin = false;
-						written = true;
-					} else {
-						try {
-							Files.delete(tmpGpx.toPath());
-						} catch (IOException e) {
-							LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath(), e);
-						}
-					}
-				}
-				if (!written) {
-					bin.close();
+				InputStream gpxStream = gzin ? new GZIPInputStream(bin) : bin;
+				File downloadGpx = writeDownloadGpx(gpxStream, userFile.name, simplified, gpxExtensions);
+				bin.close();
+				if (downloadGpx != null) {
+					fileToDelete = downloadGpx;
+					bin = new FileInputStream(downloadGpx);
+					gzin = false;
+				} else {
 					bin = getInputStream(dev, userFile);
 				}
 			}
@@ -859,7 +835,29 @@ public class UserdataService {
 			}
 		}
     }
-    
+
+	@Nullable
+	private File writeDownloadGpx(InputStream gpxStream, String fileName, boolean simplified,
+	                              Map<String, String> gpxExtensions) throws IOException {
+		GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(Okio.source(gpxStream));
+		if (gpxFile.getError() != null) {
+			return null;
+		}
+		GpxFile downloadGpx = simplified ? gpxService.createSimplifiedGpxFile(gpxFile) : gpxFile;
+		downloadGpx.getExtensionsToWrite().putAll(gpxExtensions);
+		downloadGpx.setPath(fileName);
+		File tmpGpx = File.createTempFile("download_", ".gpx");
+		if (GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), downloadGpx) == null) {
+			return tmpGpx;
+		}
+		try {
+			Files.delete(tmpGpx.toPath());
+		} catch (IOException e) {
+			LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath(), e);
+		}
+		return null;
+	}
+
     public ResponseEntity<String> restoreFile(String name, String type, Long updatetime, CloudUserDevicesRepository.CloudUserDevice dev) throws IOException {
         CloudUserFilesRepository.UserFile userFile = getUserFile(name, type, updatetime, dev);
         if (userFile == null) {
