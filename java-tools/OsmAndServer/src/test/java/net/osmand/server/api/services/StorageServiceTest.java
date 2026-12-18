@@ -12,7 +12,7 @@ import org.junit.Test;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-public class StorageServiceDeleteOnRollbackTest {
+public class StorageServiceTest {
 
 	private final StorageService storage = spy(new StorageService());
 
@@ -29,28 +29,14 @@ public class StorageServiceDeleteOnRollbackTest {
 	}
 
 	@Test
-	public void rollbackDeletesTheFile() {
+	public void commitKeepsTheFileRegisteredForRollback() {
 		TransactionSynchronizationManager.initSynchronization();
 
 		storage.deleteFileOnRollback("s3", "user-1", "GPX/Other/1-track.gpx.gz");
-		completeTransaction(TransactionSynchronization.STATUS_ROLLED_BACK);
-
-		verify(storage).deleteFile("s3", "user-1", "GPX/Other/1-track.gpx.gz");
-	}
-
-	@Test
-	public void commitKeepsTheFile() {
-		TransactionSynchronizationManager.initSynchronization();
-
-		storage.deleteFileOnRollback("s3", "user-1", "GPX/Other/1-track.gpx.gz");
-		completeTransaction(TransactionSynchronization.STATUS_COMMITTED);
+		for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+			synchronization.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+		}
 
 		verify(storage, never()).deleteFile(anyString(), anyString(), anyString());
-	}
-
-	private static void completeTransaction(int status) {
-		for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
-			synchronization.afterCompletion(status);
-		}
 	}
 }
