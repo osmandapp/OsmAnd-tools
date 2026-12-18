@@ -754,6 +754,11 @@ public class UserdataService {
 
     public void getFile(CloudUserFilesRepository.UserFile userFile, HttpServletResponse response, HttpServletRequest request, String name, String type,
                         CloudUserDevicesRepository.CloudUserDevice dev, boolean simplified) throws IOException {
+        getFile(userFile, response, request, name, type, dev, simplified, Collections.emptyMap());
+    }
+
+    public void getFile(CloudUserFilesRepository.UserFile userFile, HttpServletResponse response, HttpServletRequest request, String name, String type,
+                        CloudUserDevicesRepository.CloudUserDevice dev, boolean simplified, Map<String, String> gpxExtensions) throws IOException {
         cloudMapFilesService.validateDownload(name, type);
         InputStream bin = null;
         File fileToDelete = null;
@@ -783,14 +788,17 @@ public class UserdataService {
 				bin = getInputStream(dev, userFile);
 			}
 
-			// Simplify GPX file
-			if (simplified && "GPX".equalsIgnoreCase(type) && bin != null) {
+			// Simplify GPX file, add extensions
+			if ((simplified || !gpxExtensions.isEmpty()) && "GPX".equalsIgnoreCase(type) && bin != null) {
 				InputStream sourceStream = gzin ? new GZIPInputStream(bin) : bin;
 				GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(Okio.source(sourceStream));
+				boolean written = false;
 				if (gpxFile.getError() == null) {
-					GpxFile simplifiedGpx = gpxService.createSimplifiedGpxFile(gpxFile);
-					File tmpGpx = File.createTempFile("simplified_", ".gpx");
-					Exception exception = GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), simplifiedGpx);
+					GpxFile resultGpx = simplified ? gpxService.createSimplifiedGpxFile(gpxFile) : gpxFile;
+					resultGpx.getExtensionsToWrite().putAll(gpxExtensions);
+					resultGpx.setPath(userFile.name);
+					File tmpGpx = File.createTempFile("download_", ".gpx");
+					Exception exception = GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), resultGpx);
 					if (exception == null) {
 						if (fileToDelete != null) {
 							try {
@@ -803,7 +811,14 @@ public class UserdataService {
 						bin.close();
 						bin = new FileInputStream(tmpGpx);
 						gzin = false;
+						written = true;
+					} else if (!tmpGpx.delete()) {
+						LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath());
 					}
+				}
+				if (!written) {
+					bin.close();
+					bin = getInputStream(dev, userFile);
 				}
 			}
 
