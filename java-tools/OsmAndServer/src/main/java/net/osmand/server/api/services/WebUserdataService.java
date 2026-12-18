@@ -6,6 +6,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpSession;
 import jakarta.transaction.Transactional;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
@@ -20,6 +21,7 @@ import net.osmand.shared.gpx.GpxUtilities;
 import net.osmand.shared.gpx.primitives.Metadata;
 import net.osmand.shared.gpx.primitives.WptPt;
 import net.osmand.shared.io.KFile;
+import net.osmand.util.Algorithms;
 import okio.Buffer;
 import okio.Source;
 import org.apache.commons.logging.Log;
@@ -70,6 +72,12 @@ public class WebUserdataService {
 	public static final String TIME = "time";
 	public static final String ACTIVITY_TYPE = "activity";
 	public static final String INFO_DATA_JSON = "data";
+	private static final List<String> INFO_APPEARANCE_TAGS = List.of(GpxUtilities.COLOR_NAME_EXTENSION,
+			GpxUtilities.LINE_WIDTH_EXTENSION, WebGpxParser.GPX_EXT_SHOW_ARROWS, "line_style",
+			WebGpxParser.GPX_EXT_SHOW_START_FINISH, "split_type", "split_interval", "coloring_type", "color_palette",
+			"line_3d_visualization_by_type", "line_3d_visualization_wall_color_type",
+			"line_3d_visualization_position_type", "vertical_exaggeration_scale", "elevation_meters");
+	private static final String UNSET_INFO_COLOR = "#00000000";
 	private static final String FAV_POINT_GROUPS = "pointGroups";
 	public static final String ANALYSIS = "analysis";
 	public static final String ANALYSIS_ADDITIONAL = "analysisAdditional";
@@ -377,6 +385,49 @@ public class WebUserdataService {
 			}
 		}
 		return response;
+	}
+
+	@Nullable
+	public JsonObject getInfoData(CloudUserDevicesRepository.CloudUserDevice dev, String gpxName) {
+		CloudUserFilesRepository.UserFile infoFile = userdataService.getLastFileVersion(dev.userid, gpxName + INFO_FILE_EXT, FILE_TYPE_GPX);
+		if (infoFile == null || infoFile.filesize == -1) {
+			return null;
+		}
+		JsonElement data = detailsInfoPresent(infoFile.details, infoFile.updatetime.getTime())
+				? infoFile.details.get(INFO_DATA_JSON)
+				: getInfoDetails(userdataService.getInputStream(dev, infoFile), infoFile);
+		return data != null && data.isJsonObject() ? data.getAsJsonObject() : null;
+	}
+
+	public Map<String, String> getInfoAppearance(@Nullable JsonObject info) {
+		Map<String, String> appearance = new LinkedHashMap<>();
+		if (info == null || isUnsetInfoAppearance(info)) {
+			return appearance;
+		}
+		for (String tag : INFO_APPEARANCE_TAGS) {
+			String value = getInfoValue(info, tag);
+			if (!Algorithms.isEmpty(value) && !UNSET_INFO_COLOR.equals(value)) {
+				appearance.put(tag, value);
+			}
+		}
+		return appearance;
+	}
+
+	private boolean isUnsetInfoAppearance(JsonObject info) {
+		return "".equals(getInfoValue(info, GpxUtilities.LINE_WIDTH_EXTENSION))
+				&& UNSET_INFO_COLOR.equals(getInfoValue(info, GpxUtilities.COLOR_NAME_EXTENSION));
+	}
+
+	@Nullable
+	private String getInfoValue(JsonObject info, String tag) {
+		JsonElement value = info.get(tag);
+		if (value == null || !value.isJsonPrimitive()) {
+			return null;
+		}
+		if (GpxUtilities.COLOR_NAME_EXTENSION.equals(tag) && value.getAsJsonPrimitive().isNumber()) {
+			return Algorithms.colorToString(value.getAsInt());
+		}
+		return value.getAsString();
 	}
 
 	public JsonElement getInfoDetails(InputStream inputStream, CloudUserFilesRepository.UserFile uf) {

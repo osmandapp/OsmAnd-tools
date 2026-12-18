@@ -200,13 +200,14 @@ public class SmartFolderService {
 	}
 
 	private void setAppearanceFromJson(GpxFile gpxFile, JsonObject details) {
-		JsonElement color = details.get(COLOR_NAME_EXTENSION);
+		Map<String, String> appearance = webUserdataService.getInfoAppearance(details);
+		String color = appearance.get(COLOR_NAME_EXTENSION);
 		if (color != null) {
-			gpxFile.setColor(color.getAsString());
+			gpxFile.setColor(color);
 		}
-		JsonElement width = details.get(LINE_WIDTH_EXTENSION);
+		String width = appearance.get(LINE_WIDTH_EXTENSION);
 		if (width != null) {
-			gpxFile.setWidth(width.getAsString());
+			gpxFile.setWidth(width);
 		}
 	}
 
