@@ -1,0 +1,73 @@
+package net.osmand.server.api.services;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+
+import java.util.Date;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
+
+import com.google.gson.JsonObject;
+
+import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
+import net.osmand.server.api.repo.CloudUserFilesRepository;
+import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
+
+public class UserdataServiceTest {
+
+	private static final long SOURCE_TIME = 1_700_000_000_000L;
+
+	private final CloudUserFilesRepository filesRepository = mock(CloudUserFilesRepository.class);
+	private final StorageService storageService = mock(StorageService.class);
+	private final UserdataService service = new UserdataService();
+	private final CloudUserDevice dev = new CloudUserDevice();
+
+	@Before
+	public void setUp() {
+		service.filesRepository = filesRepository;
+		service.storageService = storageService;
+		dev.id = 3;
+		dev.userid = 1;
+	}
+
+	@Test
+	public void saveFileAsKeepsAnalysisAndCopiesStoredFile() {
+		UserFile file = new UserFile();
+		file.userid = 1;
+		file.deviceid = 2;
+		file.type = "GPX";
+		file.name = "Folder/track.gpx";
+		file.updatetime = new Date(SOURCE_TIME);
+		file.filesize = 700L;
+		file.zipfilesize = 300L;
+		file.storage = "s3";
+		file.details = new JsonObject();
+		file.details.addProperty("share", true);
+		file.shortlinktiles = new String[] {"abc"};
+
+		service.saveFileAs(file, dev, "Other/track.gpx", false);
+
+		ArgumentCaptor<UserFile> saved = ArgumentCaptor.forClass(UserFile.class);
+		verify(filesRepository).saveAndFlush(saved.capture());
+		UserFile copy = saved.getValue();
+		assertEquals(file.details, copy.details);
+		assertNotSame(file.details, copy.details);
+		assertArrayEquals(file.shortlinktiles, copy.shortlinktiles);
+		assertEquals("Other/track.gpx", copy.name);
+		assertEquals("s3", copy.storage);
+		assertEquals(file.filesize, copy.filesize);
+		assertEquals(file.zipfilesize, copy.zipfilesize);
+		assertEquals(dev.id, copy.deviceid);
+		String copyKey = "GPX/Other/" + copy.updatetime.getTime() + "-track.gpx.gz";
+		InOrder order = inOrder(storageService);
+		order.verify(storageService).deleteFileOnRollback("s3", "user-1", copyKey);
+		order.verify(storageService).copyFile("s3", "user-1", "GPX/Folder/" + SOURCE_TIME + "-track.gpx.gz", copyKey);
+	}
+}

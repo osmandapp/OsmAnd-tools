@@ -59,6 +59,7 @@ public class ShareFileService {
 
 	public static final String PRIVATE_SHARE_TYPE = "private";
 	public static final String PUBLIC_SHARE_TYPE = "public";
+	public static final String SHARE_EXISTS_ERROR = "A shared file with this name already exists!";
 
 	@Transactional
 	public UUID generateSharedCode(CloudUserFilesRepository.UserFile userFile, boolean publicAccess) {
@@ -91,7 +92,7 @@ public class ShareFileService {
 		}
 		ShareFileRepository.ShareFile shareFile = new ShareFileRepository.ShareFile();
 
-		String name = userFile.name.substring(userFile.name.lastIndexOf("/") + 1);
+		String name = getShareName(userFile.name);
 
 		shareFile.uuid = (uniqueCode);
 		shareFile.shareKey = UUID.randomUUID();
@@ -157,6 +158,35 @@ public class ShareFileService {
 			return true;
 		}
 		return false;
+	}
+
+	public void renameShareFile(String name, String newName, String type, int userid) {
+		ShareFileRepository.ShareFile target = shareFileRepository.findByOwneridAndFilepath(userid, newName);
+		if (target != null && type.equals(target.type)) {
+			shareFileRepository.delete(target);
+			shareFileRepository.flush(); // (ownerid, filepath) is unique, and Hibernate runs deletes after updates
+		}
+		ShareFileRepository.ShareFile shareFile = shareFileRepository.findByOwneridAndFilepath(userid, name);
+		if (shareFile == null || !type.equals(shareFile.type)) {
+			return;
+		}
+		shareFile.filepath = newName;
+		shareFile.name = getShareName(newName);
+		shareFileRepository.saveAndFlush(shareFile);
+	}
+
+	public boolean isShareMoveBlocked(String name, String newName, String type, int userid) {
+		ShareFileRepository.ShareFile target = shareFileRepository.findByOwneridAndFilepath(userid, newName);
+		if (target == null || type.equals(target.type)) {
+			return false;
+		}
+		ShareFileRepository.ShareFile source = shareFileRepository.findByOwneridAndFilepath(userid, name);
+
+		return source != null && type.equals(source.type);
+	}
+
+	private static String getShareName(String filepath) {
+		return filepath.substring(filepath.lastIndexOf("/") + 1);
 	}
 
 	public void deleteAllShareFiles(int userid) {
