@@ -202,6 +202,12 @@ public class TurnLanesController {
 			m.put("dailyError", String.valueOf(e.getMessage()));
 		}
 		m.put("cached", builds.cached());
+		// how to make a local build, for the page to tell
+		try {
+			m.put("localScript", builds.localBuildScript().getAbsolutePath());
+		} catch (IOException e) {
+			m.put("localScriptError", String.valueOf(e.getMessage()));
+		}
 		return m;
 	}
 

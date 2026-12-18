@@ -56,6 +56,9 @@ public class TurnLanesBuilds {
 	/** the runner's class file and the logs, in the cache */
 	private static final String RUNNER = "runner";
 	private static final String INFO = "build.json";
+	/** makes a local build of an android branch, see {@link #localBuildScript()} */
+	private static final String LOCAL_SCRIPT = "make_local_build.sh";
+	private static final String LOCAL_SCRIPT_RESOURCE = "/turnlanes/" + LOCAL_SCRIPT;
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 	private static final long INDEX_TTL = 60 * 60 * 1000L;
 
@@ -83,6 +86,10 @@ public class TurnLanesBuilds {
 
 	@Value("${osmand.turn-lanes.location:${osmand.files.location}/turn-lanes}")
 	private String location;
+
+	/** the folder with the android, resources and tools checkouts, for the local build script */
+	@Value("${osmand.files.location}")
+	private String filesLocation;
 
 	/** how many downloaded builds to keep; the least recently used go first */
 	@Value("${osmand.turn-lanes.builds-kept:5}")
@@ -161,6 +168,31 @@ public class TurnLanesBuilds {
 
 	private File cacheDir() {
 		return new File(location, CACHE);
+	}
+
+	/**
+	 * The script that makes a local build of an android branch, in the turn-lanes folder: written when it is not
+	 * there or differs from the server's (the server may have been rebuilt since).
+	 */
+	public File localBuildScript() throws IOException {
+		String text;
+		try (InputStream in = TurnLanesBuilds.class.getResourceAsStream(LOCAL_SCRIPT_RESOURCE)) {
+			if (in == null) {
+				throw new IOException("No " + LOCAL_SCRIPT_RESOURCE + " on the server's classpath");
+			}
+			text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+		String root = new File(filesLocation).getCanonicalPath();
+		text = text.replace("@OSMAND_ROOT@", root);
+		File script = new File(location, LOCAL_SCRIPT);
+		if (!script.exists() || !Files.readString(script.toPath(), StandardCharsets.UTF_8).equals(text)) {
+			Files.createDirectories(script.getParentFile().toPath());
+			Files.writeString(script.toPath(), text, StandardCharsets.UTF_8);
+		}
+		if (!script.canExecute() && !script.setExecutable(true)) {
+			throw new IOException("Cannot make " + script + " executable");
+		}
+		return script;
 	}
 
 	private Cached readInfo(File dir) {
