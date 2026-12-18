@@ -840,7 +840,7 @@ public class IndexCreator {
 					}
 					if (settings.indexRouting) {
 						indexRouteCreator.indexRelations(e, ctx);
-						indexRouteCreator.indexLowEmissionZones(e, ctx);
+						indexRouteCreator.indexTrafficZones(e, ctx);
 					}
 					if (settings.indexPOI) {
 						indexPoiCreator.iterateRelation((Relation) e, ctx);
@@ -864,7 +864,7 @@ public class IndexCreator {
 							indexAddressCreator.indexBoundaries(e, ctx);
 						}
 						if (settings.indexRouting) {
-							indexRouteCreator.indexLowEmissionZones(e, ctx);
+							indexRouteCreator.indexTrafficZones(e, ctx);
 						}
 					}
 				});

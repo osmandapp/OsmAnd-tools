@@ -6,7 +6,8 @@ export JAVA_OPTS="-Xms512M -Xmx24014M"
 chmod +x $OSMAND_MAP_CREATOR_PATH/utilities.sh
 SRTM_DIR="/home/relief-data/srtm/"
 QUERY_LOW_EMMISIONS_ZONE="[timeout:3600][maxsize:160000000];
-    relation[\"boundary\"=\"low_emission_zone\"];
+    (relation[\"boundary\"~\"^(low_emission_zone|limited_traffic_zone)$\"];
+     way[\"boundary\"~\"^(low_emission_zone|limited_traffic_zone)$\"];);
     (._;>;);
     out meta;"
 LOW_EMMISION_ZONE_FILE=lez/low_emission_zone.osm.gz

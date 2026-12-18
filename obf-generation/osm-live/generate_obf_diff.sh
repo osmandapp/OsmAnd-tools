@@ -10,7 +10,8 @@ TIMESTAMP_FILE=/home/osmlive/.proc_diff_timestamp
 # TIMESTAMP_FILE=.timestamp
 
 QUERY_LOW_EMMISIONS_ZONE="[timeout:3600][maxsize:160000000];
-    relation[\"boundary\"=\"low_emission_zone\"];
+    (relation[\"boundary\"~\"^(low_emission_zone|limited_traffic_zone)$\"];
+     way[\"boundary\"~\"^(low_emission_zone|limited_traffic_zone)$\"];);
     (._;>;);
     out meta;"
 LOW_EMMISION_ZONE_FILE=low_emission_zone.osm.gz

@@ -65,7 +65,24 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	private final static float DOUGLAS_PEUKER_DISTANCE = 15;
 
 	// flipped quad tree cause bottom > top
-	private QuadTree<Multipolygon> lowEmissionZones = new QuadTree<Multipolygon>(new QuadRect(-180, 90, 180, -90), 8, 0.55f);
+	private QuadTree<TrafficZone> trafficZones = new QuadTree<TrafficZone>(new QuadRect(-180, 90, 180, -90), 8, 0.55f);
+
+	private static final String LOW_EMISSION_ZONE = "low_emission_zone";
+	private static final String LIMITED_TRAFFIC_ZONE = "limited_traffic_zone";
+	// access keys of a limited traffic zone that are copied to the roads inside it
+	private static final String[] TRAFFIC_ZONE_ACCESS_KEYS = { "vehicle", "motor_vehicle", "motorcar" };
+	// only values that close a road: a copied "yes" or "destination" would open footways to cars
+	private static final Set<String> TRAFFIC_ZONE_CLOSING_VALUES = new HashSet<>(Arrays.asList("no", "private", "permit"));
+
+	private static class TrafficZone {
+		final Multipolygon area;
+		final Map<String, String> wayTags;
+
+		TrafficZone(Multipolygon area, Map<String, String> wayTags) {
+			this.area = area;
+			this.wayTags = wayTags;
+		}
+	}
 
 
 	private TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
@@ -143,9 +160,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	public void indexExtraRelations(OsmBaseStorage reader) {
 		for (Entity e : reader.getRegisteredEntities().values()) {
-			if (e instanceof Relation && "low_emission_zone".equals(e.getTags().get("boundary"))) {
+			if ((e instanceof Relation || e instanceof Way) && isTrafficZone(e)) {
 				e.initializeLinks(reader.getRegisteredEntities());
-				addLowEmissonZoneRelation((Relation) e);
+				addTrafficZone(e);
 			}
 		}
 	}
@@ -183,41 +200,64 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
-	public void indexLowEmissionZones(Entity e, OsmDbAccessorContext ctx) throws SQLException {
-		if ("low_emission_zone".equals(e.getTags().get("boundary"))) {
+	public void indexTrafficZones(Entity e, OsmDbAccessorContext ctx) throws SQLException {
+		if (isTrafficZone(e)) {
 			if (e instanceof Relation) {
 				ctx.loadEntityRelation((Relation) e);
-				addLowEmissonZoneRelation((Relation) e);
 			}
-			if (e instanceof Way) {
-				addLowEmissonZoneWay((Way) e);
-			}
+			addTrafficZone(e);
 		}
 	}
 
-	private void addLowEmissonZoneRelation(Relation e) {
-		MultipolygonBuilder multipolygonBuilder = new MultipolygonBuilder();
-        multipolygonBuilder.setId(e.getId());
-        multipolygonBuilder.createInnerAndOuterWays(e);
-		Multipolygon lowEmissionZone = multipolygonBuilder.build();
-		if (lowEmissionZone != null) {
-			QuadRect bbox = lowEmissionZone.getLatLonBbox();
-			QuadRect flippedBbox = flipBbox(bbox);
-			lowEmissionZones.insert(lowEmissionZone, flippedBbox);
-		}
+	private static boolean isTrafficZone(Entity e) {
+		String boundary = e.getTag("boundary");
+		return LOW_EMISSION_ZONE.equals(boundary) || LIMITED_TRAFFIC_ZONE.equals(boundary);
 	}
 
-	private void addLowEmissonZoneWay(Way e) {
-		List<Way> outer = new ArrayList<>();
-		List<Way> inner = new ArrayList<>();
-		outer.add(e);
-		MultipolygonBuilder multipolygonBuilder = new MultipolygonBuilder(outer, inner);
+	private void addTrafficZone(Entity e) {
+		Map<String, String> wayTags = new LinkedHashMap<>();
+		if (LOW_EMISSION_ZONE.equals(e.getTag("boundary"))) {
+			wayTags.put(LOW_EMISSION_ZONE, "true");
+		} else {
+			for (String key : TRAFFIC_ZONE_ACCESS_KEYS) {
+				addTrafficZoneAccess(e, key, wayTags);
+			}
+		}
+		if (wayTags.isEmpty()) {
+			return;
+		}
+		MultipolygonBuilder multipolygonBuilder;
+		if (e instanceof Relation) {
+			multipolygonBuilder = new MultipolygonBuilder();
+			multipolygonBuilder.createInnerAndOuterWays(e);
+		} else if (e instanceof Way) {
+			multipolygonBuilder = new MultipolygonBuilder(Collections.singletonList((Way) e), new ArrayList<>());
+		} else {
+			return;
+		}
 		multipolygonBuilder.setId(e.getId());
-		Multipolygon lowEmissionZone = multipolygonBuilder.build();
-		if (lowEmissionZone != null) {
-			QuadRect bbox = lowEmissionZone.getLatLonBbox();
-			QuadRect flippedBbox = flipBbox(bbox);
-			lowEmissionZones.insert(lowEmissionZone, flippedBbox);
+		Multipolygon area = multipolygonBuilder.build();
+		if (area != null) {
+			trafficZones.insert(new TrafficZone(area, wayTags), flipBbox(area.getLatLonBbox()));
+		}
+	}
+
+	private static void addTrafficZoneAccess(Entity zone, String key, Map<String, String> wayTags) {
+		String value = zone.getTag(key);
+		String conditional = zone.getTag(key + ":conditional");
+		if (conditional != null) {
+			for (String rule : conditional.split("\\);")) {
+				int at = rule.indexOf('@');
+				if (at <= 0 || !TRAFFIC_ZONE_CLOSING_VALUES.contains(rule.substring(0, at).trim())) {
+					// a rule that opens the zone at some time: copying only the closing part would close it always
+					return;
+				}
+			}
+			// the router reads conditional values as they are, and it knows "private", not "permit"
+			wayTags.put(key + ":conditional", conditional.replaceAll("(^|;)(\\s*)permit(\\s*@)", "$1$2private$3"));
+		}
+		if (value != null && TRAFFIC_ZONE_CLOSING_VALUES.contains(value)) {
+			wayTags.put(key, value);
 		}
 	}
 
@@ -225,22 +265,49 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		return new QuadRect(bbox.left, bbox.bottom, bbox.right, bbox.top);
 	}
 
-	private Map<String, String> addLowEmissionZoneTag(Way e, Map<String, String> tags) {
-		Node n = null;
-		// get first not null node
-		for (int i = 0; i < e.getNodes().size() && n == null; i++) {
-			n = e.getNodes().get(i);
-		}
-		if (n == null) {
+	private Map<String, String> addTrafficZoneTags(Way e, Map<String, String> tags) {
+		String highway = tags.get("highway");
+		if (highway == null || "motorway".equals(highway) || "motorway_link".equals(highway)) {
+			// zone polygons often overlap motorways that are open to transit traffic
 			return tags;
 		}
-		List<Multipolygon> results = lowEmissionZones.queryInBox(
-				new QuadRect(n.getLongitude(), n.getLatitude(), n.getLongitude(), n.getLatitude()), new ArrayList<>(0));
-		for (Multipolygon m : results) {
-			if (m.containsPoint(n.getLatitude(), n.getLongitude())) {
-				tags =  new LinkedHashMap<String, String>(tags);
-				tags.put("low_emission_zone", "true");
-				break;
+		QuadRect bbox = new QuadRect(180, -90, -180, 90);
+		int nodes = 0;
+		for (Node n : e.getNodes()) {
+			if (n != null) {
+				bbox.left = Math.min(bbox.left, n.getLongitude());
+				bbox.right = Math.max(bbox.right, n.getLongitude());
+				bbox.top = Math.max(bbox.top, n.getLatitude());
+				bbox.bottom = Math.min(bbox.bottom, n.getLatitude());
+				nodes++;
+			}
+		}
+		if (nodes == 0) {
+			return tags;
+		}
+		List<TrafficZone> zones = trafficZones.queryInBox(flipBbox(bbox), new ArrayList<>(0));
+		boolean copied = false;
+		for (TrafficZone zone : zones) {
+			// a road belongs to a zone when most of its nodes are inside, not one end that touches the border
+			int inside = 0;
+			for (Node n : e.getNodes()) {
+				if (n != null && zone.area.containsPoint(n.getLatitude(), n.getLongitude())) {
+					inside++;
+				}
+			}
+			if (inside * 2 <= nodes) {
+				continue;
+			}
+			for (Entry<String, String> t : zone.wayTags.entrySet()) {
+				String baseKey = t.getKey().replace(":conditional", "");
+				// the road's own access tags win over the zone
+				if (!tags.containsKey(baseKey) && !tags.containsKey(baseKey + ":conditional")) {
+					if (!copied) {
+						tags = new LinkedHashMap<String, String>(tags);
+						copied = true;
+					}
+					tags.put(t.getKey(), t.getValue());
+				}
 			}
 		}
 		return tags;
@@ -257,7 +324,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				icc.calcRegionTag(e, true);
 			}
 			Map<String, String> tags = e.getTags();
-			tags = addLowEmissionZoneTag(e, tags);
+			tags = addTrafficZoneTags(e, tags);
 			tags = tagsTransformer.addPropogatedTags(renderingTypes, EntityConvertApplyType.ROUTING, e, tags);
 			tags = renderingTypes.transformTags(tags, EntityType.WAY, EntityConvertApplyType.ROUTING);
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)
