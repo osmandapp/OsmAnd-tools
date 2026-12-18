@@ -7,7 +7,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import jakarta.annotation.Nullable;
-import net.osmand.util.Algorithms;
 import jakarta.servlet.http.HttpSession;
 import jakarta.transaction.Transactional;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
@@ -22,6 +21,7 @@ import net.osmand.shared.gpx.GpxUtilities;
 import net.osmand.shared.gpx.primitives.Metadata;
 import net.osmand.shared.gpx.primitives.WptPt;
 import net.osmand.shared.io.KFile;
+import net.osmand.util.Algorithms;
 import okio.Buffer;
 import okio.Source;
 import org.apache.commons.logging.Log;
@@ -72,9 +72,8 @@ public class WebUserdataService {
 	public static final String TIME = "time";
 	public static final String ACTIVITY_TYPE = "activity";
 	public static final String INFO_DATA_JSON = "data";
-	// .info tags written into a GPX
-	private static final List<String> INFO_APPEARANCE_TAGS = List.of(WebGpxParser.GPX_EXT_COLOR,
-			WebGpxParser.GPX_EXT_WIDTH, WebGpxParser.GPX_EXT_SHOW_ARROWS, "line_style",
+	private static final List<String> INFO_APPEARANCE_TAGS = List.of(GpxUtilities.COLOR_NAME_EXTENSION,
+			GpxUtilities.LINE_WIDTH_EXTENSION, WebGpxParser.GPX_EXT_SHOW_ARROWS, "line_style",
 			WebGpxParser.GPX_EXT_SHOW_START_FINISH, "split_type", "split_interval", "coloring_type", "color_palette",
 			"line_3d_visualization_by_type", "line_3d_visualization_wall_color_type",
 			"line_3d_visualization_position_type", "vertical_exaggeration_scale", "elevation_meters");
@@ -415,8 +414,8 @@ public class WebUserdataService {
 	}
 
 	private boolean isUnsetInfoAppearance(JsonObject info) {
-		return "".equals(getInfoValue(info, WebGpxParser.GPX_EXT_WIDTH))
-				&& UNSET_INFO_COLOR.equals(getInfoValue(info, WebGpxParser.GPX_EXT_COLOR));
+		return "".equals(getInfoValue(info, GpxUtilities.LINE_WIDTH_EXTENSION))
+				&& UNSET_INFO_COLOR.equals(getInfoValue(info, GpxUtilities.COLOR_NAME_EXTENSION));
 	}
 
 	@Nullable
@@ -425,7 +424,7 @@ public class WebUserdataService {
 		if (value == null || !value.isJsonPrimitive()) {
 			return null;
 		}
-		if (WebGpxParser.GPX_EXT_COLOR.equals(tag) && value.getAsJsonPrimitive().isNumber()) {
+		if (GpxUtilities.COLOR_NAME_EXTENSION.equals(tag) && value.getAsJsonPrimitive().isNumber()) {
 			return Algorithms.colorToString(value.getAsInt());
 		}
 		return value.getAsString();

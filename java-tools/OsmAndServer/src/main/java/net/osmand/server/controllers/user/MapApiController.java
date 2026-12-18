@@ -488,7 +488,7 @@ public class MapApiController {
 		}
 		if (userFile != null) {
 			boolean isSimplified = simplified != null && simplified;
-			boolean withAppearance = Boolean.TRUE.equals(appearance) && !Boolean.TRUE.equals(shared);
+			boolean withAppearance = appearance != null && appearance && (shared == null || !shared);
 			Map<String, String> gpxExtensions = withAppearance
 					? webUserdataService.getInfoAppearance(webUserdataService.getInfoData(dev, userFile.name))
 					: Collections.emptyMap();

@@ -812,8 +812,12 @@ public class UserdataService {
 						bin = new FileInputStream(tmpGpx);
 						gzin = false;
 						written = true;
-					} else if (!tmpGpx.delete()) {
-						LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath());
+					} else {
+						try {
+							Files.delete(tmpGpx.toPath());
+						} catch (IOException e) {
+							LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath(), e);
+						}
 					}
 				}
 				if (!written) {
