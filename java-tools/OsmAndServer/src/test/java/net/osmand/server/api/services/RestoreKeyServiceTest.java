@@ -53,6 +53,9 @@ public class RestoreKeyServiceTest {
 	private static final SecureRandom RANDOM = new SecureRandom();
 	private static final String EXPIRED = "challenge is expired, check the device time";
 	private static final String NOT_REGISTERED = "restore key is not registered or no longer valid";
+	// as Play services sends them on sign-in: user present and backup eligible, not user verified
+	private static final int SIGN_IN_FLAGS = 0x09;
+	private static final int USER_PRESENT = 0x01;
 
 	private final ObjectMapper json = new ObjectMapper();
 	private final CBORFactory cborFactory = new CBORFactory();
@@ -157,6 +160,13 @@ public class RestoreKeyServiceTest {
 	public void wrongSignatureIsRejected() throws Exception {
 		register();
 		expectRejected(assertion(challenge(0), ORIGIN, true), NOT_REGISTERED);
+	}
+
+	@Test
+	public void signInWithoutUserPresenceIsRejected() throws Exception {
+		register();
+		expectRejected(assertion("webauthn.get", challenge(0), ORIGIN, false, SIGN_IN_FLAGS & ~USER_PRESENT),
+				"user is not present");
 	}
 
 	@Test
@@ -269,10 +279,14 @@ public class RestoreKeyServiceTest {
 	}
 
 	private String assertion(String type, String challenge, String origin, boolean tamper) throws Exception {
+		return assertion(type, challenge, origin, tamper, SIGN_IN_FLAGS);
+	}
+
+	private String assertion(String type, String challenge, String origin, boolean tamper, int flags) throws Exception {
 		byte[] clientData = clientData(type, challenge, origin);
 		ByteArrayOutputStream authData = new ByteArrayOutputStream();
 		authData.write(sha256(RestoreKeyService.RP_ID.getBytes(StandardCharsets.UTF_8)));
-		authData.write(0x00); // restore keys come back without UP and UV
+		authData.write(flags);
 		authData.write(new byte[4]);
 		byte[] auth = authData.toByteArray();
 

@@ -49,6 +49,7 @@ public class RestoreKeyService {
 	private static final byte[] RP_ID_HASH = DigestUtils.sha256(RP_ID.getBytes(StandardCharsets.UTF_8));
 	private static final String ANDROID_ORIGIN_PREFIX = "android:apk-key-hash:";
 	private static final int COSE_ALG_ES256 = -7;
+	private static final int FLAG_USER_PRESENT = 0x01;
 	private static final int FLAG_ATTESTED_CREDENTIAL_DATA = 0x40;
 	private static final int CHALLENGE_TIME_BYTES = 8;
 	private static final int CHALLENGE_RANDOM_BYTES = 16;
@@ -165,6 +166,9 @@ public class RestoreKeyService {
 			checkChallengeTime(clientData);
 			byte[] authData = decodeBase64Url(body.path("authenticatorData").asText());
 			checkRpIdHash(authData);
+			if ((authData[FLAGS_OFFSET] & FLAG_USER_PRESENT) == 0) {
+				throw invalid("user is not present");
+			}
 
 			int userId = parseUserHandle(body.path("userHandle").asText(""));
 			byte[] signatureBytes = decodeBase64Url(body.path("signature").asText());
