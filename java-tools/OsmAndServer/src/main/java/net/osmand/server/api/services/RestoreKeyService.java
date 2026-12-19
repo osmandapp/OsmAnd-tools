@@ -55,8 +55,8 @@ public class RestoreKeyService {
 	private static final int CHALLENGE_RANDOM_BYTES = 16;
 	private static final int CHALLENGE_MIN_BYTES = CHALLENGE_TIME_BYTES + CHALLENGE_RANDOM_BYTES;
 	static final long CHALLENGE_MAX_AGE_MS = TimeUnit.MINUTES.toMillis(5);
-	static final long LOGOUT_KEY_TTL_MS = TimeUnit.DAYS.toMillis(7);
-	static final int MAX_RESTORE_KEYS = 10;
+	private static final long LOGOUT_KEY_TTL_MS = TimeUnit.DAYS.toMillis(7);
+	private static final int MAX_RESTORE_KEYS = 10;
 
 	// authenticator data: rpIdHash(32) flags(1) signCount(4), for a new key then aaguid(16) credentialIdLength(2) ...
 	private static final int RP_ID_HASH_LENGTH = 32;
