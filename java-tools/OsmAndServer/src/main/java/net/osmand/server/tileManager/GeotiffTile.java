@@ -24,7 +24,6 @@ public class GeotiffTile implements TileCacheProvider {
 		this.y = y;
 		this.z = z;
 		setTileId();
-		touch();
 	}
 
 	public synchronized void setRuntimeImage(BufferedImage runtimeImage) {

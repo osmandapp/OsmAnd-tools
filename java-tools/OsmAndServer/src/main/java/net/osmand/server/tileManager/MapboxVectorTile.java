@@ -30,7 +30,6 @@ public class MapboxVectorTile implements TileCacheProvider {
 		this.contoursOnly = contoursOnly;
 		this.feetContours = feetContours;
 		setTileId();
-		touch();
 	}
 
 	public synchronized void setRuntimeTile(byte[] runtimeTile) {
