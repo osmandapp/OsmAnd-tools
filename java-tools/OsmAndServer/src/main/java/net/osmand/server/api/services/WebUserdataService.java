@@ -72,11 +72,6 @@ public class WebUserdataService {
 	public static final String TIME = "time";
 	public static final String ACTIVITY_TYPE = "activity";
 	public static final String INFO_DATA_JSON = "data";
-	private static final List<String> INFO_APPEARANCE_TAGS = List.of(GpxUtilities.COLOR_NAME_EXTENSION,
-			GpxUtilities.LINE_WIDTH_EXTENSION, WebGpxParser.GPX_EXT_SHOW_ARROWS, "line_style",
-			WebGpxParser.GPX_EXT_SHOW_START_FINISH, "split_type", "split_interval", "coloring_type", "color_palette",
-			"line_3d_visualization_by_type", "line_3d_visualization_wall_color_type",
-			"line_3d_visualization_position_type", "vertical_exaggeration_scale", "elevation_meters");
 	private static final String UNSET_INFO_COLOR = "#00000000";
 	private static final String FAV_POINT_GROUPS = "pointGroups";
 	public static final String ANALYSIS = "analysis";
@@ -404,7 +399,7 @@ public class WebUserdataService {
 		if (info == null || isUnsetInfoAppearance(info)) {
 			return appearance;
 		}
-		for (String tag : INFO_APPEARANCE_TAGS) {
+		for (String tag : GpxUtilities.GPX_APPEARANCE_EXTENSIONS) {
 			String value = getInfoValue(info, tag);
 			if (!Algorithms.isEmpty(value) && !UNSET_INFO_COLOR.equals(value)) {
 				appearance.put(tag, value);
