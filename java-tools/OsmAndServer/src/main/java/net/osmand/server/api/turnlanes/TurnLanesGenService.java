@@ -269,12 +269,13 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		if (writer.num == 0 && !job.isCancelled()) {
 			throw new IOException(skipped.isEmpty() ? "No trips of " + d.minKm + "-" + d.maxKm + " km found" : skipped);
 		}
+		datasets.countPlaces(d.id);
 		return skipped.isEmpty() ? null : skipped;
 	}
 
 	/**
 	 * All exits: the places of the run with a collision and the others in turn, each in an order of their own, and
-	 * every exit of a place, see {@link TurnLanesExits}. The message says how many there were.
+	 * every exit of a place, see {@link TurnLanesExits}.
 	 */
 	private String generateExits(Dataset d, Dataset source, Job job) throws Exception {
 		job.phase = "Places";
@@ -330,8 +331,9 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 			datasets.setObfs(d.id, GSON.toJson(used));
 		}
 		check(writer.num > 0, "No trip to an exit could be made of " + picked + " places");
-		return String.format(Locale.ROOT, "Places %d (%d with collisions), driven to their exits %d, trips %d", picked,
-				collided, found, writer.num);
+		datasets.setExits(d.id, picked, collided, found);
+		datasets.countPlaces(d.id);
+		return null;
 	}
 
 	private static RoutingContext exitsContext(String profile, BinaryMapIndexReader reader) {

@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.ResponseBody;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.AssessmentRequest;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Card;
+import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Cause;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Decision;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Label;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.View;
@@ -47,6 +48,8 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.LostTr
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.TripRow;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckGroup;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckRows;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckTrip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunTrip;
 import net.osmand.tester.GenerateTurnLanesTest;
@@ -270,6 +273,26 @@ public class TurnLanesController {
 		return runs.collisions(id, data, code, level, stage, leftSide, offset, page(limit));
 	}
 
+	/** all the trips of the group that the collision of a code and lane at a step is in */
+	@GetMapping("/runs/{id}/collisions/trips")
+	@ResponseBody
+	public List<CheckTrip> runCollisionTrips(@PathVariable long id, @RequestParam(defaultValue = "false") boolean data,
+	                                         @RequestParam long step, @RequestParam String code,
+	                                         @RequestParam(required = false) Integer lane) {
+		return runs.collisionTrips(id, data, step, code, lane);
+	}
+
+	/** the number of the groups: all, and the ones of the filters with their collisions */
+	@GetMapping("/runs/{id}/collisions/groups/count")
+	@ResponseBody
+	public CheckRows runCollisionRows(@PathVariable long id, @RequestParam(defaultValue = "false") boolean data,
+	                                  @RequestParam(required = false) String code,
+	                                  @RequestParam(required = false) String level,
+	                                  @RequestParam(required = false) String stage,
+	                                  @RequestParam(required = false) Boolean leftSide) {
+		return runs.collisionRows(id, data, code, level, stage, leftSide);
+	}
+
 	/** the collisions at a step: of the run, of the data, and what the model sees there */
 	@GetMapping("/steps/{stepId}/checks")
 	@ResponseBody
@@ -341,6 +364,14 @@ public class TurnLanesController {
 	public List<Diff> diffs(@PathVariable long a, @PathVariable long b,
 	                        @RequestParam(required = false) Integer rulesVer) {
 		return assessments.diffs(a, b, rulesVer);
+	}
+
+	/** the diffs by where they begin: a guess by the traces */
+	@GetMapping("/assessments/{a}/{b}/causes")
+	@ResponseBody
+	public List<Cause> causes(@PathVariable long a, @PathVariable long b,
+	                          @RequestParam(required = false) Integer rulesVer) {
+		return assessments.causes(a, b, rulesVer);
 	}
 
 	/** the trips a build lost: in no diff */

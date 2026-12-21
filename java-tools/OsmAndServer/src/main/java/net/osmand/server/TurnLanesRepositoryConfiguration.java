@@ -23,6 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository;
+import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository;
 
 /**
  * turn-lanes.db of /admin/turn-lanes: a SQLite file of its own, operation.db has another table named "run".
@@ -33,7 +35,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 14;
+	static final int SCHEMA_VERSION = 15;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -115,12 +117,36 @@ public class TurnLanesRepositoryConfiguration {
 			"ALTER TABLE assessment ADD COLUMN changed INTEGER NOT NULL DEFAULT 0",
 			TurnLanesAssessmentRepository.COUNT_CHANGED,
 			"PRAGMA user_version = 14"};
+	/**
+	 * of revision 14 one of revision 15: the places and the collisions the lists show. What an all exits dataset was
+	 * made of was kept as its message. A run with no collisions is taken as one not checked: the difference was not kept
+	 */
+	private static final String[] FROM_14 = {
+			"ALTER TABLE dataset ADD COLUMN places INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE dataset ADD COLUMN exit_places INTEGER",
+			"ALTER TABLE dataset ADD COLUMN exit_collided INTEGER",
+			"ALTER TABLE dataset ADD COLUMN exit_driven INTEGER",
+			"ALTER TABLE dataset ADD COLUMN collisions INTEGER",
+			"ALTER TABLE dataset ADD COLUMN collided INTEGER",
+			"ALTER TABLE run ADD COLUMN places INTEGER NOT NULL DEFAULT 0",
+			"ALTER TABLE run ADD COLUMN strong INTEGER",
+			"ALTER TABLE run ADD COLUMN soft INTEGER",
+			"ALTER TABLE run ADD COLUMN collided INTEGER",
+			"UPDATE dataset SET exit_places = CAST(substr(error, 8) AS INTEGER), "
+					+ "exit_collided = CAST(substr(error, instr(error, '(') + 1) AS INTEGER), "
+					+ "exit_driven = CAST(substr(error, instr(error, 'exits ') + 6) AS INTEGER), error = NULL "
+					+ "WHERE exits_of IS NOT NULL AND error LIKE 'Places % with collisions), driven to their exits %'",
+			TurnLanesDatasetRepository.COUNT_PLACES,
+			TurnLanesRunRepository.COUNT_PLACES,
+			TurnLanesRunRepository.COUNT_DATA_COLLISIONS + " WHERE id IN (SELECT dataset_id FROM dataset_check)",
+			TurnLanesRunRepository.COUNT_COLLISIONS + " WHERE id IN (SELECT run_id FROM run_check)",
+			"PRAGMA user_version = 15"};
 	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9, FROM_10, FROM_11,
-			FROM_12, FROM_13};
+			FROM_12, FROM_13, FROM_14};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 14; 11 tables.
+			-- Turn-lanes: SQLite schema, revision 15; 11 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -159,8 +185,14 @@ public class TurnLanesRepositoryConfiguration {
 			  error          TEXT,
 			  updated        INTEGER,          -- the last change of status, name or labels
 			  nodes          INTEGER NOT NULL DEFAULT 0,   -- steps of its trips
+			  places         INTEGER NOT NULL DEFAULT 0,   -- different places (in_way, node) of them, counted when it is made
 			  exits_of       INTEGER,          -- all exits: the run whose places its trips go through to every road out, see
 			                                   -- TurnLanesExits; limit_trips is of places then. NULL: trips between buildings
+			  exit_places    INTEGER,          -- all exits: the places taken, how many of them had a collision in that run or
+			  exit_collided  INTEGER,          -- its data, and to how many at least one exit was driven
+			  exit_driven    INTEGER,
+			  collisions     INTEGER,          -- rows of dataset_check and the different places they are at; NULL: not checked
+			  collided       INTEGER,
 			  CHECK (min_km IS NULL OR max_km IS NULL OR min_km <= max_km)
 			);
 
@@ -211,6 +243,10 @@ public class TurnLanesRepositoryConfiguration {
 			  nodes        INTEGER NOT NULL DEFAULT 0,    -- steps driven
 			  instructions INTEGER NOT NULL DEFAULT 0,    -- of them the ones with an instruction
 			  segments     INTEGER DEFAULT 0,             -- segments its routes began; NULL: driven before revision 10
+			  places       INTEGER NOT NULL DEFAULT 0,    -- different places (in_way, node) of its steps, counted at its end
+			  strong       INTEGER,                       -- rows of run_check of level PROOF and LEAD, and the different
+			  soft         INTEGER,                       -- places they are at; NULL: not checked
+			  collided     INTEGER,
 			  UNIQUE (dataset_id, branch, "commit")
 			);
 
@@ -330,7 +366,7 @@ public class TurnLanesRepositoryConfiguration {
 			CREATE INDEX dataset_check_idx ON dataset_check(dataset_id, code);
 			CREATE INDEX dataset_check_step_idx ON dataset_check(step_id);
 
-			PRAGMA user_version = 14;
+			PRAGMA user_version = 15;
 
 			COMMIT;
 			""";

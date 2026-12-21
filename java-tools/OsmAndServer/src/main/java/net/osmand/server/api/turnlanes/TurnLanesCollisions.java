@@ -54,7 +54,7 @@ public final class TurnLanesCollisions {
 		LANE_COUNT,
 		/** answer: a lane is marked, but none of its arrows can lead where the route goes */
 		ACTIVE_IMPOSSIBLE,
-		/** answer: the lane is the only one to where the route goes, and it is not marked */
+		/** answer: the lane can lead only where the route goes, and it is not marked while another one that can is */
 		FORCED_INACTIVE,
 		/** answer: a lane must lead where the route goes, and no marked one can */
 		NO_LANE_FOR_ROUTE,
@@ -96,15 +96,15 @@ public final class TurnLanesCollisions {
 		/** per lane the directions, ORDER indexes, empty for a lane with none */
 		final List<int[]> lanes;
 		final List<Exit> exits;
-		/** the angles of the roads that may not be entered */
-		final List<Double> noEntry;
+		/** the roads that may not be entered */
+		final List<Exit> noEntry;
 		final int z;
 		/** the steps from the one of the place, at most AHEAD_STEPS */
 		final List<JsonObject> ahead;
 		/** steps of the corridor */
 		final int end;
 
-		private Place(String tag, boolean leftSide, List<Exit> exits, List<Double> noEntry, int z, List<JsonObject> ahead,
+		private Place(String tag, boolean leftSide, List<Exit> exits, List<Exit> noEntry, int z, List<JsonObject> ahead,
 		              int end) {
 			this.tag = tag;
 			this.leftSide = leftSide;
@@ -129,7 +129,8 @@ public final class TurnLanesCollisions {
 	/** what a trip is checked with: the places and the answers to the different exits of each, for {@link #crossings} */
 	private final Map<String, Map<Long, Answer>> answers = new HashMap<>();
 
-	private record Answer(long stepId, double angle, boolean[] active) {
+	/** ahead: the nodes the route comes to within GAP_M */
+	private record Answer(long stepId, double angle, boolean[] active, Set<String> ahead) {
 	}
 
 	// ---------------------------------------------------------------- the place
@@ -144,7 +145,7 @@ public final class TurnLanesCollisions {
 		List<JsonObject> ahead = trip.subList(from, Math.min(trip.size(), from + AHEAD_STEPS));
 		List<double[]> left = new ArrayList<>(), right = new ArrayList<>();
 		List<Exit> sides = new ArrayList<>();
-		List<Double> noEntry = new ArrayList<>();
+		List<Exit> noEntry = new ArrayList<>();
 		List<Double> zAngles = new ArrayList<>();
 		double d = 0, ended = -1;
 		boolean seen = false, zOpen = true;
@@ -174,7 +175,7 @@ public final class TurnLanesCollisions {
 					continue;
 				}
 				if (!a.get("can_enter").getAsBoolean()) {
-					noEntry.add(aa);
+					noEntry.add(new Exit(new double[] {aa}, j, false, false, false));
 					continue;
 				}
 				sides.add(new Exit(new double[] {aa}, j, tag.equals(str(a, "turn:lanes")) && !goesOn, false, false));
@@ -315,7 +316,9 @@ public final class TurnLanesCollisions {
 
 	/**
 	 * What the model sees at a step of a trip, as the map is, left to right: the exits, and per lane its arrows with
-	 * the exits each may lead to. null when the step has no turn:lanes.
+	 * the exits each may lead to. roads: the exits as {angle, step}, the step 1 is the place itself; the one of the
+	 * route at the last step of the marking. closed: the roads that may not be entered. null when the step has no
+	 * turn:lanes.
 	 */
 	public static JsonObject explain(List<JsonObject> trip, int from, boolean leftSide) {
 		Place p = place(trip, from, leftSide);
@@ -327,9 +330,17 @@ public final class TurnLanesCollisions {
 			order.add(leftSide ? p.exits.size() - 1 - e : e);
 		}
 		JsonObject out = new JsonObject();
-		JsonArray exits = new JsonArray();
-		order.forEach(e -> exits.add(name(p.exits.get(e), leftSide)));
+		JsonArray exits = new JsonArray(), roads = new JsonArray(), closed = new JsonArray();
+		for (int e : order) {
+			Exit x = p.exits.get(e);
+			exits.add(name(x, leftSide));
+			roads.add(x.z() ? road(p.angle(p.ahead.get(p.end - 1), "angle", 0), p.end, leftSide)
+					: road(x.angles()[0], x.node() + 1, leftSide));
+		}
+		p.noEntry.forEach(x -> closed.add(road(x.angles()[0], x.node() + 1, leftSide)));
 		out.add("exits", exits);
+		out.add("roads", roads);
+		out.add("closed", closed);
 		int[][] arrows = arrows(p.lanes);
 		List<Set<Integer>> poss = feasible(arrows, p.exits, GEO_DEG);
 		JsonArray lanes = new JsonArray();
@@ -360,6 +371,13 @@ public final class TurnLanesCollisions {
 		return out;
 	}
 
+	private static JsonObject road(double angle, int step, boolean leftSide) {
+		JsonObject o = new JsonObject();
+		o.addProperty("angle", Math.round(leftSide ? -angle : angle));
+		o.addProperty("step", step);
+		return o;
+	}
+
 	/** "U-turn", "on" for Z, "-85° step 2" for a road at a later step of the corridor; open: the marking goes on there */
 	private static String name(Exit e, boolean leftSide) {
 		String name = e.u() ? "U-turn" : e.z() ? "on" : (e.angles()[0] * (leftSide ? -1 : 1) > 0 ? "+" : "")
@@ -382,8 +400,7 @@ public final class TurnLanesCollisions {
 		Map<Integer, Code> lost = new LinkedHashMap<>();
 		for (int[] a : arrows) {
 			if (p.exits.stream().noneMatch(e -> allowed(a[1], e, GEO_DEG))) {
-				boolean noEntry = p.noEntry.stream().anyMatch(x -> allowed(a[1], new Exit(new double[] {x}, 0, false,
-						false, false), GEO_DEG));
+				boolean noEntry = p.noEntry.stream().anyMatch(x -> allowed(a[1], x, GEO_DEG));
 				lost.merge(a[0], noEntry ? Code.NO_ENTRY : Code.NO_EXIT, (x, y) -> x == Code.NO_EXIT ? x : y);
 			}
 		}
@@ -569,7 +586,18 @@ public final class TurnLanesCollisions {
 			out.addAll(answer(id, r, p));
 			Step s = steps.get(i);
 			answers.computeIfAbsent(s.inWay() + " " + s.node() + " " + p.tag, x -> new HashMap<>()).putIfAbsent(
-					s.outWay(), new Answer(id, contexts.get(i).get("angle").getAsDouble(), marked(r.lanes())));
+					s.outWay(), new Answer(id, contexts.get(i).get("angle").getAsDouble(), marked(r.lanes()),
+					nodesAhead(steps, contexts, i)));
+		}
+		return out;
+	}
+
+	private static Set<String> nodesAhead(List<Step> steps, List<JsonObject> contexts, int from) {
+		Set<String> out = new HashSet<>();
+		double d = contexts.get(from).get("length").getAsDouble();
+		for (int i = from + 1; i < steps.size() && d <= GAP_M; i++) {
+			out.add(steps.get(i).node());
+			d += contexts.get(i).get("length").getAsDouble();
 		}
 		return out;
 	}
@@ -614,6 +642,7 @@ public final class TurnLanesCollisions {
 	/**
 	 * After all the trips: two routes from one place to two roads, the left one given a lane to the right of a lane
 	 * of the right one. One collision for a pair, at the step of the left route; a LEAD when they share two lanes.
+	 * Not of two roads that meet again within GAP_M: which one is the left does not tell where the routes go from there.
 	 */
 	public List<Collision> crossings() {
 		List<Collision> out = new ArrayList<>();
@@ -624,7 +653,8 @@ public final class TurnLanesCollisions {
 				for (int b = a + 1; b < routes.size(); b++) {
 					Answer l = routes.get(a), r = routes.get(b);
 					int maxLeft = last(l.active(), true), minRight = last(r.active(), false);
-					if (l.active().length == r.active().length && r.angle() - l.angle() >= GEO_DEG && maxLeft >= 0 && minRight >= 0 && maxLeft > minRight) {
+					if (l.active().length == r.active().length && r.angle() - l.angle() >= GEO_DEG && maxLeft >= 0 && minRight >= 0 && maxLeft > minRight
+							&& Collections.disjoint(l.ahead(), r.ahead())) {
 						int shared = 0;
 						for (int i = 0; i < l.active().length; i++) {
 							shared += l.active()[i] && r.active()[i] ? 1 : 0;

@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.TreeMap;
 
 import org.springframework.stereotype.Service;
 
@@ -14,12 +15,14 @@ import com.fasterxml.jackson.annotation.JsonRawValue;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
+import net.osmand.server.api.turnlanes.TurnLanesCauses.Origin;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Assessment;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Change;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Diff;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.DiffStep;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Known;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.LostTrip;
+import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Traced;
 import net.osmand.server.api.turnlanes.repo.TurnLanesAssessmentRepository.Verdict;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
@@ -87,6 +90,26 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 	public record Card(Diff diff, boolean readOnly, Trip trip, Step step, Answer a, Answer b,
 	                   TurnLanesDistance.Parts parts, TurnLanesDistance.Level level, Verdict byExpect, String stage,
 	                   List<Check> checksA, List<Check> checksB, List<Check> checksData, @JsonRawValue String explain) {
+	}
+
+	/**
+	 * Diffs that begin at one place, see TurnLanesCauses.
+	 *
+	 * @param stage  of S1-S6, the first one the builds part after at the source; 0 when the traces do not tell
+	 * @param method of the stage; a and b: the instructions after it
+	 * @param source the step on the trip with the most of its diffs
+	 * @param rules  of the source on that trip
+	 * @param diff   the diff of the source itself, null when the builds end with the same instruction there
+	 * @param trips  the trips with any of its diffs
+	 * @param length metres from the farthest of its diffs to the source
+	 * @param diffs  from the source on, against the way the trips go
+	 */
+	public record Cause(int stage, String method, String a, String b, DiffStep source, long inWay, long outWay, String node,
+	                    Map<String, Boolean> rules, Long diff, int trips, int length, List<Effect> diffs) {
+	}
+
+	/** a diff at one of its steps: the first stage the builds part after there, and the metres to the source */
+	public record Effect(long diff, DiffStep at, int stage, int metres) {
 	}
 
 	// ---------------------------------------------------------------- assessment
@@ -401,10 +424,95 @@ public class TurnLanesAssessmentService extends TurnLanesBaseService {
 		Assessment s = get(runA, runB, rulesVer);
 		List<Diff> diffs = new ArrayList<>(assessments.findDiffs(s));
 		assessments.loadSteps(s, diffs);
+		assessments.loadCollisions(s, diffs);
 		diffs.forEach(d -> d.suspect = TurnLanesSuspect.of(d));
 		diffs.sort(Comparator.comparing((Diff d) -> d.prob == null).thenComparing(d -> d.suspect.isEmpty())
 				.thenComparing(d -> -d.weight * d.dist));
 		return diffs;
+	}
+
+	/** a pair is grouped in seconds, and neither its runs nor its diffs change: the last ones are kept */
+	private final Map<String, List<Cause>> causes = new LinkedHashMap<>(8, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, List<Cause>> eldest) {
+			return size() > 4;
+		}
+	};
+
+	/** the diffs of a pair by where they begin, every diff in one cause; the ones with the most diffs first */
+	public List<Cause> causes(long runA, long runB, Integer rulesVer) {
+		Assessment s = get(runA, runB, rulesVer);
+		synchronized (causes) {
+			return causes.computeIfAbsent(s.runA + " " + s.runB + " " + s.rulesVer + " " + s.created, k -> findCauses(s));
+		}
+	}
+
+	/** a trip with what its steps are like, read once for all the causes on it */
+	private record Route(List<Step> steps, List<JsonObject> contexts, boolean leftSide) {
+
+		/** from a step to a later one */
+		int metres(int from, int to) {
+			return (int) Math.round(contexts.subList(from - 1, to - 1).stream().mapToDouble(c -> c.get("length").getAsDouble()).sum());
+		}
+	}
+
+	private Route route(Assessment s, int trip) {
+		List<Step> steps = datasets.findSteps(s.datasetId, trip);
+		return new Route(steps, contexts(steps), found(datasets.findTrip(s.datasetId, trip), "trip", trip).leftSide());
+	}
+
+	private List<Cause> findCauses(Assessment s) {
+		List<Diff> diffs = assessments.findDiffs(s);
+		assessments.loadSteps(s, diffs);
+		Map<Long, Origin> origins = new HashMap<>();
+		Map<Integer, List<Traced>> traced = new LinkedHashMap<>();
+		assessments.findTraced(s).forEach(t -> traced.computeIfAbsent(t.trip(), k -> new ArrayList<>()).add(t));
+		traced.values().forEach(t -> origins.putAll(TurnLanesCauses.origins(t)));
+		Map<String, Map<Diff, List<DiffStep>>> byKey = new LinkedHashMap<>();
+		for (Diff d : diffs) {
+			// the trips of a diff are the same for 400 m on, but a chain may be longer: the most of them decide
+			Map<String, List<DiffStep>> parts = new LinkedHashMap<>();
+			for (DiffStep x : d.steps) {
+				Origin o = origins.get(x.stepId());
+				parts.computeIfAbsent(o == null ? "diff " + d.id : o.source().key(), k -> new ArrayList<>()).add(x);
+			}
+			String key = parts.entrySet().stream().max(Comparator.comparingInt(e -> e.getValue().size())).orElseThrow().getKey();
+			byKey.computeIfAbsent(key, k -> new LinkedHashMap<>()).put(d, parts.get(key));
+		}
+		Map<Integer, Route> trips = new HashMap<>();
+		List<Cause> out = new ArrayList<>();
+		byKey.values().forEach(steps -> out.add(cause(s, steps, origins, trips)));
+		out.sort(Comparator.comparingInt(c -> -c.diffs().size()));
+		return out;
+	}
+
+	/** steps: of each diff, the ones that begin at the source; trips: the ones read so far */
+	private Cause cause(Assessment s, Map<Diff, List<DiffStep>> steps, Map<Long, Origin> origins, Map<Integer, Route> trips) {
+		Map<Integer, Integer> perTrip = new TreeMap<>();
+		steps.values().forEach(x -> x.stream().map(DiffStep::trip).distinct().forEach(t -> perTrip.merge(t, 1, Integer::sum)));
+		int shown = perTrip.entrySet().stream().max(Map.Entry.<Integer, Integer>comparingByValue()
+				.thenComparing(Map.Entry.comparingByKey(Comparator.reverseOrder()))).orElseThrow().getKey();
+		List<Effect> effects = new ArrayList<>();
+		steps.forEach((d, all) -> {
+			DiffStep at = all.stream().filter(x -> x.trip() == shown).findFirst().orElse(all.get(0));
+			Origin o = origins.get(at.stepId());
+			effects.add(new Effect(d.id, at, o == null ? 0 : o.stage() + 1, o == null ? 0
+					: trips.computeIfAbsent(at.trip(), t -> route(s, t)).metres(at.step(), o.source().at().num())));
+		});
+		effects.sort(Comparator.comparingInt(Effect::metres).thenComparing(x -> x.at().trip()));
+		DiffStep any = effects.stream().map(Effect::at).filter(x -> x.trip() == shown).findFirst().orElseThrow();
+		Origin origin = origins.get(any.stepId());
+		int num = origin == null ? any.step() : origin.source().at().num();
+		Route trip = trips.computeIfAbsent(shown, t -> route(s, t));
+		Step source = trip.steps().get(num - 1);
+		Long own = steps.keySet().stream().filter(d -> d.steps.stream().anyMatch(x -> x.stepId() == source.id())).map(d -> d.id)
+				.findFirst().orElse(null);
+		return new Cause(origin == null ? 0 : origin.source().stage() + 1,
+				origin == null ? null : TurnLanesRunner.STAGES[origin.source().stage()],
+				origin == null ? "" : origin.source().a(), origin == null ? "" : origin.source().b(),
+				new DiffStep(source.id(), shown, num), source.inWay(), source.outWay(), source.node(),
+				TurnLanesRules.rules(trip.contexts(), num - 1, trip.leftSide()), own, perTrip.size(),
+				effects.get(effects.size() - 1).metres(), effects);
 	}
 
 	/** the trips one of the builds failed on or drove another way: no diff is of them */

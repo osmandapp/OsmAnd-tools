@@ -25,6 +25,8 @@ import com.google.gson.JsonObject;
 import net.osmand.server.api.turnlanes.TurnLanesCollisions.Code;
 import net.osmand.server.api.turnlanes.TurnLanesCollisions.Exit;
 import net.osmand.server.api.turnlanes.TurnLanesCollisions.Place;
+import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.RunStep;
 
 /**
  * The golden cases of dataset 2 "Cases_v2 regions 20K": the confirmed answers of cases_v2.csv and the diffs of runs
@@ -195,6 +197,39 @@ public class TurnLanesCollisionsTest {
 			}
 		}
 		Assert.assertTrue(n > 500);
+	}
+
+	private static final String FORK = "33.872914, -118.343740", MEET = "33.872908, -118.343879";
+
+	/** Artesia Boulevard: the right one of two roads that meet again in 13 m is the one of the route to the left */
+	@Test
+	public void crossingOfRoadsThatMeetAgain() {
+		Assert.assertEquals("they meet", List.of(), crossings(MEET, 10));
+		Assert.assertEquals("they part for good", List.of("CROSSING 3 PROOF"), crossings("33.873500, -118.343879", 10));
+		Assert.assertEquals("they meet too far", List.of("CROSSING 3 PROOF"), crossings(MEET, 60));
+	}
+
+	/** of two routes from the fork: end is the last node of the right one, metres is the length of its last road */
+	private static List<String> crossings(String end, int metres) {
+		TurnLanesCollisions c = new TurnLanesCollisions();
+		trip(c, 1, 11, -14, 1, "33.872912, -118.343750", 12, MEET, "TSLL|TSLL|+TSLL|+TSLL|TSLL,TSLR");
+		trip(c, 2, 12, 18, 3, "33.872923, -118.343772", metres, end, "TSLL|+TSLR,TSLL|+TSLR|TSLR|TSLR");
+		return c.crossings().stream().map(x -> x.code() + " " + x.lane() + " " + x.level()).toList();
+	}
+
+	private static void trip(TurnLanesCollisions c, int num, long out, int angle, int toMiddle, String middle, int toEnd,
+	                         String end, String lanes) {
+		List<Step> steps = new ArrayList<>();
+		List<JsonObject> contexts = new ArrayList<>();
+		String[] nodes = {FORK, middle, end};
+		int[] lengths = {toMiddle, toEnd, 400};
+		for (int i = 0; i < nodes.length; i++) {
+			String context = "{'in':{'turn:lanes':'left|left|none|none|right'},'out':{},'angle':" + (i == 0 ? angle : 0)
+					+ ",'angle_far':0,'length':" + lengths[i] + ",'attached':[]}";
+			steps.add(new Step(num * 10L + i, 1, num, i + 1, i == 0 ? 10 : out, out, nodes[i], context));
+			contexts.add(new Gson().fromJson(context, JsonObject.class));
+		}
+		c.trip(steps, contexts, List.of(new RunStep(1, num * 10L, "TSLL", lanes, false, null, null, null, null)), false, false);
 	}
 
 	private static List<Set<Integer>> brute(int[][] arrows, List<Exit> exits, double geo) {

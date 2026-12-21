@@ -116,11 +116,13 @@ public abstract class TurnLanesBaseService {
 	/** runs the work after the ones queued before it, and keeps its status in the database */
 	protected void submit(long id, StatusSink sink, Work work) {
 		Job job = new Job();
+		job.phase = "Queued";
 		jobs.put(id, job);
 		EXECUTOR.submit(() -> {
 			try {
 				String warning = null;
 				if (!job.cancelled) {
+					job.phase = null;
 					sink.set(id, Status.RUNNING, null);
 					warning = work.run(job);
 				}

@@ -56,6 +56,15 @@ public class TurnLanesDatasetRepository {
 		public Long updated;
 		/** the steps of its trips, counted as they are made */
 		public int nodes;
+		/** the different places, road in and node, of its steps: nodes / places is how often a trip comes to one */
+		public int places;
+		/** all exits: the places taken, the ones of them with a collision in that run or its data, the ones with an exit driven to */
+		public Integer exitPlaces;
+		public Integer exitCollided;
+		public Integer exitDriven;
+		/** the collisions of its data and the places they are at, null when it is not checked */
+		public Integer collisions;
+		public Integer collided;
 		/** not stored: how many runs there are on it, a dataset with one can not be deleted */
 		public int runs;
 		/** not stored: its trips have their routes, a build can be given them */
@@ -104,6 +113,12 @@ public class TurnLanesDatasetRepository {
 		d.updated = Sql.bigint(rs, "updated");
 		d.runs = rs.getInt("runs");
 		d.nodes = rs.getInt("nodes");
+		d.places = rs.getInt("places");
+		d.exitPlaces = Sql.integer(rs, "exit_places");
+		d.exitCollided = Sql.integer(rs, "exit_collided");
+		d.exitDriven = Sql.integer(rs, "exit_driven");
+		d.collisions = Sql.integer(rs, "collisions");
+		d.collided = Sql.integer(rs, "collided");
 		d.routes = rs.getBoolean("routes");
 		return d;
 	};
@@ -117,6 +132,10 @@ public class TurnLanesDatasetRepository {
 	private static final String SELECT = "SELECT d.*, (SELECT COUNT(*) FROM run r WHERE r.dataset_id = d.id) AS runs, "
 			// all the trips have it or none
 			+ "(SELECT t.route IS NOT NULL FROM trip t WHERE t.dataset_id = d.id AND t.num = 1) AS routes FROM dataset d ";
+
+	/** of every dataset, or with a WHERE of some: it reads all their steps */
+	public static final String COUNT_PLACES = "UPDATE dataset SET places = (SELECT COUNT(*) FROM "
+			+ "(SELECT DISTINCT s.in_way, s.node FROM step s WHERE s.dataset_id = dataset.id))";
 
 	private final JdbcTemplate jdbc;
 
@@ -159,6 +178,15 @@ public class TurnLanesDatasetRepository {
 		jdbc.update("UPDATE dataset SET obfs = ? WHERE id = ?", obfs, id);
 	}
 
+	public void countPlaces(long id) {
+		jdbc.update(COUNT_PLACES + " WHERE id = ?", id);
+	}
+
+	public void setExits(long id, int places, int collided, int driven) {
+		jdbc.update("UPDATE dataset SET exit_places = ?, exit_collided = ?, exit_driven = ? WHERE id = ?", places, collided,
+				driven, id);
+	}
+
 	/** its trips and steps go with it; refused by the database while there is a run */
 	public boolean delete(long id) {
 		return jdbc.update("DELETE FROM dataset WHERE id = ?", id) > 0;
@@ -179,15 +207,19 @@ public class TurnLanesDatasetRepository {
 	public record ExitPlace(int tripNum, long inWay, String node, boolean collided) {
 	}
 
-	/** the places of the dataset of a run, one step of each; collided: a collision of the run or of the data is there */
+	/**
+	 * The places of the dataset of a run, one step of each; collided: a collision of the run or of the data is there.
+	 * The lists of IN depend on nothing of s: SQLite would make them anew for every place.
+	 */
 	public List<ExitPlace> findExitPlaces(long runId, long datasetId) {
-		return jdbc.query("SELECT s.trip_num, s.in_way, s.node, EXISTS (SELECT 1 FROM step x WHERE x.dataset_id = s.dataset_id "
+		return jdbc.query("SELECT s.trip_num, s.in_way, s.node, EXISTS (SELECT 1 FROM step x WHERE x.dataset_id = ? "
 				+ "AND x.in_way = s.in_way AND x.node = s.node AND (x.id IN (SELECT step_id FROM run_check WHERE run_id = ?) "
-				+ "OR x.id IN (SELECT step_id FROM dataset_check WHERE dataset_id = s.dataset_id))) AS collided "
+				+ "OR x.id IN (SELECT step_id FROM dataset_check WHERE dataset_id = ?))) AS collided "
 				+ "FROM step s WHERE s.id IN (SELECT MIN(id) FROM step WHERE dataset_id = ? "
 				+ "AND json_extract(context, '$.in.\"turn:lanes\"') IS NOT NULL AND json_array_length(context, '$.attached') > 0 "
 				+ "GROUP BY in_way, node) ORDER BY s.id", (rs, n) -> new ExitPlace(rs.getInt("trip_num"),
-				rs.getLong("in_way"), rs.getString("node"), rs.getBoolean("collided")), runId, datasetId);
+				rs.getLong("in_way"), rs.getString("node"), rs.getBoolean("collided")), datasetId, runId, datasetId,
+				datasetId);
 	}
 
 	public List<Trip> findTrips(long datasetId, int offset, int limit) {

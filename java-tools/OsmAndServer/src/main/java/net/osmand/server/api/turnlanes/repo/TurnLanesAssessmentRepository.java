@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonRawValue;
 
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Sql;
@@ -130,6 +131,9 @@ public class TurnLanesAssessmentRepository {
 		public List<DiffStep> steps = List.of();
 		/** not stored: the checks of TurnLanesSuspect that say it looks like RED */
 		public List<String> suspect = List.of();
+		/** not stored: the different collisions at its steps, see loadCollisions; null and left out when not asked for */
+		@JsonInclude(JsonInclude.Include.NON_NULL)
+		public Integer strongA, softA, strongB, softB, dataCollisions;
 	}
 
 	/** a step two runs answer otherwise at */
@@ -143,6 +147,11 @@ public class TurnLanesAssessmentRepository {
 
 	/** a trip one of the runs did not drive as the dataset has it: the step it was left at, and why; null when it was not */
 	public record LostTrip(int trip, int step, String errorA, String errorB) {
+	}
+
+	/** a step one of two runs had an instruction at after some stage, with the JSON of both, null when it had none */
+	public record Traced(long stepId, int trip, int num, long inWay, long outWay, String node, String traceA,
+	                     String traceB) {
 	}
 
 	/** what a person marked at a step on an earlier fix */
@@ -369,6 +378,18 @@ public class TurnLanesAssessmentRepository {
 				rs.getString("comment"), rs.getString("author"), Sql.bigint(rs, "updated")), datasetId);
 	}
 
+	/** the steps of the trips with a diff that either run has a trace of, in the order of the trips: seconds */
+	public List<Traced> findTraced(Assessment a) {
+		return jdbc.query("SELECT s.id, s.trip_num, s.num, s.in_way, s.out_way, s.node, a.trace AS trace_a, b.trace AS trace_b "
+				+ "FROM step s LEFT JOIN run_step a ON a.run_id = ? AND a.step_id = s.id "
+				+ "LEFT JOIN run_step b ON b.run_id = ? AND b.step_id = s.id WHERE s.dataset_id = ? AND s.trip_num IN "
+				+ "(SELECT t.trip_num FROM diff f JOIN diff_step y ON y.diff_id = f.id JOIN step t ON t.id = y.step_id "
+				+ "WHERE f.run_a = ? AND f.run_b = ? AND f.rules_ver = ?) AND (a.trace IS NOT NULL OR b.trace IS NOT NULL) "
+				+ "ORDER BY s.trip_num, s.num", (rs, n) -> new Traced(rs.getLong("id"), rs.getInt("trip_num"), rs.getInt("num"),
+				rs.getLong("in_way"), rs.getLong("out_way"), rs.getString("node"), rs.getString("trace_a"),
+				rs.getString("trace_b")), a.runA, a.runB, a.datasetId, a.runA, a.runB, a.rulesVer);
+	}
+
 	// ---------------------------------------------------------------- diff
 
 	public List<Diff> findDiffs(Assessment a) {
@@ -391,6 +412,38 @@ public class TurnLanesAssessmentRepository {
 					steps.computeIfAbsent(rs.getLong("diff_id"), k -> new ArrayList<>()).add(step(rs));
 				}, a.runA, a.runB, a.rulesVer);
 		diffs.forEach(d -> d.steps = steps.getOrDefault(d.id, List.of()));
+	}
+
+	private static final String SELECT_COLLISIONS = "FROM diff f JOIN diff_step x ON x.diff_id = f.id ";
+	private static final String OF_ASSESSMENT = "WHERE f.run_a = ? AND f.run_b = ? AND f.rules_ver = ? ";
+	/** one is a code at a lane, however many trips have it */
+	private static final String COUNT_COLLISIONS = "COUNT(DISTINCT k.code || ' ' || COALESCE(k.lane, '')) AS n ";
+
+	/** sets the numbers of collisions of the diffs of an assessment: of the answers of A, of B, and of the data */
+	public void loadCollisions(Assessment a, List<Diff> diffs) {
+		Map<Long, Diff> byId = new HashMap<>();
+		for (Diff d : diffs) {
+			d.strongA = d.softA = d.strongB = d.softB = d.dataCollisions = 0;
+			byId.put(d.id, d);
+		}
+		jdbc.query("SELECT f.id, k.run_id, k.level, " + COUNT_COLLISIONS + SELECT_COLLISIONS + "JOIN run_check k ON "
+				+ "k.step_id = x.step_id AND k.run_id IN (f.run_a, f.run_b) " + OF_ASSESSMENT + "GROUP BY f.id, k.run_id, k.level",
+				rs -> {
+					Diff d = byId.get(rs.getLong("id"));
+					boolean strong = "PROOF".equals(rs.getString("level"));
+					int n = rs.getInt("n");
+					if (rs.getLong("run_id") == a.runA) {
+						d.strongA = strong ? n : d.strongA;
+						d.softA = strong ? d.softA : n;
+					} else {
+						d.strongB = strong ? n : d.strongB;
+						d.softB = strong ? d.softB : n;
+					}
+				}, a.runA, a.runB, a.rulesVer);
+		jdbc.query("SELECT f.id, " + COUNT_COLLISIONS + SELECT_COLLISIONS + "JOIN dataset_check k ON k.step_id = x.step_id "
+				+ OF_ASSESSMENT + "GROUP BY f.id", rs -> {
+					byId.get(rs.getLong("id")).dataCollisions = rs.getInt("n");
+				}, a.runA, a.runB, a.rulesVer);
 	}
 
 	public List<DiffStep> findSteps(long diffId) {

@@ -32,6 +32,8 @@ import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Trip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Check;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckCount;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckGroup;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckRows;
+import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.CheckTrip;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Control;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run;
 import net.osmand.server.api.turnlanes.repo.TurnLanesRunRepository.Run.Source;
@@ -147,8 +149,11 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	public record Collisions(List<CheckCount> answers, List<CheckCount> data, boolean dataChecked) {
 	}
 
-	/** the collisions at a step, explain: what the model sees there, see TurnLanesCollisions.explain */
-	public record StepChecks(List<Check> answers, List<Check> data, @JsonRawValue String explain) {
+	/**
+	 * the collisions at a step, explain: what the model sees there, see TurnLanesCollisions.explain; answer: of the run,
+	 * null when it said nothing
+	 */
+	public record StepChecks(List<Check> answers, List<Check> data, @JsonRawValue String explain, String answer) {
 	}
 
 	public Collisions collisions(long runId) {
@@ -165,6 +170,19 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 				text(level).isEmpty() ? null : level, text(stage).isEmpty() ? null : stage, leftSide, offset, limit);
 	}
 
+	/** how many rows collisions has, without the filters and with them */
+	public CheckRows collisionRows(long runId, boolean data, String code, String level, String stage, Boolean leftSide) {
+		Run r = getRun(runId);
+		int total = runs.countCheckGroups(runId, r.datasetId, data, null, null, null, null, null).total();
+		return runs.countCheckGroups(runId, r.datasetId, data, text(code).isEmpty() ? null : code,
+				text(level).isEmpty() ? null : level, text(stage).isEmpty() ? null : stage, leftSide, total);
+	}
+
+	/** the trips of the row of collisions that the one of a code and lane at a step is in */
+	public List<CheckTrip> collisionTrips(long runId, boolean data, long stepId, String code, Integer lane) {
+		return runs.findCheckTrips(runId, getRun(runId).datasetId, data, stepId, code, lane);
+	}
+
 	/** of the run, or with no run of the data only */
 	public StepChecks checks(Long runId, long stepId) {
 		Step step = found(datasets.findStep(stepId), "step", stepId);
@@ -172,7 +190,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		Trip t = found(datasets.findTrip(step.datasetId(), step.tripNum()), "trip", step.tripNum());
 		JsonObject explain = TurnLanesCollisions.explain(contexts(steps), step.num() - 1, t.leftSide());
 		return new StepChecks(runId == null ? List.of() : runs.findChecks(runId, stepId), runs.findDatasetChecks(stepId),
-				explain == null ? null : GSON.toJson(explain));
+				explain == null ? null : GSON.toJson(explain), runId == null ? null : runs.findStep(runId, stepId)
+				.filter(x -> x.turn() != null).map(x -> instruction(x.turn(), x.lanes(), x.mute())).orElse(null));
 	}
 
 	/**
@@ -203,6 +222,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 				}
 			}
 			runs.insertChecks(runId, r.datasetId, collisions.crossings());
+			runs.countCollisions(runId, r.datasetId, true);
 			return null;
 		});
 	}
@@ -250,6 +270,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			}
 		}
 		runs.insertChecks(r.id, d.id, collisions.crossings());
+		runs.countCollisions(r.id, d.id, data);
+		runs.countPlaces(r.id);
 		return untraced == 0 ? null : "No trace of " + untraced + " trips: " + traceError;
 	}
 

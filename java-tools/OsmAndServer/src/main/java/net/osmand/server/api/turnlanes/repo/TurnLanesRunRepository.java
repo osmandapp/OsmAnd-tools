@@ -57,6 +57,15 @@ public class TurnLanesRunRepository {
 		public int nodes;
 		public int instructions;
 		public Integer segments;
+		/** the different places, road in and node, of its steps: nodes / places is how often a trip comes to one; 0 till its end */
+		public int places;
+		/** its collisions of level PROOF and LEAD, and the places they are at; null when it is not checked */
+		public Integer strong;
+		public Integer soft;
+		public Integer collided;
+		/** not stored: the ones of the data of its dataset */
+		public Integer dataCollisions;
+		public Integer dataCollided;
 		/** not stored: the trips it was given a route of and drove on its own one too, and how many of them went another way */
 		public int controlled;
 		public int ownDiffers;
@@ -83,13 +92,20 @@ public class TurnLanesRunRepository {
 	                      Control control) {
 	}
 
-	/** a trip driven on the build's own route too; differs: where that one leaves the trip, null when it does not */
 	/** a collision at a step; level, stage, other: of the answers only */
 	public record Check(String code, Integer lane, String level, String stage, Long other) {
 	}
 
 	/** the collisions of a kind by code and level: rows, and the places (road in, node) they are at */
 	public record CheckCount(String code, String level, int rows, int places) {
+	}
+
+	/** rows of CheckGroup: all of the run or of its dataset, the ones the filters leave, and the collisions in these */
+	public record CheckRows(int total, int filtered, int collisions) {
+	}
+
+	/** a trip with the collision of a group, and the step it is at */
+	public record CheckTrip(int trip, int step) {
 	}
 
 	/**
@@ -101,6 +117,7 @@ public class TurnLanesRunRepository {
 	                         Long other, Integer otherTrip, Integer otherStep, String otherAnswer) {
 	}
 
+	/** a trip driven on the build's own route too; differs: where that one leaves the trip, null when it does not */
 	public record Control(int trip, String differs) {
 	}
 
@@ -126,6 +143,12 @@ public class TurnLanesRunRepository {
 		r.nodes = rs.getInt("nodes");
 		r.instructions = rs.getInt("instructions");
 		r.segments = Sql.integer(rs, "segments");
+		r.places = rs.getInt("places");
+		r.strong = Sql.integer(rs, "strong");
+		r.soft = Sql.integer(rs, "soft");
+		r.collided = Sql.integer(rs, "collided");
+		r.dataCollisions = Sql.integer(rs, "data_collisions");
+		r.dataCollided = Sql.integer(rs, "data_collided");
 		r.trips = rs.getInt("trips");
 		r.controlled = rs.getInt("controlled");
 		r.ownDiffers = rs.getInt("own_differs");
@@ -140,12 +163,24 @@ public class TurnLanesRunRepository {
 			rs.getString("end"), rs.getString("obf"), rs.getInt("steps"), rs.getInt("instructions"), rs.getString("error"),
 			rs.getBoolean("controlled") ? new Control(rs.getInt("num"), rs.getString("differs")) : null);
 
-	private static final String SELECT = "SELECT r.*, d.name AS dataset, d.progress AS trips, (SELECT COUNT(*) "
+	private static final String SELECT = "SELECT r.*, d.name AS dataset, d.progress AS trips, "
+			+ "d.collisions AS data_collisions, d.collided AS data_collided, (SELECT COUNT(*) "
 			+ "FROM assessment a WHERE a.run_a = r.id OR a.run_b = r.id) AS assessments, "
 			+ "(SELECT COUNT(*) FROM run_step x WHERE x.run_id = r.id AND x.error IS NOT NULL) AS rerouted, "
 			+ "(SELECT COUNT(*) FROM run_trip c WHERE c.run_id = r.id) AS controlled, "
 			+ "(SELECT COUNT(c.differs) FROM run_trip c WHERE c.run_id = r.id) AS own_differs "
 			+ "FROM run r JOIN dataset d ON d.id = r.dataset_id ";
+
+	private static final String PLACES = "COUNT(DISTINCT s.in_way || ' ' || s.node)";
+	/** of every run, or with a WHERE of some; after the ones of the datasets, a run that drove all the steps has the same */
+	public static final String COUNT_PLACES = "UPDATE run SET places = (SELECT CASE WHEN d.nodes = run.nodes THEN d.places "
+			+ "ELSE (SELECT " + PLACES + " FROM run_step x JOIN step s ON s.id = x.step_id WHERE x.run_id = run.id) END "
+			+ "FROM dataset d WHERE d.id = run.dataset_id)";
+	public static final String COUNT_COLLISIONS = "UPDATE run SET (strong, soft, collided) = (SELECT "
+			+ "COUNT(CASE WHEN k.level = 'PROOF' THEN 1 END), COUNT(CASE WHEN k.level = 'LEAD' THEN 1 END), " + PLACES
+			+ " FROM run_check k JOIN step s ON s.id = k.step_id WHERE k.run_id = run.id)";
+	public static final String COUNT_DATA_COLLISIONS = "UPDATE dataset SET (collisions, collided) = (SELECT COUNT(*), " + PLACES
+			+ " FROM dataset_check k JOIN step s ON s.id = k.step_id WHERE k.dataset_id = dataset.id)";
 
 	private final JdbcTemplate jdbc;
 
@@ -185,7 +220,8 @@ public class TurnLanesRunRepository {
 	/** a run that has no results yet, to be driven from the start */
 	public void restart(long id, Run.Source source, boolean ownRoutes, long created) {
 		jdbc.update("UPDATE run SET source = ?, own_routes = ?, status = ?, progress = 0, error = NULL, "
-				+ "created = ?, started = NULL, updated = ?, nodes = 0, instructions = 0, segments = 0 WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
+				+ "created = ?, started = NULL, updated = ?, nodes = 0, instructions = 0, segments = 0, "
+				+ "places = 0, strong = NULL, soft = NULL, collided = NULL WHERE id = ?", source.name(), ownRoutes, Status.QUEUED.name(), created, created, id);
 	}
 
 	public void setStatus(long id, Status status, String error) {
@@ -225,8 +261,22 @@ public class TurnLanesRunRepository {
 						datasetId, c.stepId(), c.code().name(), c.lane()));
 	}
 
+	/** not checked after it */
 	public void deleteChecks(long runId) {
 		jdbc.update("DELETE FROM run_check WHERE run_id = ?", runId);
+		jdbc.update("UPDATE run SET strong = NULL, soft = NULL, collided = NULL WHERE id = ?", runId);
+	}
+
+	public void countPlaces(long runId) {
+		jdbc.update(COUNT_PLACES + " WHERE id = ?", runId);
+	}
+
+	/** when all the trips are checked; data: the ones of its dataset too */
+	public void countCollisions(long runId, long datasetId, boolean data) {
+		jdbc.update(COUNT_COLLISIONS + " WHERE id = ?", runId);
+		if (data) {
+			jdbc.update(COUNT_DATA_COLLISIONS + " WHERE id = ?", datasetId);
+		}
 	}
 
 	public List<Check> findChecks(long runId, long stepId) {
@@ -256,21 +306,7 @@ public class TurnLanesRunRepository {
 	public List<CheckGroup> findCheckGroups(long runId, long datasetId, boolean data, String code, String level,
 	                                        String stage, Boolean leftSide, int offset, int limit) {
 		List<Object> args = new java.util.ArrayList<>();
-		String where = data ? "k.dataset_id = ?" : "k.run_id = ?";
-		args.add(data ? datasetId : runId);
-		for (Object[] f : new Object[][] {{"k.code", code}, {"k.level", data ? null : level}, {"k.stage", data ? null : stage},
-				{"t.left_side", leftSide}}) {
-			if (f[1] != null) {
-				where += " AND " + f[0] + " = ?";
-				args.add(f[1]);
-			}
-		}
-		// SQLite takes the bare columns of a group from its row of MIN(step_id)
-		String groups = "SELECT k.code, k.lane, " + (data ? "NULL AS level, NULL AS stage, NULL AS other" : "k.level, k.stage, k.other")
-				+ ", s.in_way, s.node, s.out_way, t.left_side, COUNT(*) AS trips, MIN(k.step_id) AS step_id FROM "
-				+ (data ? "dataset_check k" : "run_check k") + " JOIN step s ON s.id = k.step_id "
-				+ "JOIN trip t ON t.dataset_id = s.dataset_id AND t.num = s.trip_num WHERE " + where
-				+ " GROUP BY k.code, k.lane, " + (data ? "" : "k.level, k.stage, ") + "s.in_way, s.node, s.out_way";
+		String groups = checkGroups(runId, datasetId, data, code, level, stage, leftSide, args);
 		args.add(runId);
 		args.add(runId);
 		args.add(limit);
@@ -288,12 +324,57 @@ public class TurnLanesRunRepository {
 				instruction(rs.getString("b_turn"), rs.getString("b_lanes"), rs.getBoolean("b_mute"))), args.toArray());
 	}
 
+	/** how many rows findCheckGroups has in all, and the collisions in them; total: the same without filters */
+	public CheckRows countCheckGroups(long runId, long datasetId, boolean data, String code, String level, String stage,
+	                                  Boolean leftSide, Integer total) {
+		List<Object> args = new java.util.ArrayList<>();
+		return jdbc.queryForObject("SELECT COUNT(*) AS n, COALESCE(SUM(trips), 0) AS collisions FROM ("
+				+ checkGroups(runId, datasetId, data, code, level, stage, leftSide, args) + ")", (rs, i) -> new CheckRows(
+				total == null ? rs.getInt("n") : total, rs.getInt("n"), rs.getInt("collisions")), args.toArray());
+	}
+
+	/**
+	 * All the steps of the group of findCheckGroups that the collision of a code and lane at a step is in, by trip;
+	 * empty when the step has no such collision.
+	 */
+	public List<CheckTrip> findCheckTrips(long runId, long datasetId, boolean data, long stepId, String code, Integer lane) {
+		String table = data ? "dataset_check" : "run_check", owner = data ? "dataset_id" : "run_id";
+		long id = data ? datasetId : runId;
+		return jdbc.query("SELECT DISTINCT s.trip_num, s.num FROM " + table + " o JOIN step p ON p.id = o.step_id "
+				+ "JOIN step s ON s.in_way = p.in_way AND s.node = p.node AND s.out_way = p.out_way "
+				+ "JOIN " + table + " k ON k.step_id = s.id AND k." + owner + " = o." + owner
+				+ " AND k.code = o.code AND k.lane IS o.lane " + (data ? "" : "AND k.level IS o.level AND k.stage IS o.stage ")
+				+ "WHERE o." + owner + " = ? AND o.step_id = ? AND o.code = ? AND o.lane IS ? ORDER BY s.trip_num, s.num",
+				(rs, n) -> new CheckTrip(rs.getInt("trip_num"), rs.getInt("num")), id, stepId, code, lane);
+	}
+
+	/** the query of the groups, its arguments go to args */
+	private static String checkGroups(long runId, long datasetId, boolean data, String code, String level, String stage,
+	                                  Boolean leftSide, List<Object> args) {
+		String where = data ? "k.dataset_id = ?" : "k.run_id = ?";
+		args.add(data ? datasetId : runId);
+		for (Object[] f : new Object[][] {{"k.code", code}, {"k.level", data ? null : level}, {"k.stage", data ? null : stage},
+				{"t.left_side", leftSide}}) {
+			if (f[1] != null) {
+				where += " AND " + f[0] + " = ?";
+				args.add(f[1]);
+			}
+		}
+		// SQLite takes the bare columns of a group from its row of MIN(step_id)
+		return "SELECT k.code, k.lane, " + (data ? "NULL AS level, NULL AS stage, NULL AS other" : "k.level, k.stage, k.other")
+				+ ", s.in_way, s.node, s.out_way, t.left_side, COUNT(*) AS trips, MIN(k.step_id) AS step_id FROM "
+				+ (data ? "dataset_check k" : "run_check k") + " JOIN step s ON s.id = k.step_id "
+				+ "JOIN trip t ON t.dataset_id = s.dataset_id AND t.num = s.trip_num WHERE " + where
+				+ " GROUP BY k.code, k.lane, " + (data ? "" : "k.level, k.stage, ") + "s.in_way, s.node, s.out_way";
+	}
+
 	private static String instruction(String turn, String lanes, boolean mute) {
 		return turn == null ? null : TurnLanesBaseService.instruction(turn, lanes, mute);
 	}
 
 	public void deleteDatasetChecks(long datasetId) {
 		jdbc.update("DELETE FROM dataset_check WHERE dataset_id = ?", datasetId);
+		jdbc.update("UPDATE dataset SET collisions = NULL, collided = NULL WHERE id = ?", datasetId);
 	}
 
 	/** the data of the dataset is checked: by its first run, or anew by a check */
