@@ -94,6 +94,9 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
         @Column(name = "storagename", columnDefinition = "text")
         public String storagename;
 
+        @Column(name = "renamedto", columnDefinition = "text")
+        public String renamedto;
+
         @Column(name = "gendetails", columnDefinition = "jsonb")
         @Type(JsonbType.class)
         public JsonObject details;
@@ -135,7 +138,7 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
     
     // COALESCE(length(u.data), -1))
 	@Query("select new net.osmand.server.api.repo.CloudUserFilesRepository$UserFileNoData("
-			+ " u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.storagename ) "
+			+ " u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.storagename, u.renamedto ) "
 			+ " from UserFile u "
 			+ " where u.userid = :userid  and (:name is null or u.name = :name) and (:type is null or u.type  = :type ) "
 			+ " order by updatetime desc")
@@ -146,7 +149,7 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
 	Date maxUpdatetime(@Param("userid") int userid, @Param("type") String type);
 
 	@Query("select new net.osmand.server.api.repo.CloudUserFilesRepository$UserFileNoData("
-			+ " u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.details, u.storagename ) "
+			+ " u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.details, u.storagename, u.renamedto ) "
 			+ " from UserFile u "
 			+ " where u.userid = :userid  and (:name is null or u.name = :name) and (:type is null or u.type  = :type ) "
 			+ " order by updatetime desc")
@@ -168,6 +171,7 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
 		public long zipSize;
 		public String storage;
 		public String storagename;
+		public String renamedto;
 		public JsonObject details;
 		public String deviceInfo;
 
@@ -186,16 +190,17 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
 			this.details = c.details;
 			this.storage = c.storage;
 			this.storagename = c.storagename;
+			this.renamedto = c.renamedto;
 			this.deviceInfo = null;
 		}
 
 		public UserFileNoData(long id, int userid, int deviceid, String type, String name,
-				Date updatetime, Date clienttime, Long filesize, Long zipSize, String storage, String storagename) {
-			this(id, userid, deviceid, type, name, updatetime, clienttime, filesize, zipSize, storage, null, storagename);
+				Date updatetime, Date clienttime, Long filesize, Long zipSize, String storage, String storagename, String renamedto) {
+			this(id, userid, deviceid, type, name, updatetime, clienttime, filesize, zipSize, storage, null, storagename, renamedto);
 		}
 
 		public UserFileNoData(long id, int userid, int deviceid, String type, String name,
-				Date updatetime, Date clienttime, Long filesize, Long zipSize, String storage, JsonObject details, String storagename) {
+				Date updatetime, Date clienttime, Long filesize, Long zipSize, String storage, JsonObject details, String storagename, String renamedto) {
 			this.userid = userid;
 			this.id = id;
 			this.deviceid = deviceid;
@@ -210,6 +215,7 @@ public interface CloudUserFilesRepository extends JpaRepository<UserFile, Long> 
 			this.details = details;
 			this.storage = storage;
 			this.storagename = storagename;
+			this.renamedto = renamedto;
 			this.deviceInfo = null;
 		}
 	}
