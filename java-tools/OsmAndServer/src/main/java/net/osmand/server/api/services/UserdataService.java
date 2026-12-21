@@ -324,9 +324,6 @@ public class UserdataService {
 	private void sanitizeFileNames(List<UserFileNoData> files) {
 		for(UserFileNoData f : files) {
 			f.name = sanitizeEncode(f.name);
-			if (f.renamedto != null) {
-				f.renamedto = sanitizeEncode(f.renamedto);
-			}
 		}
 	}
 
@@ -1041,18 +1038,18 @@ public class UserdataService {
 
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
-        saveDeletionMarker(name, type, deviceId, clienttime, dev, null);
+        saveDeletionMarker(name, type, deviceId, clienttime, dev);
         shareFileService.deleteShareFile(name, dev.userid);
     }
 
 	@Transactional
     public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
-        saveDeletionMarker(oldName, type, null, null, dev, newName);
+        saveDeletionMarker(oldName, type, null, null, dev);
         shareFileService.renameShareFile(oldName, newName, type, dev.userid);
     }
 
     private void saveDeletionMarker(String name, String type, Integer deviceId, Long clienttime,
-                                    CloudUserDevicesRepository.CloudUserDevice dev, String renamedto) {
+                                    CloudUserDevicesRepository.CloudUserDevice dev) {
         CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
         usf.name = name;
         usf.type = type;
@@ -1062,7 +1059,6 @@ public class UserdataService {
         usf.data = null;
         usf.filesize = -1L;
         usf.zipfilesize = -1L;
-        usf.renamedto = renamedto;
         if (clienttime != null) {
             usf.clienttime = new Date(clienttime);
         }
@@ -1880,7 +1876,7 @@ public class UserdataService {
 			String storage = (String) row.get("storage");
 			String storagename = (String) row.get("storagename");
 
-			userFileNoDataList.add(new UserFileNoData(id, uId, deviceId, type, name, updateTime, clientTime, fileSize, zipFileSize, storage, null, storagename, null));
+			userFileNoDataList.add(new UserFileNoData(id, uId, deviceId, type, name, updateTime, clientTime, fileSize, zipFileSize, storage, null, storagename));
 		}
 
 		sanitizeFileNames(userFileNoDataList);
