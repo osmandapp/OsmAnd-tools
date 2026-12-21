@@ -183,8 +183,9 @@ public class SmartFolderService {
 			}
 		}
 		UserFile infoFile = userDataService.getLastFileVersion(userId, uf.name + INFO_FILE_EXT, FILE_TYPE_GPX);
-		if (infoFile != null && infoFile.details != null && infoFile.details.has(INFO_DATA_JSON)) {
-			setAppearanceFromJson(gpxFile, infoFile.details.getAsJsonObject(INFO_DATA_JSON));
+		JsonElement infoData = infoFile != null && infoFile.details != null ? infoFile.details.get(INFO_DATA_JSON) : null;
+		if (infoData != null && infoData.isJsonObject()) {
+			setAppearanceFromJson(gpxFile, infoData.getAsJsonObject());
 		}
 		return gpxFile;
 	}
