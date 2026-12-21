@@ -94,6 +94,7 @@ public class ShareFileService {
 		String name = userFile.name.substring(userFile.name.lastIndexOf("/") + 1);
 
 		shareFile.uuid = (uniqueCode);
+		shareFile.shareKey = UUID.randomUUID();
 		shareFile.name = (name);
 		shareFile.filepath = (userFile.name);
 		shareFile.type = (userFile.type);
@@ -288,6 +289,7 @@ public class ShareFileService {
 			}
 			CloudUserFilesRepository.UserFileNoData userFile = new CloudUserFilesRepository.UserFileNoData(originalFile);
 			userFile.details.add("shareFileName", gson.toJsonTree(file.name));
+			userFile.details.addProperty("shareKey", file.shareKey.toString());
 			allFiles.add(userFile);
 		}
 		return userdataService.getUserFilesResults(allFiles, userid, false);

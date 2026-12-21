@@ -171,6 +171,7 @@ public class EmailSenderTemplate {
 
 		Mail mailObject = new Mail(fromObject, fill(subject), toObject, contentObject);
 		mailObject.from = fromObject;
+		mailObject.setTrackingSettings(disabledTracking());
 		if (bypassSendgridUnsubscribes || bypassSendgridSpamReports) {
 			mailObject.setMailSettings(new BypassSettings(bypassSendgridUnsubscribes, bypassSendgridSpamReports));
 		}
@@ -381,6 +382,18 @@ public class EmailSenderTemplate {
 			setting.setEnable(true);
 			return setting;
 		}
+	}
+
+	private static TrackingSettings disabledTracking() {
+		OpenTrackingSetting open = new OpenTrackingSetting();
+		open.setEnable(false);
+		ClickTrackingSetting click = new ClickTrackingSetting();
+		click.setEnable(false);
+		TrackingSettings tracking = new TrackingSettings();
+		tracking.setOpenTrackingSetting(open);
+		tracking.setClickTrackingSetting(click);
+
+		return tracking;
 	}
 
 	// compatible with SendGrid

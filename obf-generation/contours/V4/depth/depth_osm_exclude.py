@@ -2,11 +2,14 @@
 """Leave the coverage of detailed depth maps out of a wider depth map's OSM (contours, soundings).
 
     depth_osm_exclude.py INPUT.osm.gz OUTPUT.osm.gz --exclude COVERAGE.gpkg [--exclude ...] [--cell 0.1]
+                         [--min-length-m METRES]
 
 COVERAGE files come from depth_coverage.py (any polygon layer works). Tagged nodes (soundings) inside a coverage are
 dropped; ways (contours) are cut at the coverage edge and only their parts outside are kept, as new ways with the
-tags of the original. Everything else is copied. The coverage is split into CELL degree squares, so a way is tested
-only against the polygons near it. Relations are not supported: the input must have none.
+tags of the original. Open ways shorter than MIN_LENGTH_M after cutting are dropped: a simplified contour can
+shift across the coverage edge and leave a tiny fragment. Everything else is copied. The coverage is split into
+CELL degree squares, so a way is tested only against the polygons near it. Relations are not supported: the input
+must have none.
 """
 import argparse
 import gzip
@@ -21,6 +24,16 @@ ogr.UseExceptions()
 
 def box(w, s, e, n):
     return ogr.CreateGeometryFromWkt('POLYGON((%r %r,%r %r,%r %r,%r %r,%r %r))' % (w, s, e, s, e, n, w, n, w, s))
+
+
+def length_m(pts):
+    total = 0.0
+    for i in range(1, len(pts)):
+        lon1, lat1 = pts[i - 1]
+        lon2, lat2 = pts[i]
+        dx = (lon2 - lon1) * math.cos(math.radians((lat1 + lat2) / 2))
+        total += math.hypot(dx, lat2 - lat1) * 111320
+    return total
 
 
 class Coverage:
@@ -83,12 +96,14 @@ def main():
     parser.add_argument('output')
     parser.add_argument('--exclude', action='append', required=True, help='coverage polygons, repeatable')
     parser.add_argument('--cell', type=float, default=0.1, help='degrees')
+    parser.add_argument('--min-length-m', type=float, default=0,
+                        help='drop open ways shorter than this many metres after cutting, default 0')
     args = parser.parse_args()
     coverage = Coverage(args.exclude, args.cell)
 
     nodes = {}
     min_id = 0
-    kept = cut = dropped = points_kept = points_dropped = 0
+    kept = cut = dropped = short = points_kept = points_dropped = 0
     with gzip.open(args.input, 'rb') as src, gzip.open(args.output, 'wt', compresslevel=5) as out:
         out.write("<?xml version='1.0' encoding='UTF-8'?>\n<osm version='0.6' upload='false' generator='depth_osm_exclude'>\n")
         new_id = None
@@ -135,6 +150,10 @@ def main():
                 for part in parts:
                     if len(part) < 2:
                         continue
+                    closed = len(part) > 2 and part[0] == part[-1]
+                    if not closed and args.min_length_m > 0 and length_m(part) < args.min_length_m:
+                        short += 1
+                        continue
                     ids = []
                     for x, y in part:
                         out.write('<node id="%d" visible="true" lat="%.7f" lon="%.7f"/>\n' % (new_id, y, x))
@@ -148,8 +167,9 @@ def main():
             elif el.tag == 'relation':
                 raise SystemExit('relations are not supported: %s' % args.input)
         out.write('</osm>\n')
-    print('exclude %s: %d ways written, %d ways cut (%d left out whole), %d soundings kept, %d left out' % (
-        args.input, kept, cut, dropped, points_kept, points_dropped))
+    print('exclude %s: %d ways written, %d ways cut (%d left out whole, %d short pieces dropped), '
+          '%d soundings kept, %d left out' % (
+              args.input, kept, cut, dropped, short, points_kept, points_dropped))
 
 
 if __name__ == '__main__':
