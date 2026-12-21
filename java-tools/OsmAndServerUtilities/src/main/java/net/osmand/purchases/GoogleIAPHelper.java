@@ -7,6 +7,7 @@ import java.time.Period;
 import java.util.Currency;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import javax.annotation.Nullable;
 
@@ -16,6 +17,10 @@ import com.google.api.client.util.DateTime;
 import com.google.api.services.androidpublisher.AndroidPublisher;
 import com.google.api.services.androidpublisher.model.AutoRenewingPlan;
 import com.google.api.services.androidpublisher.model.BasePlan;
+import com.google.api.services.androidpublisher.model.DeferSubscriptionPurchaseRequest;
+import com.google.api.services.androidpublisher.model.DeferSubscriptionPurchaseResponse;
+import com.google.api.services.androidpublisher.model.DeferralContext;
+import com.google.api.services.androidpublisher.model.ItemExpiryTimeDetails;
 import com.google.api.services.androidpublisher.model.Money;
 import com.google.api.services.androidpublisher.model.OfferDetails;
 import com.google.api.services.androidpublisher.model.RegionalSubscriptionOfferPhaseConfig;
@@ -46,6 +51,26 @@ public class GoogleIAPHelper {
 	}
 
 	@Nullable
+	public Long extendSubscription(String sku, String purchaseToken, String etag, int days, boolean validateOnly) throws IOException {
+		DeferralContext context = new DeferralContext()
+				.setEtag(etag)
+				.setDeferDuration(TimeUnit.DAYS.toSeconds(days) + "s")
+				.setValidateOnly(validateOnly);
+		DeferSubscriptionPurchaseRequest request = new DeferSubscriptionPurchaseRequest().setDeferralContext(context);
+		DeferSubscriptionPurchaseResponse response = publisher.purchases().subscriptionsv2()
+				.defer(getPackageName(sku), purchaseToken, request).execute();
+		if (response != null && response.getItemExpiryTimeDetails() != null) {
+			for (ItemExpiryTimeDetails item : response.getItemExpiryTimeDetails()) {
+				if (sku.equals(item.getProductId())) {
+					return parseTime(item.getExpiryTime());
+				}
+			}
+		}
+
+		return null;
+	}
+
+	@Nullable
 	public SubscriptionPurchase getSubscriptionPurchase(SubscriptionPurchaseV2 subscription, String sku) {
 		SubscriptionPurchaseLineItem item = getLineItem(subscription, sku);
 		if (item == null) {
@@ -59,6 +84,13 @@ public class GoogleIAPHelper {
 	public static Long getExpiryTime(SubscriptionPurchaseV2 subscription, String sku) {
 		SubscriptionPurchaseLineItem item = getLineItem(subscription, sku);
 		return item != null ? parseTime(item.getExpiryTime()) : null;
+	}
+
+	@Nullable
+	public static String getOrderId(SubscriptionPurchaseV2 subscription, String sku) {
+		SubscriptionPurchaseLineItem item = getLineItem(subscription, sku);
+
+		return item != null ? item.getLatestSuccessfulOrderId() : null;
 	}
 
 	// API v1 fields from API v2: https://developer.android.com/google/play/billing/play-developer-apis-deprecations
