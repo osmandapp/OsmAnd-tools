@@ -960,6 +960,8 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			String vl = ift.value;
 			if (vl == null) {
 				vl = fromValue;
+			} else {
+				vl = applyValueTemplate(vl, originaltags);
 			}
 			vl = processSubstr(ift, vl);
 			if (ift.tagPrefix != null) {
@@ -991,6 +993,42 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			}
 			tags.put(ift.tag, fromValue);
 		}
+	}
+
+	/**
+	 * to_value="{denomination}_church;christian_church": a part with {tag} is repeated for every value
+	 * of the tag (a;b gives a_church;b_church) and dropped when the object has no such tag.
+	 */
+	static String applyValueTemplate(String template, Map<String, String> tags) {
+		if (template.indexOf('{') == -1) {
+			return template;
+		}
+		StringBuilder res = new StringBuilder();
+		for (String part : template.split(";")) {
+			int st = part.indexOf('{');
+			int end = part.indexOf('}', st + 1);
+			if (st == -1 || end == -1) {
+				appendValue(res, part);
+				continue;
+			}
+			String value = tags.get(part.substring(st + 1, end));
+			if (value == null) {
+				continue;
+			}
+			for (String v : value.split(";")) {
+				if (!v.trim().isEmpty()) {
+					appendValue(res, part.substring(0, st) + v.trim() + part.substring(end + 1));
+				}
+			}
+		}
+		return res.toString();
+	}
+
+	private static void appendValue(StringBuilder res, String value) {
+		if (res.length() > 0) {
+			res.append(';');
+		}
+		res.append(value);
 	}
 
 	private String processSubstr(TagValuePattern ift, String vl) {

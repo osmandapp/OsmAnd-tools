@@ -27,6 +27,21 @@ public class MapRenderingTypesEncoderTest {
     }
 
     @Test
+    public void testValueTemplate() {
+        Map<String, String> tags = new LinkedHashMap<>();
+        tags.put("denomination", "catholic");
+        String template = "{denomination}_church;christian_church";
+        assertEquals("catholic_church;christian_church",
+                MapRenderingTypesEncoder.applyValueTemplate(template, tags));
+        tags.put("denomination", "catholic; protestant");
+        assertEquals("catholic_church;protestant_church;christian_church",
+                MapRenderingTypesEncoder.applyValueTemplate(template, tags));
+        tags.remove("denomination");
+        assertEquals("christian_church", MapRenderingTypesEncoder.applyValueTemplate(template, tags));
+        assertEquals("mosque", MapRenderingTypesEncoder.applyValueTemplate("mosque", tags));
+    }
+
+    @Test
     public void testTransformOsmcAndColorTags() {
         Map<String, String> actual;
         for (Map<String, String> tags : tagsList) {
