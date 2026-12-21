@@ -124,7 +124,6 @@ public class VectorTileController {
 		// for local debug :
 		//BufferedImage img = null;
 		BufferedImage img = tile.getCacheRuntimeImage();
-		tile.touch();
 		if (img == null) {
 			ResponseEntity<String> err = osmAndMapsService.renderMetaTile(tile, tileMemoryCache);
 			img = tile.runtimeImage;
@@ -160,7 +159,6 @@ public class VectorTileController {
 			return ResponseEntity.badRequest().body("Unexpected error during rendering");
 		}
 		tileMemoryCache.conditionalCleanupCache();
-		tile.touch();
 
 		return ResponseEntity.ok()
 				.header("Cache-Control", "public, max-age=2592000")

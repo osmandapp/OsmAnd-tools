@@ -1,18 +1,15 @@
 package net.osmand.server.tileManager;
 
-import org.jetbrains.annotations.NotNull;
-
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 
-public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVectorTile> {
+public class MapboxVectorTile implements TileCacheProvider {
 	public static final int MIN_SHIFT = -3;
 	public static final int MAX_SHIFT = 3;
 	public static final int MAX_ZOOM = 22;
 	private static final int MAX_MVT_TILES_ZOOM = 15;
 	private byte[] runtimeTile;
-	private long lastAccess;
 	private String tileId;
 	private final TileServerConfig cfg;
 	public final int x;
@@ -41,15 +38,12 @@ public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVec
 	}
 
 	public synchronized void touch() {
-		lastAccess = System.currentTimeMillis();
+		long lastAccess = System.currentTimeMillis();
 		File cacheFile = getCacheFile(".mvt");
 		if (cacheFile != null && cacheFile.exists()) {
 			long lastModifiedTime = cacheFile.lastModified();
 			if (lastAccess > lastModifiedTime + THREE_HOURS_IN_MILLIS) {
-				boolean success = cacheFile.setLastModified(lastAccess);
-				if (!success) {
-					lastAccess = lastModifiedTime;
-				}
+				cacheFile.setLastModified(lastAccess);
 			}
 		}
 	}
@@ -118,10 +112,5 @@ public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVec
 	@Override
 	public void setTile(Object tile) {
 		runtimeTile = (byte[]) tile;
-	}
-
-	@Override
-	public int compareTo(@NotNull MapboxVectorTile o) {
-		return Long.compare(lastAccess, o.lastAccess);
 	}
 }

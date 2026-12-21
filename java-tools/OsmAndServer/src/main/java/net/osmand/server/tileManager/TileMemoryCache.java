@@ -4,8 +4,10 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-public class TileMemoryCache<T extends TileCacheProvider & Comparable<T>> {
-	private final Map<String, T> cacheMap = new ConcurrentHashMap<>();
+public class TileMemoryCache<T extends TileCacheProvider> {
+	// Default initial capacity (16) and load factor (0.75f).
+	// Access order (true) lets trimCache() evict the least recently used (LRU) tiles first.
+	private final Map<String, T> cacheMap = Collections.synchronizedMap(new LinkedHashMap<>(16, 0.75f, true));
 	private final Map<String, Object> lockMap = new ConcurrentHashMap<>();
 
 	private static final int MAX_RUNTIME_IMAGE_CACHE_SIZE = 80;
@@ -43,10 +45,12 @@ public class TileMemoryCache<T extends TileCacheProvider & Comparable<T>> {
 	}
 
 	private void trimCache() {
-		List<T> sortedCache = new ArrayList<>(cacheMap.values());
-		Collections.sort(sortedCache);
+		List<T> orderedCache;
+		synchronized (cacheMap) {
+			orderedCache = new ArrayList<>(cacheMap.values());
+		}
 		List<T> imageTiles = new ArrayList<>();
-		for (T tile : sortedCache) {
+		for (T tile : orderedCache) {
 			if (tile.getTile() != null) {
 				imageTiles.add(tile);
 			}
@@ -58,10 +62,10 @@ public class TileMemoryCache<T extends TileCacheProvider & Comparable<T>> {
 			}
 		}
 		if (cacheMap.size() >= MAX_RUNTIME_TILES_CACHE_SIZE) {
-			Iterator<T> it = sortedCache.iterator();
+			Iterator<T> it = orderedCache.iterator();
 			while (cacheMap.size() >= MAX_RUNTIME_TILES_CACHE_SIZE / 2 && it.hasNext()) {
 				T tile = it.next();
-				cacheMap.remove(tile.getTileId());
+				cacheMap.remove(tile.getTileId(), tile);
 			}
 		}
 	}
