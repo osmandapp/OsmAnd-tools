@@ -5,7 +5,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+
+import java.util.Map;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -33,9 +34,9 @@ public class ShareFileServiceTest {
 		share.filepath = "Folder/a.gpx";
 		share.name = "a.gpx";
 		share.type = GPX;
-		when(repository.findByOwneridAndFilepath(OWNER_ID, "Folder/a.gpx")).thenReturn(share);
+		Map<String, ShareFile> shareFiles = Map.of("Folder/a.gpx", share);
 
-		service.renameShareFile("Folder/a.gpx", "Other/b.gpx", GPX, OWNER_ID);
+		service.renameShareFile("Folder/a.gpx", "Other/b.gpx", shareFiles);
 
 		assertEquals("Other/b.gpx", share.filepath);
 		assertEquals("b.gpx", share.name);

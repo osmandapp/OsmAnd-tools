@@ -1039,13 +1039,14 @@ public class UserdataService {
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
         saveDeletionMarker(name, type, deviceId, clienttime, dev);
-        shareFileService.deleteShareFile(name, dev.userid);
+        shareFileService.deleteShareFile(name, type, dev.userid);
     }
 
 	@Transactional
-    public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
+    public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev,
+                                  Map<String, ShareFileRepository.ShareFile> shareFiles) {
         saveDeletionMarker(oldName, type, null, null, dev);
-        shareFileService.renameShareFile(oldName, newName, type, dev.userid);
+        shareFileService.renameShareFile(oldName, newName, shareFiles);
     }
 
     private void saveDeletionMarker(String name, String type, Integer deviceId, Long clienttime,

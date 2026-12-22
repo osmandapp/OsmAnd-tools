@@ -48,7 +48,7 @@ public class FavoriteServiceTest {
 
 		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
 		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any());
+		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
 	}
 
 	@Test
@@ -56,7 +56,7 @@ public class FavoriteServiceTest {
 		service.renameFavFolder(OLD_NAME, OLD_NAME, group, dev);
 
 		verify(userdataService).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any());
+		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
 		verify(userdataService, never()).getLastFileVersion(dev.userid, OLD_NAME, FILE_TYPE_FAVOURITES);
 	}
 }

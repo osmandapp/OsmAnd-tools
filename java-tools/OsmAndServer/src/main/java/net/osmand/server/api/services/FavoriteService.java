@@ -27,6 +27,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Date;
+import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 import static net.osmand.router.RouteExporter.OSMAND_ROUTER_V2;
@@ -66,18 +67,14 @@ public class FavoriteService {
     @Transactional(rollbackOn = IOException.class)
     public ResponseEntity<String> renameFavFolder(String oldName, String newName, StorageService.InternalZipFile fl, CloudUserDevicesRepository.CloudUserDevice dev) throws IOException {
         boolean renamed = !oldName.equals(newName);
-        if (renamed) {
-            if (isNonDeletedCloudFile(userdataService.getLastFileVersion(dev.userid, newName, FILE_TYPE_FAVOURITES))) {
-                return ResponseEntity.badRequest().body(ERROR_GROUP_EXISTS_MSG);
-            }
-            if (shareFileService.isShareMoveBlocked(oldName, newName, FILE_TYPE_FAVOURITES, dev.userid)) {
-                return ResponseEntity.badRequest().body(ShareFileService.SHARE_EXISTS_ERROR);
-            }
+        if (renamed && isNonDeletedCloudFile(userdataService.getLastFileVersion(dev.userid, newName, FILE_TYPE_FAVOURITES))) {
+            return ResponseEntity.badRequest().body(ERROR_GROUP_EXISTS_MSG);
         }
         userdataService.validateUserForUpload(dev, FILE_TYPE_FAVOURITES, fl.getSize());
         userdataService.uploadFile(fl, dev, newName, FILE_TYPE_FAVOURITES, System.currentTimeMillis());
         if (renamed) {
-            userdataService.deleteRenamedFile(oldName, newName, FILE_TYPE_FAVOURITES, dev);
+            userdataService.deleteRenamedFile(oldName, newName, FILE_TYPE_FAVOURITES, dev,
+                    shareFileService.getShareFilesByPaths(dev.userid, FILE_TYPE_FAVOURITES, List.of(oldName, newName)));
         }
         
         return userdataService.ok();

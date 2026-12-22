@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.transaction.Transactional;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
+import net.osmand.server.api.repo.ShareFileRepository;
 import net.osmand.server.controllers.pub.UserSessionResources;
 import net.osmand.server.utils.exception.OsmAndPublicApiException;
 import net.osmand.shared.gpx.GpxFile;
@@ -93,17 +94,18 @@ public class RenameFileService {
 		List<PreparedRename> renames = new ArrayList<>();
 		for (CloudUserFilesRepository.UserFile file : tracks) {
 			String newName = newFolderName + file.name.substring(folderName.length());
-			if (shareFileService.isShareMoveBlocked(file.name, newName, type, dev.userid)) {
-				return ResponseEntity.badRequest().body(ShareFileService.SHARE_EXISTS_ERROR);
-			}
 			Optional<PreparedRename> rename = prepareRename(file, newName, infoFiles.get(file.name + INFO_FILE_EXT));
 			if (rename.isEmpty()) {
 				return ResponseEntity.badRequest().body(RENAME_INFO_ERROR);
 			}
 			renames.add(rename.get());
 		}
+		List<String> paths = renames.stream()
+				.flatMap(rename -> sharePaths(rename.file().name, rename.newName()).stream())
+				.toList();
+		Map<String, ShareFileRepository.ShareFile> shareFiles = shareFileService.getShareFilesByPaths(dev.userid, type, paths);
 		for (PreparedRename rename : renames) {
-			applyRename(rename, type, dev, false, session);
+			applyRename(rename, type, dev, false, shareFiles, session);
 		}
 
 		return userdataService.ok();
@@ -119,9 +121,6 @@ public class RenameFileService {
 		if (isNonDeletedCloudFile(userdataService.getLastFileVersion(dev.userid, newName, type))) {
 			return ResponseEntity.badRequest().body(FILE_EXISTS_ERROR);
 		}
-		if (!saveCopy && shareFileService.isShareMoveBlocked(oldName, newName, type, dev.userid)) {
-			return ResponseEntity.badRequest().body(ShareFileService.SHARE_EXISTS_ERROR);
-		}
 		Optional<ResponseEntity<String>> quotaError = checkQuota(dev, type, zipSize(file));
 		if (quotaError.isPresent()) {
 			return quotaError.get();
@@ -131,8 +130,10 @@ public class RenameFileService {
 		if (rename.isEmpty()) {
 			return ResponseEntity.badRequest().body(RENAME_INFO_ERROR);
 		}
+		Map<String, ShareFileRepository.ShareFile> shareFiles = saveCopy ? Map.of()
+				: shareFileService.getShareFilesByPaths(dev.userid, type, sharePaths(oldName, newName));
 
-		return applyRename(rename.get(), type, dev, saveCopy, session);
+		return applyRename(rename.get(), type, dev, saveCopy, shareFiles, session);
 	}
 
 	private Optional<ResponseEntity<String>> checkQuota(CloudUserDevicesRepository.CloudUserDevice dev, String type, long size) {
@@ -145,12 +146,17 @@ public class RenameFileService {
 		}
 	}
 
+	private static List<String> sharePaths(String oldName, String newName) {
+		return List.of(oldName, newName, oldName + INFO_FILE_EXT, newName + INFO_FILE_EXT);
+	}
+
 	private static long zipSize(CloudUserFilesRepository.UserFile file) {
 		return file.zipfilesize != null ? file.zipfilesize : 0;
 	}
 
 	private ResponseEntity<String> applyRename(PreparedRename rename, String type, CloudUserDevicesRepository.CloudUserDevice dev,
-	                                           boolean saveCopy, HttpSession session) throws IOException {
+	                                           boolean saveCopy, Map<String, ShareFileRepository.ShareFile> shareFiles,
+	                                           HttpSession session) throws IOException {
 		CloudUserFilesRepository.UserFile file = rename.file();
 		String oldName = file.name;
 		String newName = rename.newName();
@@ -169,12 +175,12 @@ public class RenameFileService {
 		}
 		if (!saveCopy) {
 			if (rename.renamedInfo() != null) {
-				userdataService.deleteRenamedFile(oldName + INFO_FILE_EXT, newName + INFO_FILE_EXT, FILE_TYPE_GPX, dev);
+				userdataService.deleteRenamedFile(oldName + INFO_FILE_EXT, newName + INFO_FILE_EXT, FILE_TYPE_GPX, dev, shareFiles);
 			} else if (rename.hasInfo()) {
 				userdataService.deleteFile(oldName + INFO_FILE_EXT, FILE_TYPE_GPX, null, null, dev);
 			}
 			//delete file with old name
-			userdataService.deleteRenamedFile(oldName, newName, type, dev);
+			userdataService.deleteRenamedFile(oldName, newName, type, dev, shareFiles);
 		}
 
 		return res;

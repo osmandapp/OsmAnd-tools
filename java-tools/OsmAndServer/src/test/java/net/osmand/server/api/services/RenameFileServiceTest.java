@@ -66,13 +66,13 @@ public class RenameFileServiceTest {
 		assertEquals(HttpStatus.OK, response.getStatusCode());
 		verify(userdataService).validateUserForUpload(dev, GPX, 50L);
 		verify(userdataService).saveFileAs(track, dev, "Other/renamed.gpx", false);
-		verify(userdataService).deleteRenamedFile("Folder/hike.gpx", "Other/renamed.gpx", GPX, dev);
+		verify(userdataService).deleteRenamedFile(eq("Folder/hike.gpx"), eq("Other/renamed.gpx"), eq(GPX), eq(dev), any());
 		ArgumentCaptor<StorageService.InternalZipFile> zip = ArgumentCaptor.forClass(StorageService.InternalZipFile.class);
 		verify(userdataService).uploadFile(zip.capture(), eq(dev), eq("Other/renamed.gpx.info"), eq(GPX), anyLong());
 		String renamedInfo = unzip(zip.getValue());
 		assertTrue(renamedInfo, renamedInfo.contains("\"file\":\"\\/tracks\\/Other\\/renamed.gpx\""));
 		assertTrue(renamedInfo, renamedInfo.contains("\"color\":\"#ff0000\""));
-		verify(userdataService).deleteRenamedFile("Folder/hike.gpx.info", "Other/renamed.gpx.info", GPX, dev);
+		verify(userdataService).deleteRenamedFile(eq("Folder/hike.gpx.info"), eq("Other/renamed.gpx.info"), eq(GPX), eq(dev), any());
 	}
 
 	@Test
@@ -95,7 +95,7 @@ public class RenameFileServiceTest {
 		service.renameFile("Folder/hike.gpx", "Folder/hike - 1.gpx", GPX, dev, true, null);
 
 		verify(userdataService).saveFileAs(track, dev, "Folder/hike - 1.gpx", true);
-		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any());
+		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
 		verify(userdataService, never()).deleteFile(anyString(), anyString(), any(), any(), any());
 	}
 
@@ -119,10 +119,10 @@ public class RenameFileServiceTest {
 		verify(userdataService).saveFileAs(withInfo, dev, "Renamed/with-info.gpx", false);
 		verify(userdataService).saveFileAs(lostInfoTrack, dev, "Renamed/lost-info.gpx", false);
 		verify(userdataService).uploadFile(any(), eq(dev), eq("Renamed/with-info.gpx.info"), eq(GPX), anyLong());
-		verify(userdataService).deleteRenamedFile("Folder/plain.gpx", "Renamed/plain.gpx", GPX, dev);
-		verify(userdataService).deleteRenamedFile("Folder/with-info.gpx", "Renamed/with-info.gpx", GPX, dev);
-		verify(userdataService).deleteRenamedFile("Folder/with-info.gpx.info", "Renamed/with-info.gpx.info", GPX, dev);
-		verify(userdataService).deleteRenamedFile("Folder/lost-info.gpx", "Renamed/lost-info.gpx", GPX, dev);
+		verify(userdataService).deleteRenamedFile(eq("Folder/plain.gpx"), eq("Renamed/plain.gpx"), eq(GPX), eq(dev), any());
+		verify(userdataService).deleteRenamedFile(eq("Folder/with-info.gpx"), eq("Renamed/with-info.gpx"), eq(GPX), eq(dev), any());
+		verify(userdataService).deleteRenamedFile(eq("Folder/with-info.gpx.info"), eq("Renamed/with-info.gpx.info"), eq(GPX), eq(dev), any());
+		verify(userdataService).deleteRenamedFile(eq("Folder/lost-info.gpx"), eq("Renamed/lost-info.gpx"), eq(GPX), eq(dev), any());
 		verify(userdataService).deleteFile("Folder/lost-info.gpx.info", GPX, null, null, dev);
 		verify(userdataService, never()).getLastFileVersion(any(Integer.class), anyString(), anyString());
 	}
@@ -153,7 +153,7 @@ public class RenameFileServiceTest {
 	private void verifyNothingWritten() throws IOException {
 		verify(userdataService, never()).saveFileAs(any(), any(), anyString(), anyBoolean());
 		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any());
+		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
 		verify(userdataService, never()).deleteFile(anyString(), anyString(), any(), any(), any());
 	}
 
