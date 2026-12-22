@@ -109,7 +109,12 @@ class TurnLanesCauses {
 
 	/** as the crow flies: what is farther than that is farther by road too */
 	private static double distance(Traced from, Traced to) {
-		String[] p = from.node().split(","), q = to.node().split(",");
+		return metres(from.node(), to.node());
+	}
+
+	/** between two nodes, "lat, lon" each */
+	static double metres(String from, String to) {
+		String[] p = from.split(","), q = to.split(",");
 		return MapUtils.getDistance(Double.parseDouble(p[0].trim()), Double.parseDouble(p[1].trim()),
 				Double.parseDouble(q[0].trim()), Double.parseDouble(q[1].trim()));
 	}

@@ -674,6 +674,46 @@ public class TurnLanesServicesTest {
 		Assert.assertEquals(1, r.get(0).stepId());
 	}
 
+	/**
+	 * Trip 5265 of "Cases_v2 regions 20K", Canberra: the dataset goes over the copies of a way made for a restriction
+	 * (osmand_via_copy), the build puts the way itself there (OsmAnd#27491). It is the same street.
+	 */
+	@Test
+	public void realRoadsInPlaceOfViaCopies() {
+		List<Step> steps = List.of(new Step(1, 1, 1, 1, 666869534, 333933977, "-35.319686, 149.135389", "{}"),
+				new Step(2, 1, 1, 2, 333933977, 2062749196169L, "-35.319697, 149.135166", "{}"),
+				new Step(3, 1, 1, 3, 2062749196169L, 1512993382281L, "-35.319675, 149.135156", "{}"),
+				new Step(4, 1, 1, 4, 1512993382281L, 1288854395, "-35.319535, 149.135276", "{}"),
+				new Step(5, 1, 1, 5, 1288854395, 5117413, "-35.319415, 149.135386", "{}"));
+		String before = "[{'in':666869534,'out':333933977,'node':'-35.319686, 149.135389'},",
+				after = "{'in':1288854395,'out':5117413,'node':'-35.319415, 149.135386','turn':'C','mute':true,'dist':9}]";
+		List<RunStep> r = TurnLanesRunService.results(5, steps, answer(before
+				+ "{'in':333933977,'out':5117415,'node':'-35.319697, 149.135156','turn':'TR','lanes':'C|C|+TR','mute':false,'dist':90},"
+				+ "{'in':5117415,'out':1288854395,'node':'-35.319535, 149.135276'}," + after));
+		Assert.assertEquals(Arrays.asList(null, null, null, null, null), r.stream().map(RunStep::error).toList());
+		Assert.assertEquals(Arrays.asList(null, "TR", null, null, "C"), r.stream().map(RunStep::turn).toList());
+		Assert.assertEquals("C|C|+TR", r.get(1).lanes());
+		Assert.assertEquals("no road begins at the second copy", Arrays.asList(true, true, false, true, true),
+				r.stream().map(RunStep::segmentStart).toList());
+
+		// the copies as they are in the dataset
+		r = TurnLanesRunService.results(5, steps, answer(before
+				+ "{'in':333933977,'out':2062749196169,'node':'-35.319697, 149.135166','turn':'TR','mute':false,'dist':3},"
+				+ "{'in':2062749196169,'out':1512993382281,'node':'-35.319675, 149.135156','turn':'TR','mute':false,'dist':90},"
+				+ "{'in':1512993382281,'out':1288854395,'node':'-35.319535, 149.135276'}," + after));
+		Assert.assertEquals(Arrays.asList(null, "TR", "TR", null, "C"), r.stream().map(RunStep::turn).toList());
+
+		// round the block to the same road, and a way that does not come back: these are other routes
+		r = TurnLanesRunService.results(5, steps, answer(before
+				+ "{'in':333933977,'out':7,'node':'-35.319697, 149.135156'},{'in':7,'out':8,'node':'-35.321000, 149.137000'},"
+				+ "{'in':8,'out':1288854395,'node':'-35.319535, 149.135276'}," + after));
+		Assert.assertEquals("Another route: 333933977 -> 7 at -35.319697, 149.135156", r.get(1).error());
+		Assert.assertEquals(2, r.size());
+		r = TurnLanesRunService.results(5, steps, answer(before
+				+ "{'in':333933977,'out':7,'node':'-35.319697, 149.135156'},{'in':7,'out':8,'node':'-35.319535, 149.135276'}]"));
+		Assert.assertEquals("Another route: 333933977 -> 7 at -35.319697, 149.135156", r.get(1).error());
+	}
+
 	/** the lists of the page: trips by map, a run with a trip it drove otherwise, and a diff without that trip */
 	@Test
 	public void lists() {

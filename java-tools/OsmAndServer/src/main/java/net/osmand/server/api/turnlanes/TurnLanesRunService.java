@@ -411,9 +411,19 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	}
 
 	/**
+	 * From this id on a way is not of OSM but a copy the map generator made for a restriction over several ways
+	 * (osmand_via_copy, MultiViaRestrictions): 2^40 and more, or 2^35 and more as ObfConstants.getOsmId reads some.
+	 */
+	static final long VIA_COPY = 1L << 35;
+	/** metres between a node of a copy and the one of the real road it stands for */
+	private static final double COPY_NODE_M = 50;
+	/** and between the two where the copies end, which is a node of the real roads */
+	private static final double REJOIN_M = 5;
+
+	/**
 	 * What the build said at the steps of a trip. A route is cut into pieces of a road by the build too, so a step on
 	 * one road may be missing in either of them. Where the build leaves the trip is the error of that step, and the
-	 * steps after it have no result.
+	 * steps after it have no result. A build that takes the real roads where the trip has their copies does not leave it.
 	 */
 	static List<RunStep> results(long runId, List<Step> steps, JsonObject answer) {
 		if (answer.has("error")) {
@@ -427,15 +437,31 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		}
 		List<RunStep> out = new ArrayList<>();
 		int k = 0;
-		for (Step s : steps) {
+		for (int i = 0; i < steps.size(); i++) {
+			Step s = steps.get(i);
 			int at = k;
 			while (at < driven.size() && driven.get(at).sameRoad() && !driven.get(at).isAt(s)) {
 				at++;
 			}
 			boolean found = at < driven.size() && driven.get(at).isAt(s);
 			if (!found && s.inWay() == s.outWay()) {
-				out.add(new RunStep(runId, s.id(), null, null, false, null, null, null, false));
+				out.add(silent(runId, s));
 				continue;
+			}
+			if (!found && s.outWay() >= VIA_COPY) {
+				int last = i;
+				while (last < steps.size() - 1 && steps.get(last).outWay() >= VIA_COPY) {
+					last++;
+				}
+				int rejoined = rejoin(steps.get(last), driven, k);
+				List<RunStep> real = rejoined < 0 ? null
+						: onRealRoads(runId, steps.subList(i, last + 1), driven.subList(k, rejoined + 1), traceOk);
+				if (real != null) {
+					out.addAll(real);
+					i = last;
+					k = rejoined + 1;
+					continue;
+				}
 			}
 			for (Driven extra : driven.subList(k, at)) {
 				if (extra.answer.has("turn")) {
@@ -459,6 +485,57 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			}
 		}
 		return out;
+	}
+
+	/** where the build comes to the road the copies of the trip end at, from k on; -1 when it does not */
+	private static int rejoin(Step end, List<Driven> driven, int k) {
+		for (int i = k; i < driven.size(); i++) {
+			Driven d = driven.get(i);
+			if (d.out == end.outWay() && TurnLanesCauses.metres(d.node, end.node()) < REJOIN_M) {
+				return i;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * The steps of a trip over copies by what the build said on the real roads: each answer is of the nearest step, in
+	 * their order, the last one of the last. A step without one is silent. Null when it is another way after all, or an
+	 * instruction has no step.
+	 */
+	private static List<RunStep> onRealRoads(long runId, List<Step> steps, List<Driven> driven, boolean traceOk) {
+		int last = steps.size() - 1;
+		Driven[] at = new Driven[steps.size()];
+		at[last] = driven.get(driven.size() - 1);
+		int from = 0;
+		for (Driven d : driven.subList(0, driven.size() - 1)) {
+			boolean turn = d.answer.has("turn");
+			int near = -1;
+			double min = COPY_NODE_M;
+			for (int i = from; i < last; i++) {
+				double m = TurnLanesCauses.metres(d.node, steps.get(i).node());
+				if (m < min && (at[i] == null || turn && !at[i].answer.has("turn"))) {
+					min = m;
+					near = i;
+				}
+			}
+			if (near >= 0) {
+				at[near] = d;
+				from = near;
+			} else if (turn || !d.sameRoad() && steps.stream().noneMatch(s -> TurnLanesCauses.metres(d.node, s.node()) < COPY_NODE_M)) {
+				return null;
+			}
+		}
+		List<RunStep> out = new ArrayList<>();
+		for (int i = 0; i <= last; i++) {
+			out.add(at[i] == null ? silent(runId, steps.get(i)) : result(runId, steps.get(i), at[i].answer, traceOk));
+		}
+		return out;
+	}
+
+	/** no segment of the build's route begins there */
+	private static RunStep silent(long runId, Step s) {
+		return new RunStep(runId, s.id(), null, null, false, null, null, null, false);
 	}
 
 	private static RunStep result(long runId, Step s, JsonObject a, boolean traceOk) {
