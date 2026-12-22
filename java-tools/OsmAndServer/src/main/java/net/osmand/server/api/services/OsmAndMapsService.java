@@ -1242,6 +1242,9 @@ public class OsmAndMapsService {
 		if (rp.useNativeRouting || rp.useNativeApproximation || rp.noGlobalFile || rp.calcMode != null) {
 			return null;
 		}
+		if (rp.noConditionals || rp.routeCalculationTime >= 0) {
+			return null;
+		}
 		RoutingCacheContext cache = lockRoutingCache(router, rp, di);
 		if (cache == null) {
 			return null;
