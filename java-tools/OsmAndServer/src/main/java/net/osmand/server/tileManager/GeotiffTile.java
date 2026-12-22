@@ -1,16 +1,14 @@
 package net.osmand.server.tileManager;
 
 import net.osmand.server.controllers.pub.GeotiffTileController;
-import org.jetbrains.annotations.NotNull;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.File;
 import java.io.IOException;
 
-public class GeotiffTile implements TileCacheProvider, Comparable<GeotiffTile> {
+public class GeotiffTile implements TileCacheProvider {
 	private BufferedImage runtimeImage;
-	private long lastAccess;
 	private String tileId;
 	private final TileServerConfig cfg;
 	private final GeotiffTileController.TileType tileType;
@@ -26,7 +24,6 @@ public class GeotiffTile implements TileCacheProvider, Comparable<GeotiffTile> {
 		this.y = y;
 		this.z = z;
 		setTileId();
-		touch();
 	}
 
 	public synchronized void setRuntimeImage(BufferedImage runtimeImage) {
@@ -34,15 +31,12 @@ public class GeotiffTile implements TileCacheProvider, Comparable<GeotiffTile> {
 	}
 
 	public synchronized void touch() {
-		lastAccess = System.currentTimeMillis();
+		long lastAccess = System.currentTimeMillis();
 		File cacheFile = getCacheFile(".png");
 		if (cacheFile != null && cacheFile.exists()) {
 			long lastModifiedTime = cacheFile.lastModified();
 			if (lastAccess > lastModifiedTime + THREE_HOURS_IN_MILLIS) {
-				boolean success = cacheFile.setLastModified(lastAccess);
-				if (!success) {
-					lastAccess = lastModifiedTime;
-				}
+				cacheFile.setLastModified(lastAccess);
 			}
 		}
 	}
@@ -103,10 +97,5 @@ public class GeotiffTile implements TileCacheProvider, Comparable<GeotiffTile> {
 	@Override
 	public void setTile(Object tile) {
 		runtimeImage = (BufferedImage) tile;
-	}
-
-	@Override
-	public int compareTo(@NotNull GeotiffTile o) {
-		return Long.compare(lastAccess, o.lastAccess);
 	}
 }

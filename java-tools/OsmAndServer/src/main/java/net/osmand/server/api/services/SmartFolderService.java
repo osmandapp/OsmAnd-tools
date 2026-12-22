@@ -183,8 +183,9 @@ public class SmartFolderService {
 			}
 		}
 		UserFile infoFile = userDataService.getLastFileVersion(userId, uf.name + INFO_FILE_EXT, FILE_TYPE_GPX);
-		if (infoFile != null && infoFile.details != null && infoFile.details.has(INFO_DATA_JSON)) {
-			setAppearanceFromJson(gpxFile, infoFile.details.getAsJsonObject(INFO_DATA_JSON));
+		JsonElement infoData = infoFile != null && infoFile.details != null ? infoFile.details.get(INFO_DATA_JSON) : null;
+		if (infoData != null && infoData.isJsonObject()) {
+			setAppearanceFromJson(gpxFile, infoData.getAsJsonObject());
 		}
 		return gpxFile;
 	}
@@ -200,13 +201,14 @@ public class SmartFolderService {
 	}
 
 	private void setAppearanceFromJson(GpxFile gpxFile, JsonObject details) {
-		JsonElement color = details.get(COLOR_NAME_EXTENSION);
+		Map<String, String> appearance = webUserdataService.getInfoAppearance(details);
+		String color = appearance.get(COLOR_NAME_EXTENSION);
 		if (color != null) {
-			gpxFile.setColor(color.getAsString());
+			gpxFile.setColor(color);
 		}
-		JsonElement width = details.get(LINE_WIDTH_EXTENSION);
+		String width = appearance.get(LINE_WIDTH_EXTENSION);
 		if (width != null) {
-			gpxFile.setWidth(width.getAsString());
+			gpxFile.setWidth(width);
 		}
 	}
 

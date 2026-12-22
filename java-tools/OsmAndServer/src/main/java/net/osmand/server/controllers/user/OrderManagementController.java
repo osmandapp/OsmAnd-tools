@@ -26,6 +26,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.*;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -281,5 +282,57 @@ public class OrderManagementController {
 		}
 		LOG.info("link-user: " + EmailSenderService.shortenEmail(auth.getName()) + " linked " + sku + " / " + orderId + " to user " + userId);
 		return ResponseEntity.ok().build();
+	}
+
+	@GetMapping("/orders/extend/preview")
+	@PreAuthorize("hasAnyAuthority(T(net.osmand.server.WebSecurityConfiguration).ROLE_ADMIN, T(net.osmand.server.WebSecurityConfiguration).ROLE_SUPPORT)")
+	@ResponseBody
+	public ResponseEntity<?> previewSubscriptionExtension(@RequestParam String sku,
+	                                                      @RequestParam String orderId,
+	                                                      @RequestParam int days) {
+		if (StringUtils.isBlank(sku) || StringUtils.isBlank(orderId)) {
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("sku and orderId are required");
+		}
+		try {
+			// asks the store and changes nothing: Google checks the extension with validateOnly, Apple only returns the current date
+			return ResponseEntity.ok(orderManagementService.previewSubscriptionExtension(orderId.trim(), sku.trim(), days));
+		} catch (IOException | RuntimeException e) {
+			return extensionError("preview", sku, orderId, e);
+		}
+	}
+
+	@PostMapping("/orders/extend")
+	@PreAuthorize("hasAnyAuthority(T(net.osmand.server.WebSecurityConfiguration).ROLE_ADMIN, T(net.osmand.server.WebSecurityConfiguration).ROLE_SUPPORT)")
+	@ResponseBody
+	public ResponseEntity<?> extendSubscription(Authentication auth,
+	                                            @RequestParam String sku,
+	                                            @RequestParam String orderId,
+	                                            @RequestParam int days,
+	                                            @RequestParam int reason,
+	                                            @RequestParam String note,
+	                                            @RequestParam long previewedExpireTime) {
+		if (StringUtils.isBlank(sku) || StringUtils.isBlank(orderId)) {
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("sku and orderId are required");
+		}
+		OrderManagementService.SubscriptionExtensionResult extension;
+		try {
+			extension = orderManagementService.extendSubscription(orderId.trim(), sku.trim(), days, reason, note, previewedExpireTime);
+		} catch (IOException | RuntimeException e) {
+			return extensionError("extend", sku, orderId, e);
+		}
+		LOG.info("extend: " + EmailSenderService.shortenEmail(auth.getName()) + " extended " + sku + " / " + orderId + " by " + days + " days");
+
+		return ResponseEntity.ok(extension);
+	}
+
+	// 5xx answers under /admin/ don't reach the page, so the error text goes back as 400
+	private static ResponseEntity<String> extensionError(String action, String sku, String orderId, Exception e) {
+		if (e instanceof IllegalArgumentException) {
+			return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+		}
+		LOG.error(action + ": " + sku + " / " + orderId + " failed: " + e.getMessage(), e);
+		String message = e instanceof IOException || e instanceof IllegalStateException ? e.getMessage() : e.toString();
+
+		return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(message);
 	}
 }

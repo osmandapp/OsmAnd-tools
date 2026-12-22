@@ -265,7 +265,8 @@ public class UserSubscriptionService {
 		return errorMsg;
 	}
 
-	private SupporterDeviceSubscription revalidateGoogleSubscription(SupporterDeviceSubscription s) {
+	@Nullable
+	public GoogleIAPHelper getGoogleIAPHelper() {
 		if (!Algorithms.isEmpty(clientSecretFile)) {
 			if (googleIAPHelper == null) {
 				try {
@@ -276,9 +277,15 @@ public class UserSubscriptionService {
 				}
 			}
 		}
-		if (googleIAPHelper != null) {
+
+		return googleIAPHelper;
+	}
+
+	private SupporterDeviceSubscription revalidateGoogleSubscription(SupporterDeviceSubscription s) {
+		GoogleIAPHelper helper = getGoogleIAPHelper();
+		if (helper != null) {
 			try {
-				SubscriptionPurchaseV2 subscription = googleIAPHelper.getSubscription(s.sku, s.purchaseToken);
+				SubscriptionPurchaseV2 subscription = helper.getSubscription(s.sku, s.purchaseToken);
 				Long expiryTime = GoogleIAPHelper.getExpiryTime(subscription, s.sku);
 				if (expiryTime != null) {
 					if (s.expiretime == null || s.expiretime.getTime() < expiryTime) {
@@ -344,26 +351,29 @@ public class UserSubscriptionService {
 		return s;
 	}
 
-	public SupporterDeviceSubscription revalidateiOSSubscription(SupporterDeviceSubscription s) {
+	@Nullable
+	public JsonObject loadIosReceipt(SupporterDeviceSubscription s) {
 		ReceiptValidationHelper receiptValidationHelper = new ReceiptValidationHelper();
 		String purchaseToken = s.purchaseToken;
+		ReceiptResult loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, false);
+		if (loadReceipt.error == ReceiptValidationHelper.SANDBOX_ERROR_CODE_TEST) {
+			loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, true);
+		}
+
+		return loadReceipt.result ? loadReceipt.response : null;
+	}
+
+	public SupporterDeviceSubscription revalidateiOSSubscription(SupporterDeviceSubscription s) {
 		try {
-			ReceiptResult loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, false);
-			if (loadReceipt.error == ReceiptValidationHelper.SANDBOX_ERROR_CODE_TEST) {
-				loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, true);
-			}
-			if (loadReceipt.result) {
-				JsonObject receiptObj = loadReceipt.response;
-				SubscriptionPurchase subscription = null;
-				subscription = UpdateSubscription.parseIosSubscription(s.sku, s.orderId,
-						s.introcycles == null ? 0 : s.introcycles, receiptObj);
-				if (subscription != null
-						&& (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis())) {
-					s.expiretime = new Date(subscription.getExpiryTimeMillis());
-					// s.checktime = new Date(); // don't set checktime let jenkins do its job
-					s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
-					subscriptionsRepo.save(s);
-				}
+			JsonObject receiptObj = loadIosReceipt(s);
+			SubscriptionPurchase subscription = receiptObj == null ? null : UpdateSubscription.parseIosSubscription(s.sku,
+					s.orderId, s.introcycles == null ? 0 : s.introcycles, receiptObj);
+			if (subscription != null
+					&& (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis())) {
+				s.expiretime = new Date(subscription.getExpiryTimeMillis());
+				// s.checktime = new Date(); // don't set checktime let jenkins do its job
+				s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
+				subscriptionsRepo.save(s);
 			}
 		} catch (RuntimeException e) {
 			LOG.error(String.format("Error retrieving ios subscription %s - %s: %s", s.sku, s.orderId, e.getMessage()),
