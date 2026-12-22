@@ -1243,6 +1243,10 @@ public class OsmAndMapsService {
 			return null;
 		}
 		if (rp.noConditionals || rp.routeCalculationTime >= 0) {
+			// The noConditionals or specific routeCalculationTime are development-only.
+			// In this case, we should avoid caching routing segments with conditionals.
+			// This is OK, but the side effect is the Global OBF will be skipped.
+			// Tested manually on 500km+ HH routes in Europe. Performance is OK.
 			return null;
 		}
 		RoutingCacheContext cache = lockRoutingCache(router, rp, di);
