@@ -3,6 +3,7 @@ package net.osmand.osm;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,15 +12,20 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeSet;
 
+import net.osmand.data.MultipolygonBuilder;
+import net.osmand.data.Ring;
 import net.osmand.obf.preparation.OsmDbAccessorContext;
 import net.osmand.osm.MapRenderingTypes.MapRulType;
 import net.osmand.osm.MapRenderingTypesEncoder.EntityConvertApplyType;
 import net.osmand.osm.edit.Entity;
 import net.osmand.osm.edit.Entity.EntityId;
 import net.osmand.osm.edit.Entity.EntityType;
+import net.osmand.osm.edit.Node;
 import net.osmand.osm.edit.OSMSettings;
+import net.osmand.osm.edit.OSMSettings.OSMTagKey;
 import net.osmand.osm.edit.Relation;
 import net.osmand.osm.edit.Relation.RelationMember;
+import net.osmand.osm.edit.Way;
 import net.osmand.util.Algorithms;
 
 public class RelationTagsPropagation {
@@ -192,7 +198,85 @@ public class RelationTagsPropagation {
 				}
 				
 			}
+			propagateBoundarySideNames(relation, relationTags, renderingTypes, at);
 		}
+	}
+
+	private void propagateBoundarySideNames(Relation relation, Map<String, String> relationTags,
+			MapRenderingTypesEncoder renderingTypes, EntityConvertApplyType at) {
+		String name = relationTags.get(OSMTagKey.NAME.getValue());
+		String level = relationTags.get(OSMTagKey.ADMIN_LEVEL.getValue());
+		if (at != EntityConvertApplyType.MAP || Algorithms.isEmpty(name) || Algorithms.isEmpty(level)
+				|| !"administrative".equals(relationTags.get(OSMTagKey.BOUNDARY.getValue()))) {
+			return;
+		}
+		String leftTag = "admin_" + level + "_name_left";
+		String rightTag = "admin_" + level + "_name_right";
+		if (renderingTypes.getRuleType(leftTag, null, at) == null
+				|| renderingTypes.getRuleType(rightTag, null, at) == null) {
+			return;
+		}
+		List<Way> outer = new ArrayList<>();
+		List<Way> inner = new ArrayList<>();
+		for (RelationMember m : relation.getMembers()) {
+			if (m.getEntity() instanceof Way way) {
+				if ("inner".equals(m.getRole())) {
+					inner.add(way);
+				} else if ("outer".equals(m.getRole()) || Algorithms.isEmpty(m.getRole())) {
+					outer.add(way);
+				}
+			}
+		}
+		putSideNames(outer, name, leftTag, rightTag);
+		putSideNames(inner, name, rightTag, leftTag);
+	}
+
+	private void putSideNames(List<Way> ways, String name, String leftTag, String rightTag) {
+		Map<Long, Long> nextNode = new HashMap<>();
+		for (Ring ring : new MultipolygonBuilder().combineToRings(ways)) {
+			List<Node> border = ring.getBorder();
+			if (!ring.isClosed() || border.size() < 4) {
+				continue;
+			}
+			boolean ccw = isCounterclockwise(border);
+			for (int i = 1; i < border.size(); i++) {
+				long from = border.get(ccw ? i - 1 : i).getId();
+				long to = border.get(ccw ? i : i - 1).getId();
+				nextNode.put(from, to);
+			}
+		}
+		for (Way way : ways) {
+			List<Node> nodes = way.getNodes();
+			for (int i = 1; i < nodes.size(); i++) {
+				Node from = nodes.get(i - 1);
+				Node to = nodes.get(i);
+				if (from == null || to == null || from.getId() == to.getId()) {
+					continue;
+				}
+				Long afterFrom = nextNode.get(from.getId());
+				Long afterTo = nextNode.get(to.getId());
+				boolean left = afterFrom != null && afterFrom == to.getId();
+				boolean right = afterTo != null && afterTo == from.getId();
+				if (left != right) {
+					Map<String, String> tags = getPropogateTagForEntity(EntityId.valueOf(way)).putThroughTags;
+					String tag = left ? leftTag : rightTag;
+					tags.put(tag, sortAndAttachUniqueValue(tags.get(tag), name));
+					break;
+				}
+			}
+		}
+	}
+
+	private boolean isCounterclockwise(List<Node> ring) {
+		double area = 0;
+		Node first = ring.get(0);
+		for (int i = 1; i < ring.size(); i++) {
+			Node a = ring.get(i - 1);
+			Node b = ring.get(i);
+			area += (a.getLongitude() - first.getLongitude()) * (b.getLatitude() - first.getLatitude())
+					- (b.getLongitude() - first.getLongitude()) * (a.getLatitude() - first.getLatitude());
+		}
+		return area > 0;
 	}
 
 	public Map<String, String> addRelationIdForRoutes(Map<String, String> tags, Relation relation) {
