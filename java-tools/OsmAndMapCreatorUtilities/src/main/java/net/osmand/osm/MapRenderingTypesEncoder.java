@@ -375,6 +375,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		checkIfInitNeeded();
 		tags = transformShieldTags(tags, entity, appType);
 		tags = transformOpeningHoursTags(tags, appType);
+		tags = transformCountryPhoneTags(tags, appType);
 		tags = transformChargingTags(tags, entity);
 		tags = transformOsmcAndColorTags(tags);
 		tags = transformAddMultipleNetwoksTag(tags);
@@ -450,6 +451,50 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			}
 		}
 		return tags;
+	}
+
+	private Map<String, String> transformCountryPhoneTags(Map<String, String> tags, EntityConvertApplyType appType) {
+		if (appType != EntityConvertApplyType.POI) {
+			return tags;
+		}
+		String phoneTag = null;
+		Map<String, String> phones = null;
+		int originalSize = 0;
+		for (Entry<String, String> e : tags.entrySet()) {
+			if (isCountryPhoneTag(e.getKey())) {
+				if (phones == null) {
+					phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
+					phones = new LinkedHashMap<>();
+					addPhones(phones, tags.get(phoneTag));
+					originalSize = phones.size();
+				}
+				addPhones(phones, e.getValue());
+			}
+		}
+		if (phones != null && phones.size() > originalSize) {
+			tags = new LinkedHashMap<>(tags);
+			tags.put(phoneTag, String.join("; ", phones.values()));
+		}
+		return tags;
+	}
+
+	private boolean isCountryPhoneTag(String key) {
+		if (!key.startsWith("phone:") && !key.startsWith("contact:phone:")) {
+			return false;
+		}
+		String country = key.substring(key.indexOf("phone:") + "phone:".length());
+		return country.length() == 2 && Character.isUpperCase(country.charAt(0)) && Character.isUpperCase(country.charAt(1));
+	}
+
+	private void addPhones(Map<String, String> phones, String value) {
+		if (value != null) {
+			for (String phone : value.split(";")) {
+				String number = phone.replace(" ", "");
+				if (!number.isEmpty()) {
+					phones.putIfAbsent(number, phone.trim());
+				}
+			}
+		}
 	}
 
 	private Map<String, String> transformChargingTags(Map<String, String> tags, EntityType entity) {
