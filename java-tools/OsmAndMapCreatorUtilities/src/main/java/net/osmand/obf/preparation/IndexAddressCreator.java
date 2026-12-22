@@ -296,7 +296,8 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 					}
 				}
 				// London Borough of Barnet is not the boundary of Edgware, a town inside London
-				if (smallestBoundary != null && !isBoundaryNamedAsCity(smallestBoundary, c)
+				if (smallestBoundary != null && smallestBoundary.getAdminCenterId() != c.getId()
+						&& !isBoundaryNamedAsCity(smallestBoundary, c)
 						&& isTownInsideCity(c, smallestBoundary)) {
 					smallestBoundary = null;
 				}
