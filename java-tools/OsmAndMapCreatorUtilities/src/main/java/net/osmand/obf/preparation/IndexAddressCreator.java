@@ -295,6 +295,12 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 						}
 					}
 				}
+				// London Borough of Barnet is not the boundary of Edgware, a town inside London
+				if (smallestBoundary != null && smallestBoundary.getAdminCenterId() != c.getId()
+						&& !isBoundaryNamedAsCity(smallestBoundary, c)
+						&& isTownInsideCity(c, smallestBoundary)) {
+					smallestBoundary = null;
+				}
 				if (smallestBoundary != null) {
 					putCityBoundary(smallestBoundary, c);
 					linkedBoundaries.add(smallestBoundary);
@@ -307,6 +313,23 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 		}
 	}
 
+
+	private boolean isTownInsideCity(City town, Boundary townBoundary) {
+		if (town.getType() != CityType.TOWN) {
+			return false;
+		}
+		LatLon location = town.getLocation();
+		for (City c : cityDataStorage.getClosestObjects(location.getLatitude(), location.getLongitude())) {
+			if (c.getType() == CityType.CITY) {
+				Boundary b = cityDataStorage.getBoundaryByCity(c);
+				if (b != null && b.hasAdminLevel() && b.getAdminLevel() < townBoundary.getAdminLevel()
+						&& b.containsPoint(location)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
 
 	private int extractBoundaryAdminLevel(Entity e) {
 		int adminLevel = -1;
