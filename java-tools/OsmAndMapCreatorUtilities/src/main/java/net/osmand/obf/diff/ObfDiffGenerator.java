@@ -10,8 +10,14 @@ import net.osmand.data.MapObject;
 import net.osmand.data.TransportRoute;
 import net.osmand.data.TransportStop;
 import net.osmand.obf.BinaryInspector;
+import net.osmand.obf.preparation.PropagateToNodes;
+import net.osmand.osm.MapRenderingTypesEncoder;
 import net.osmand.osm.edit.Entity.EntityId;
 import net.osmand.osm.edit.Entity.EntityType;
+import net.osmand.osm.edit.Node;
+import net.osmand.osm.edit.Way;
+import net.osmand.render.RenderingRulesStorage;
+import net.osmand.util.MapUtils;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.File;
@@ -29,6 +35,7 @@ public class ObfDiffGenerator {
 	private static final long ID_MULTIPOLYGON_LIMIT = 1l << 41l;
 
 	private static final int COORDINATES_PRECISION_COMPARE = 0;
+	private static final int PROPAGATED_NODES_ZOOM = 15;
 
 	private static final String OSMAND_CHANGE_VALUE = "delete";
 	private static final String OSMAND_CHANGE_TAG = "osmand_change";
@@ -92,6 +99,9 @@ public class ObfDiffGenerator {
 
 		System.out.println("Comparing the files...");
 		compareMapData(fStart, fEnd, result == null, allModifiedObjIds);
+		if (diff != null && result != null) {
+			deletePropagatedNodes(fEnd, diff);
+		}
 		compareRouteData(fStart, fEnd, result == null, allModifiedObjIds);
 		comparePOI(fStart, fEnd, result == null, allModifiedObjIds);
 		if (COMPARE_TRANSPORT) {
@@ -411,6 +421,54 @@ public class ObfDiffGenerator {
 			}
 		}
 
+	}
+
+	/**
+	 * Access signs are separate points placed where a restricted way meets a not restricted one. The connected way is
+	 * often not in the diff extract, so the sign is missing in both files and compareMapData() can't delete it.
+	 * Delete all points the old version of the way could have and the new version can't.
+	 */
+	private void deletePropagatedNodes(ObfFileInMemory fEnd, File diff) throws IOException {
+		Map<Long, Way> oldWays = new HashMap<>();
+		Map<Long, Way> newWays = new HashMap<>();
+		try {
+			DiffParser.fetchWays(diff, oldWays, newWays);
+		} catch (XmlPullParserException e) {
+			e.printStackTrace();
+			return;
+		}
+		PropagateToNodes propagateToNodes = new PropagateToNodes(new MapRenderingTypesEncoder("basemap"));
+		int deleteId = fEnd.getMapIndex().getRule(OSMAND_CHANGE_TAG, OSMAND_CHANGE_VALUE);
+		int deleted = 0;
+		for (Way oldWay : oldWays.values()) {
+			List<Node> nodes = propagateToNodes.getPossibleArtificialNodes(oldWay);
+			if (nodes.isEmpty()) {
+				continue;
+			}
+			Way newWay = newWays.get(oldWay.getId());
+			TLongHashSet keep = new TLongHashSet();
+			if (newWay != null) {
+				for (Node n : propagateToNodes.getPossibleArtificialNodes(newWay)) {
+					keep.add(n.getId());
+				}
+			}
+			for (Node n : nodes) {
+				if (keep.contains(n.getId())) {
+					continue;
+				}
+				long id = n.getId() << 1;
+				int[] coordinates = { MapUtils.get31TileNumberX(n.getLongitude()), MapUtils.get31TileNumberY(n.getLatitude()) };
+				for (MapZoomPair mz : fEnd.getZooms()) {
+					// signs are stored only in the most detailed level
+					if (mz.getMaxZoom() >= PROPAGATED_NODES_ZOOM && !fEnd.get(mz).containsKey(id)) {
+						fEnd.get(mz).put(id, new BinaryMapDataObject(id, coordinates, null,
+								RenderingRulesStorage.POINT_RULES, false, new int[] { deleteId }, null, 0, 0));
+						deleted++;
+					}
+				}
+			}
+		}
+		System.out.println("Deleted propagated nodes: " + deleted);
 	}
 
 	private EntityId getMapObjectId(MapObject objS) {
