@@ -202,11 +202,6 @@ public class RelationTagsPropagation {
 		}
 	}
 
-	/**
-	 * Writes the name of an administrative area to its border ways, as the name on the left or on the right of the
-	 * way direction: admin_6_name_left, admin_6_name_right. Only the levels that have these tags in
-	 * rendering_types.xml are written. An area whose rings are not closed has no known side and is skipped.
-	 */
 	private void propagateBoundarySideNames(Relation relation, Map<String, String> relationTags,
 			MapRenderingTypesEncoder renderingTypes, EntityConvertApplyType at) {
 		String name = relationTags.get(OSMTagKey.NAME.getValue());
@@ -237,7 +232,6 @@ public class RelationTagsPropagation {
 	}
 
 	private void putSideNames(List<Way> ways, String name, String leftTag, String rightTag) {
-		// next node of the ring by node id, in the counterclockwise order: the area inside the ring is on the left
 		Map<Long, Long> nextNode = new HashMap<>();
 		for (Ring ring : new MultipolygonBuilder().combineToRings(ways)) {
 			List<Node> border = ring.getBorder();
