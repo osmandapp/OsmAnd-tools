@@ -25,6 +25,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import net.osmand.server.api.turnlanes.TurnLanesCollisions.Collision;
+import net.osmand.server.api.turnlanes.TurnLanesGenService.ChangedMap;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Dataset;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Status;
 import net.osmand.server.api.turnlanes.repo.TurnLanesDatasetRepository.Step;
@@ -59,6 +60,9 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	@Autowired
 	private TurnLanesBuilds builds;
 
+	@Autowired
+	TurnLanesGenService gen;
+
 	public static class RunRequest {
 		public long datasetId;
 		public Source source;
@@ -68,6 +72,8 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		public String commit;
 		/** the build searches the routes itself, for a fix that changes the routing; else it is given the dataset's */
 		public boolean ownRoutes;
+		/** the maps have changed: on a new version of the dataset, made first */
+		public boolean newMaps;
 	}
 
 	/** what a run said at a step, null where the run did not come to it */
@@ -80,14 +86,14 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 
 	// ---------------------------------------------------------------- run
 
-	/** driven at once, after the jobs queued before it */
-	public synchronized Run create(RunRequest req) {
+	/** driven at once, after the jobs queued before it: the one that makes the version of its dataset may be among them */
+	public synchronized Run create(RunRequest req) throws IOException {
 		Dataset d = getDataset(req.datasetId);
-		checkState(d.status == Status.DONE, "Dataset " + d.name + " is " + d.status + ", not DONE");
+		boolean version = d.versionOf != null && (d.status == Status.QUEUED || d.status == Status.RUNNING);
+		checkState(d.status == Status.DONE || version, "Dataset " + d.name + " is " + d.status + ", not DONE");
 		check(req.source != null, "Source: server, night or local");
-		check(req.ownRoutes || d.routes, "Dataset " + d.name + " has no routes in it: the build has to find its own");
+		check(req.ownRoutes || d.routes || version || req.newMaps, "Dataset " + d.name + " has no routes in it: the build has to find its own");
 		Run r = new Run();
-		r.datasetId = d.id;
 		r.source = req.source;
 		r.ownRoutes = req.ownRoutes;
 		if (r.source == Source.server) {
@@ -101,7 +107,9 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 		}
 		r.created = System.currentTimeMillis();
 		r.status = Status.QUEUED;
-		Run same = runs.find(d.id, r.branch, r.commit).orElse(null);
+		// the last of what can be refused
+		r.datasetId = req.newMaps ? gen.createVersion(d.id).id : d.id;
+		Run same = runs.find(r.datasetId, r.branch, r.commit).orElse(null);
 		if (same == null) {
 			runs.insert(r);
 		} else {
@@ -112,7 +120,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 			r.id = same.id;
 			runs.restart(r.id, r.source, r.ownRoutes, r.created);
 		}
-		submit(r.id, runs::setStatus, job -> drive(d, r, job));
+		submit(r.id, runs::setStatus, job -> drive(getDataset(r.datasetId), r, job));
 		return getRun(r.id);
 	}
 
@@ -230,6 +238,7 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 	// ---------------------------------------------------------------- driving
 
 	private String drive(Dataset d, Run r, Job job) throws Exception {
+		checkState(d.status == Status.DONE, "Dataset " + d.name + " is " + d.status + ", not DONE");
 		checkMaps(d);
 		if (r.source != Source.server) {
 			builds.prepare(r.branch, p -> job.phase = p, job::isCancelled);
@@ -302,12 +311,11 @@ public class TurnLanesRunService extends TurnLanesBaseService {
 
 	/** the maps the dataset was made of, not newer ones under the same names: their roads are other ones */
 	private static void checkMaps(Dataset d) throws IOException {
-		for (JsonElement e : GSON.fromJson(d.obfs, JsonArray.class)) {
-			JsonObject map = e.getAsJsonObject();
-			File obf = new File(d.obfFolder, map.get("name").getAsString());
-			checkState(obf.isFile(), "No map " + obf);
-			String made = map.get("date").getAsString(), now = TurnLanesGenService.dateCreated(obf);
-			checkState(made.equals(now), obf + " is of " + now + ", the dataset was made on the one of " + made);
+		for (ChangedMap m : TurnLanesGenService.changedMaps(d)) {
+			File obf = new File(d.obfFolder, m.name());
+			checkState(m.now() != null, "No map " + obf);
+			throw new IllegalStateException(obf + " is of " + m.now() + ", the dataset was made on the one of " + m.made()
+					+ ". Create Run makes a new version of the dataset");
 		}
 	}
 

@@ -178,18 +178,7 @@ public class GenerateTurnLanesTest {
 				}
 				tries++;
 				boolean leftSide = Junction.leftHandAt(regions, from.getLatitude(), from.getLongitude());
-				RoutePlannerFrontEnd fe = new RoutePlannerFrontEnd();
-				RoutingContext ctx = routingContext(fe, new BinaryMapIndexReader[] {reader}, leftSide);
-				List<RouteSegmentResult> route;
-				try {
-					route = fe.searchRoute(ctx, from, to, null).getList();
-				} catch (RuntimeException e) {
-					continue;
-				}
-				if (route.size() < 2 || loops(route) || startsWithUTurn(route)) {
-					continue;
-				}
-				if (trips.take(from, to, leftSide, route, ctx)) {
+				if (generateTrip(reader, from, to, leftSide, trips)) {
 					taken++;
 				}
 			}
@@ -197,6 +186,20 @@ public class GenerateTurnLanesTest {
 			reader.close();
 		}
 		return taken;
+	}
+
+	/** the trip between two points on this map, false when there is none to take */
+	public boolean generateTrip(BinaryMapIndexReader reader, LatLon from, LatLon to, boolean leftSide, TripConsumer trips)
+			throws IOException, InterruptedException {
+		RoutePlannerFrontEnd fe = new RoutePlannerFrontEnd();
+		RoutingContext ctx = routingContext(fe, new BinaryMapIndexReader[] {reader}, leftSide);
+		List<RouteSegmentResult> route;
+		try {
+			route = fe.searchRoute(ctx, from, to, null).getList();
+		} catch (RuntimeException e) {
+			return false;
+		}
+		return route.size() >= 2 && !loops(route) && !startsWithUTurn(route) && trips.take(from, to, leftSide, route, ctx);
 	}
 
 	/** the start landed on the wrong side of the road */

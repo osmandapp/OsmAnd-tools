@@ -62,6 +62,8 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 	public static final int EXIT_PLACES = 3000;
 	/** places driven to their exits in one routing context */
 	private static final int CONTEXT_PLACES = 200;
+	/** trips of the version before read at once */
+	private static final int PAGE = 200;
 
 	public static class DatasetRequest {
 		public String name;
@@ -89,6 +91,10 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 
 	/** the trips of a dataset of one map, date: when the map was made */
 	public record ObfTrips(String name, String date, int trips, int steps) {
+	}
+
+	/** a map of a dataset that is another one now; made: when the one of the dataset was made, now: null when there is none */
+	public record ChangedMap(String name, String made, String now) {
 	}
 
 	public record TripSteps(Trip trip, List<Step> steps) {
@@ -171,6 +177,64 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		d.status = Status.QUEUED;
 		datasets.insert(d);
 		submit(d.id, datasets::setStatus, job -> generateExits(d, source, job));
+		return getDataset(d.id);
+	}
+
+	/** the maps of a dataset that are not in its folder any more: other ones under the same names have other roads */
+	public static List<ChangedMap> changedMaps(Dataset d) throws IOException {
+		List<ChangedMap> out = new ArrayList<>();
+		if (d.obfs != null) {
+			for (JsonElement e : GSON.fromJson(d.obfs, JsonArray.class)) {
+				JsonObject map = e.getAsJsonObject();
+				String name = map.get("name").getAsString(), made = map.get("date").getAsString();
+				File obf = new File(d.obfFolder, name);
+				String now = obf.isFile() ? dateCreated(obf) : null;
+				if (!made.equals(now)) {
+					out.add(new ChangedMap(name, made, now));
+				}
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * The trips of a dataset on the maps there are now, as another dataset: the runs of the one before keep their steps.
+	 * What was marked on it is known on the new one, see TurnLanesAssessmentRepository.findKnown.
+	 */
+	public synchronized Dataset createVersion(long id) throws IOException {
+		Dataset source = getDataset(id);
+		checkState(source.status == Status.DONE, "Dataset " + source.name + " is " + source.status + ", not DONE");
+		check(source.exitsOf == null, "Dataset " + source.name + " is of all exits: make another one of a run on the new maps");
+		for (Dataset v : datasets.findVersions(id)) {
+			checkState(v.status == Status.FAILED || v.status == Status.CANCELLED,
+					"Dataset " + source.name + " has a newer version: " + v.name);
+		}
+		List<ChangedMap> changed = changedMaps(source);
+		checkState(!changed.isEmpty(), "The maps of dataset " + source.name + " are the same");
+		for (ChangedMap m : changed) {
+			checkState(m.now != null, "No map " + new File(source.obfFolder, m.name));
+		}
+		int version = 2;
+		for (Long older = source.versionOf; older != null; older = getDataset(older).versionOf) {
+			version++;
+		}
+		Dataset d = new Dataset();
+		d.name = source.name.replaceFirst(" v" + (version - 1) + "$", "") + " v" + version;
+		d.labels = source.labels;
+		d.versionOf = source.id;
+		d.obfFolder = source.obfFolder;
+		d.obfPrefixes = source.obfPrefixes;
+		d.limitTrips = source.progress;
+		d.maxDriveWays = source.maxDriveWays;
+		d.maxSteps = source.maxSteps;
+		d.profile = source.profile;
+		d.level = source.level;
+		d.minKm = source.minKm;
+		d.maxKm = source.maxKm;
+		d.created = System.currentTimeMillis();
+		d.status = Status.QUEUED;
+		datasets.insert(d);
+		submit(d.id, datasets::setStatus, job -> generateVersion(d, source, job));
 		return getDataset(d.id);
 	}
 
@@ -271,6 +335,64 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 		}
 		datasets.countPlaces(d.id);
 		return skipped.isEmpty() ? null : skipped;
+	}
+
+	/** the trips of the source in their order: as they are when their map is the same, else searched on the new one */
+	private String generateVersion(Dataset d, Dataset source, Job job) throws Exception {
+		GenerateTurnLanesTest.Options options = new GenerateTurnLanesTest.Options();
+		options.profile = d.profile;
+		GenerateTurnLanesTest generator = new GenerateTurnLanesTest(options, null);
+		Map<String, JsonObject> made = new HashMap<>();
+		GSON.fromJson(source.obfs, JsonArray.class).forEach(e -> made.put(e.getAsJsonObject().get("name").getAsString(),
+				e.getAsJsonObject()));
+		TripWriter writer = new TripWriter(d);
+		JsonArray used = new JsonArray();
+		// of the maps come to so far, null of one that is the same: the trips of the maps may be mixed
+		Map<String, BinaryMapIndexReader> readers = new HashMap<>();
+		int done = 0;
+		try {
+			for (List<Trip> page; !(page = datasets.findTrips(source.id, done, PAGE)).isEmpty(); done += page.size()) {
+				for (Trip t : page) {
+					if (job.isCancelled()) {
+						return null;
+					}
+					writer.obf = t.obf();
+					job.phase = t.obf();
+					if (!readers.containsKey(t.obf())) {
+						File obf = new File(d.obfFolder, t.obf());
+						JsonObject map = made.get(t.obf());
+						boolean same = map != null && map.get("date").getAsString().equals(dateCreated(obf));
+						used.add(same ? map : describe(obf));
+						readers.put(t.obf(), same ? null : new BinaryMapIndexReader(new RandomAccessFile(obf, "r"), obf));
+						datasets.setObfs(d.id, GSON.toJson(used));
+					}
+					BinaryMapIndexReader reader = readers.get(t.obf());
+					if (reader == null) {
+						writer.copy(t, datasets.findSteps(source.id, t.num()));
+					} else {
+						generator.generateTrip(reader, latLon(t.start()), latLon(t.end()), t.leftSide(),
+								(start, end, leftSide, route, ctx) -> {
+									writer.write(start, end, leftSide, TurnLanesContext.route(ctx), TurnLanesContext.places(route, ctx));
+									return true;
+								});
+					}
+				}
+			}
+		} finally {
+			for (BinaryMapIndexReader reader : readers.values()) {
+				if (reader != null) {
+					reader.close();
+				}
+			}
+		}
+		check(writer.num > 0, "No trip has a route on the new maps");
+		datasets.countPlaces(d.id);
+		return writer.num == done ? null : (done - writer.num) + " of " + done + " trips have no route on the new maps";
+	}
+
+	private static LatLon latLon(String s) {
+		String[] p = s.split(",");
+		return new LatLon(Double.parseDouble(p[0].trim()), Double.parseDouble(p[1].trim()));
 	}
 
 	/**
@@ -389,6 +511,17 @@ public class TurnLanesGenService extends TurnLanesBaseService {
 				steps.add(new Step(0, dataset.id, trip.num(), steps.size() + 1, p.inWay(), p.outWay(), p.node(),
 						GSON.toJson(p.context())));
 			}
+			insert(trip, steps);
+		}
+
+		/** a trip of another dataset with its steps */
+		void copy(Trip t, List<Step> steps) {
+			insert(new Trip(dataset.id, num + 1, System.currentTimeMillis(), t.start(), t.end(), t.leftSide(), t.obf(), t.route()),
+					steps.stream().map(s -> new Step(0, dataset.id, num + 1, s.num(), s.inWay(), s.outWay(), s.node(),
+							s.context())).toList());
+		}
+
+		private void insert(Trip trip, List<Step> steps) {
 			tx.executeWithoutResult(s -> datasets.insertTrip(trip, steps));
 			num++;
 		}

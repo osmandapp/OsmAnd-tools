@@ -41,6 +41,8 @@ public class TurnLanesDatasetRepository {
 		public Integer maxSteps;
 		/** all exits: the run whose places the trips go through to every road out; limitTrips is of places then */
 		public Long exitsOf;
+		/** the dataset whose trips these are, on newer maps; null: the first version */
+		public Long versionOf;
 		public String profile;
 		public String level;
 		public Double minKm;
@@ -102,6 +104,7 @@ public class TurnLanesDatasetRepository {
 		d.maxDriveWays = Sql.integer(rs, "max_drive_ways");
 		d.maxSteps = Sql.integer(rs, "max_steps");
 		d.exitsOf = Sql.bigint(rs, "exits_of");
+		d.versionOf = Sql.bigint(rs, "version_of");
 		d.profile = rs.getString("profile");
 		d.level = rs.getString("level");
 		d.minKm = Sql.real(rs, "min_km");
@@ -155,13 +158,18 @@ public class TurnLanesDatasetRepository {
 		GeneratedKeyHolder key = new GeneratedKeyHolder();
 		jdbc.update(c -> {
 			PreparedStatement ps = c.prepareStatement("INSERT INTO dataset(name, created, labels, obf_folder, "
-					+ "obf_prefixes, limit_trips, max_drive_ways, max_steps, profile, level, min_km, max_km, status, updated, exits_of) "
-					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
+					+ "obf_prefixes, limit_trips, max_drive_ways, max_steps, profile, level, min_km, max_km, status, updated, exits_of, version_of) "
+					+ "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", Statement.RETURN_GENERATED_KEYS);
 			Sql.set(ps, d.name, d.created, d.labels, d.obfFolder, d.obfPrefixes, d.limitTrips, d.maxDriveWays, d.maxSteps,
-					d.profile, d.level, d.minKm, d.maxKm, d.status.name(), d.created, d.exitsOf);
+					d.profile, d.level, d.minKm, d.maxKm, d.status.name(), d.created, d.exitsOf, d.versionOf);
 			return ps;
 		}, key);
 		d.id = Objects.requireNonNull(key.getKey()).longValue();
+	}
+
+	/** the ones made of its trips on newer maps */
+	public List<Dataset> findVersions(long id) {
+		return jdbc.query(SELECT + "WHERE d.version_of = ? ORDER BY d.id", DATASET, id);
 	}
 
 	public void setNameAndLabels(long id, String name, String labels) {
@@ -187,8 +195,9 @@ public class TurnLanesDatasetRepository {
 				driven, id);
 	}
 
-	/** its trips and steps go with it; refused by the database while there is a run */
+	/** its trips and steps go with it; refused by the database while there is a run. The next version is one of the version before */
 	public boolean delete(long id) {
+		jdbc.update("UPDATE dataset SET version_of = (SELECT version_of FROM dataset WHERE id = ?) WHERE version_of = ?", id, id);
 		return jdbc.update("DELETE FROM dataset WHERE id = ?", id) > 0;
 	}
 

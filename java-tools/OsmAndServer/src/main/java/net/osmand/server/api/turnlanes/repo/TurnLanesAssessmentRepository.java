@@ -370,11 +370,24 @@ public class TurnLanesAssessmentRepository {
 				+ "AND s.trip_num NOT IN " + REROUTED + " ORDER BY s.id", CHANGE, runB, runA, runA, runB);
 	}
 
-	/** what was marked on the steps of a dataset on any fix, the latest last */
+	/**
+	 * What was marked on the steps of a dataset on any fix, the latest last. What was marked on the versions before it,
+	 * on older maps, comes first, and only where the same trip has the same roads at the same place.
+	 */
 	public List<Known> findKnown(long datasetId) {
-		return jdbc.query("SELECT f.step_id, f.expect, f.comment, f.author, f.updated FROM diff f "
-				+ "JOIN step s ON s.id = f.step_id WHERE s.dataset_id = ? AND f.expect IS NOT NULL "
-				+ "ORDER BY f.updated, f.id", (rs, n) -> new Known(rs.getLong("step_id"), rs.getString("expect"),
+		return jdbc.query("WITH RECURSIVE older(id) AS (SELECT version_of FROM dataset WHERE id = ?1 UNION "
+				+ "SELECT d.version_of FROM dataset d JOIN older o ON d.id = o.id), "
+				+ "marked AS (SELECT s.*, f.id AS diff_id, f.expect, f.comment, f.author, f.updated FROM diff f "
+				+ "JOIN step s ON s.id = f.step_id WHERE f.expect IS NOT NULL) "
+				+ "SELECT id AS step_id, expect, comment, author, updated, diff_id, 1 AS own FROM marked WHERE dataset_id = ?1 "
+				+ "UNION ALL SELECT n.id, m.expect, m.comment, m.author, m.updated, m.diff_id, 0 FROM marked m "
+				+ "CROSS JOIN step n ON n.in_way = m.in_way AND n.node = m.node AND n.out_way = m.out_way AND n.dataset_id = ?1 "
+				+ "JOIN trip a ON a.dataset_id = m.dataset_id AND a.num = m.trip_num "
+				+ "JOIN trip b ON b.dataset_id = n.dataset_id AND b.num = n.trip_num AND b.\"start\" = a.\"start\" AND b.\"end\" = a.\"end\" "
+				+ "WHERE m.dataset_id IN (SELECT id FROM older) AND json_extract(n.context, '$.in') = json_extract(m.context, '$.in') "
+				+ "AND json_extract(n.context, '$.out') = json_extract(m.context, '$.out') "
+				+ "AND json_extract(n.context, '$.attached') = json_extract(m.context, '$.attached') "
+				+ "ORDER BY own, updated, diff_id", (rs, n) -> new Known(rs.getLong("step_id"), rs.getString("expect"),
 				rs.getString("comment"), rs.getString("author"), Sql.bigint(rs, "updated")), datasetId);
 	}
 

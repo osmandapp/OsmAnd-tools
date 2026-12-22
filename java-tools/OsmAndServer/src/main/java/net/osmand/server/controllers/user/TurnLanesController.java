@@ -31,6 +31,7 @@ import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.Label;
 import net.osmand.server.api.turnlanes.TurnLanesAssessmentService.View;
 import net.osmand.server.api.turnlanes.TurnLanesBuilds;
 import net.osmand.server.api.turnlanes.TurnLanesGenService;
+import net.osmand.server.api.turnlanes.TurnLanesGenService.ChangedMap;
 import net.osmand.server.api.turnlanes.TurnLanesGenService.DatasetRequest;
 import net.osmand.server.api.turnlanes.TurnLanesGenService.ObfFile;
 import net.osmand.server.api.turnlanes.TurnLanesGenService.ObfTrips;
@@ -184,6 +185,13 @@ public class TurnLanesController {
 		return gen.obfs(id);
 	}
 
+	/** the maps that are other ones now: a run needs a new version of the dataset then */
+	@GetMapping("/datasets/{id}/changed-maps")
+	@ResponseBody
+	public List<ChangedMap> changedMaps(@PathVariable long id) throws IOException {
+		return TurnLanesGenService.changedMaps(gen.getDataset(id));
+	}
+
 	@GetMapping("/datasets/{id}/trips/{num}")
 	@ResponseBody
 	public TripSteps trip(@PathVariable long id, @PathVariable int num) {
@@ -225,7 +233,7 @@ public class TurnLanesController {
 
 	@PostMapping("/runs")
 	@ResponseBody
-	public Run createRun(@RequestBody RunRequest req) {
+	public Run createRun(@RequestBody RunRequest req) throws IOException {
 		return runs.create(req);
 	}
 

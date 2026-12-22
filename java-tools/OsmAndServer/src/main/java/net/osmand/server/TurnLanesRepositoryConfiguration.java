@@ -35,7 +35,7 @@ public class TurnLanesRepositoryConfiguration {
 	private static final Log LOG = LogFactory.getLog(TurnLanesRepositoryConfiguration.class);
 
 	/** PRAGMA user_version of {@link #SCHEMA} */
-	static final int SCHEMA_VERSION = 15;
+	static final int SCHEMA_VERSION = 16;
 	/** what makes a file of revision 3 one of revision 4 */
 	private static final String[] FROM_3 = {
 			"ALTER TABLE dataset ADD COLUMN updated INTEGER",
@@ -141,12 +141,16 @@ public class TurnLanesRepositoryConfiguration {
 			TurnLanesRunRepository.COUNT_DATA_COLLISIONS + " WHERE id IN (SELECT dataset_id FROM dataset_check)",
 			TurnLanesRunRepository.COUNT_COLLISIONS + " WHERE id IN (SELECT run_id FROM run_check)",
 			"PRAGMA user_version = 15"};
+	/** of revision 15 one of revision 16: the trips of a dataset made anew on newer maps are another dataset */
+	private static final String[] FROM_15 = {
+			"ALTER TABLE dataset ADD COLUMN version_of INTEGER",
+			"PRAGMA user_version = 16"};
 	private static final String[][] UPGRADES = {FROM_3, FROM_4, FROM_5, FROM_6, FROM_7, FROM_8, FROM_9, FROM_10, FROM_11,
-			FROM_12, FROM_13, FROM_14};
+			FROM_12, FROM_13, FROM_14, FROM_15};
 
 	/** makes a new file; a change here needs the next SCHEMA_VERSION and its step in {@link #UPGRADES} */
 	public static final String SCHEMA = """
-			-- Turn-lanes: SQLite schema, revision 15; 11 tables.
+			-- Turn-lanes: SQLite schema, revision 16; 11 tables.
 			-- Needs its own file, turn-lanes.db: operation.db already has another table named "run".
 			-- Works with SQLite >= 3.24 (the server runs 3.34.0, which has no STRICT tables).
 			--
@@ -193,6 +197,7 @@ public class TurnLanesRepositoryConfiguration {
 			  exit_driven    INTEGER,
 			  collisions     INTEGER,          -- rows of dataset_check and the different places they are at; NULL: not checked
 			  collided       INTEGER,
+			  version_of     INTEGER,          -- the dataset whose trips these are, from the same starts to the same ends on newer maps
 			  CHECK (min_km IS NULL OR max_km IS NULL OR min_km <= max_km)
 			);
 
@@ -366,7 +371,7 @@ public class TurnLanesRepositoryConfiguration {
 			CREATE INDEX dataset_check_idx ON dataset_check(dataset_id, code);
 			CREATE INDEX dataset_check_step_idx ON dataset_check(step_id);
 
-			PRAGMA user_version = 15;
+			PRAGMA user_version = 16;
 
 			COMMIT;
 			""";

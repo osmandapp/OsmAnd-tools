@@ -13,6 +13,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
+import org.junit.function.ThrowingRunnable;
 import org.junit.rules.TemporaryFolder;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -441,6 +442,63 @@ public class TurnLanesServicesTest {
 		Assert.assertTrue(again.carried);
 	}
 
+	/** on newer maps the answer is known where the trip has the same roads at the same place, and not where they changed */
+	@Test
+	public void knownAnswerGoesToTheNextVersion() {
+		Dataset d = dataset(1, 1);
+		Run a = run(d, "a", "TL", "+TL|C"), b = run(d, "b", "TL", "+TL|+C");
+		service.create(a.id, b.id);
+		service.label(service.diffs(a.id, b.id, null).get(0).id, null, label(Verdict.RED, "TL:+TL|C"), "me");
+		String longer = CONTEXT.replace("300", "310"), lanes = CONTEXT.replace("\"lanes\":\"2\"", "\"lanes\":\"3\"");
+		Dataset same = dataset(1, 1, longer), other = dataset(1, 1, lanes), last = dataset(1, 1);
+		Dataset elsewhere = dataset(1, 1);
+		jdbc.update("UPDATE trip SET \"end\" = '3.000000, 3.000000' WHERE dataset_id = ?", elsewhere.id);
+		for (Dataset v : List.of(same, other, elsewhere)) {
+			jdbc.update("UPDATE dataset SET version_of = ? WHERE id = ?", d.id, v.id);
+		}
+		jdbc.update("UPDATE dataset SET version_of = ? WHERE id = ?", same.id, last.id);
+		Assert.assertEquals("TL:+TL|C", next(same).expect);
+		Assert.assertNull("only a person gives it", next(same).verdict);
+		Assert.assertNull("other lanes there", next(other).expect);
+		Assert.assertNull("another trip", next(elsewhere).expect);
+		Assert.assertEquals("over a version between them", "TL:+TL|C", next(last).expect);
+		Assert.assertNull("no version of it", next(dataset(1, 1)).expect);
+
+		// marked on the version itself is right there, whenever the older one was marked
+		service.label(next(last).id, null, label(Verdict.RED, "C:TL|+C"), "me");
+		jdbc.update("UPDATE diff SET updated = 1 WHERE expect = 'C:TL|+C'");
+		Run c = run(last, "c", "TR", "C|+TR");
+		service.create(runs.find(last.id, "a", "").orElseThrow().id, c.id);
+		Assert.assertEquals("C:TL|+C", service.diffs(runs.find(last.id, "a", "").orElseThrow().id, c.id, null).get(0).expect);
+	}
+
+	/** the only diff of a fix on a dataset, made when it is not there */
+	private Diff next(Dataset d) {
+		Run a = runs.find(d.id, "a", "").orElseGet(() -> run(d, "a", "TL", "+TL|C"));
+		Run b = runs.find(d.id, "b", "").orElseGet(() -> run(d, "b", "TL", "+TL|+C"));
+		service.create(a.id, b.id);
+		return service.diffs(a.id, b.id, null).get(0);
+	}
+
+	/** a version is made only when the maps are there and changed, once; without the one between it is of the one before */
+	@Test
+	public void versionsOfDataset() throws Exception {
+		Dataset d = dataset(1, 1);
+		conflict(() -> gen.createVersion(d.id)); // no maps, so none has changed
+		jdbc.update("UPDATE dataset SET obfs = '[{\"name\":\"x.obf\",\"date\":\"2026-09-01 02:00\"}]' WHERE id = ?", d.id);
+		Assert.assertNull(TurnLanesGenService.changedMaps(gen.getDataset(d.id)).get(0).now());
+		conflict(() -> gen.createVersion(d.id));
+		Assert.assertEquals("nothing is left of a refused one", 1, count("dataset"));
+		Dataset second = dataset(1, 1), third = dataset(1, 1);
+		jdbc.update("UPDATE dataset SET version_of = ? WHERE id = ?", d.id, second.id);
+		jdbc.update("UPDATE dataset SET version_of = ? WHERE id = ?", second.id, third.id);
+		conflict(() -> gen.createVersion(d.id));
+		gen.delete(second.id);
+		Assert.assertEquals(Long.valueOf(d.id), gen.getDataset(third.id).versionOf);
+		jdbc.update("UPDATE dataset SET exits_of = 1 WHERE id = ?", third.id);
+		refused(() -> gen.createVersion(third.id));
+	}
+
 	/** only a person gives a verdict, and nothing is saved without it */
 	@Test
 	public void verdictIsGivenNotCounted() {
@@ -864,7 +922,8 @@ public class TurnLanesServicesTest {
 	@Test
 	public void schemaOfOlderRevisions() throws Exception {
 		String schema = TurnLanesRepositoryConfiguration.SCHEMA;
-		String v14 = schema.replaceAll("(?m)^  (places|exit_places|exit_collided|exit_driven|collisions|collided|strong|soft) .*\n", "")
+		String v15 = schema.replaceAll("(?m)^  version_of .*\n", "").replace("user_version = 16", "user_version = 15");
+		String v14 = v15.replaceAll("(?m)^  (places|exit_places|exit_collided|exit_driven|collisions|collided|strong|soft) .*\n", "")
 				.replace("user_version = 15", "user_version = 14");
 		String v13 = v14.replaceAll("(?m)^  changed .*\n", "").replace("user_version = 14", "user_version = 13");
 		String v12 = v13.replaceAll("(?m)^  carried .*\n", "").replace("user_version = 13", "user_version = 12");
@@ -885,7 +944,7 @@ public class TurnLanesServicesTest {
 				.replaceAll("(?m)^CREATE INDEX diff_step_step_idx .*\n", "").replace("user_version = 5", "user_version = 4");
 		String v3 = v4.replaceAll("(?m)^  updated +INTEGER, +-- .*\n", "")
 				.replaceAll("(?m)^CREATE INDEX run_result_error_idx .*\n", "").replace("user_version = 4", "user_version = 3");
-		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14}) {
+		for (String old : new String[] {v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15}) {
 			DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:sqlite:" + tmp.newFile());
 			try (Connection c = ds.getConnection()) {
 				ScriptUtils.executeSqlScript(c, new ByteArrayResource(old.getBytes(StandardCharsets.UTF_8)));
@@ -905,7 +964,7 @@ public class TurnLanesServicesTest {
 			Assert.assertTrue("a run of before searched its routes", new TurnLanesRunRepository(file).findAll().get(0).ownRoutes);
 			Assert.assertNull("not known", new TurnLanesRunRepository(file).findAll().get(0).started);
 			Assert.assertNull(d.maxSteps);
-			Assert.assertEquals("driven before segments were known", List.of(v11, v12, v13, v14).contains(old) ? Integer.valueOf(0) : null,
+			Assert.assertEquals("driven before segments were known", List.of(v11, v12, v13, v14, v15).contains(old) ? Integer.valueOf(0) : null,
 					new TurnLanesRunRepository(file).findAll().get(0).segments);
 			Assert.assertEquals(1, file.queryForObject("SELECT COUNT(*) FROM pragma_table_info('diff') WHERE name = 'carried'",
 					Integer.class).intValue());
@@ -928,6 +987,7 @@ public class TurnLanesServicesTest {
 	}
 
 	private void dropRevision15() {
+		jdbc.update("ALTER TABLE dataset DROP COLUMN version_of");
 		for (String c : List.of("places", "exit_places", "exit_collided", "exit_driven", "collisions", "collided")) {
 			jdbc.update("ALTER TABLE dataset DROP COLUMN " + c);
 		}
@@ -994,11 +1054,11 @@ public class TurnLanesServicesTest {
 		return new Gson().fromJson("{'num':'1','steps':" + steps + ",'traceOk':true}", JsonObject.class);
 	}
 
-	private static void refused(Runnable r) {
-		Assert.assertThrows(IllegalArgumentException.class, r::run);
+	private static void refused(ThrowingRunnable r) {
+		Assert.assertThrows(IllegalArgumentException.class, r);
 	}
 
-	private static void conflict(Runnable r) {
-		Assert.assertThrows(IllegalStateException.class, r::run);
+	private static void conflict(ThrowingRunnable r) {
+		Assert.assertThrows(IllegalStateException.class, r);
 	}
 }
