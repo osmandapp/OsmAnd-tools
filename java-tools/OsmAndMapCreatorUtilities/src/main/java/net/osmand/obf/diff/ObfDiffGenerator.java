@@ -4,12 +4,14 @@ import net.osmand.binary.BinaryMapDataObject;
 import net.osmand.binary.BinaryMapIndexReader.MapIndex;
 import net.osmand.binary.BinaryMapRouteReaderAdapter.RouteRegion;
 import net.osmand.binary.MapZooms.MapZoomPair;
+import net.osmand.binary.ObfConstants;
 import net.osmand.binary.RouteDataObject;
 import net.osmand.data.Amenity;
 import net.osmand.data.MapObject;
 import net.osmand.data.TransportRoute;
 import net.osmand.data.TransportStop;
 import net.osmand.obf.BinaryInspector;
+import net.osmand.osm.MapRenderingTypesEncoder;
 import net.osmand.osm.edit.Entity.EntityId;
 import net.osmand.osm.edit.Entity.EntityType;
 import org.xmlpull.v1.XmlPullParserException;
@@ -378,6 +380,7 @@ public class ObfDiffGenerator {
 			if (endData == null) {
 				continue;
 			}
+			TLongHashSet unconfirmedEnd = print ? new TLongHashSet() : removeUnconfirmedBorderPoints(endData);
 			for (Long idx : startData.keys()) {
 				BinaryMapDataObject objE = endData.get(idx);
 				BinaryMapDataObject objS = startData.get(idx);
@@ -394,6 +397,12 @@ public class ObfDiffGenerator {
 					}
 				} else {
 					if (objE == null) {
+						if (isUnconfirmedBorderPoint(objS)) {
+							EntityId wayId = new EntityId(EntityType.WAY, ObfConstants.getOsmIdFromMapObjectId(idx >> 1));
+							if (unconfirmedEnd.contains(idx) || (modifiedObjIds.size() > 0 && !modifiedObjIds.contains(wayId))) {
+								continue;
+							}
+						}
 						if (modifiedObjIds.size() == 0 || modifiedObjIds.contains(thisEntityId) || thisEntityId == null) {
 							BinaryMapDataObject obj = new BinaryMapDataObject(idx, objS.getCoordinates(), null,
 									objS.getObjectType(), objS.isArea(), new int[] { deleteId }, null, 0, 0);
@@ -411,6 +420,25 @@ public class ObfDiffGenerator {
 			}
 		}
 
+	}
+
+	private TLongHashSet removeUnconfirmedBorderPoints(TLongObjectHashMap<BinaryMapDataObject> data) {
+		TLongHashSet ids = new TLongHashSet();
+		for (BinaryMapDataObject obj : data.valueCollection()) {
+			if (isUnconfirmedBorderPoint(obj)) {
+				ids.add(obj.getId());
+			}
+		}
+		for (long id : ids.toArray()) {
+			data.remove(id);
+		}
+		return ids;
+	}
+
+	private boolean isUnconfirmedBorderPoint(BinaryMapDataObject obj) {
+		int[] types = obj.getTypes();
+		return types.length == 1 && MapRenderingTypesEncoder.UNCONFIRMED_BORDER_TAG
+				.equals(obj.getMapIndex().decodeType(types[0]).tag);
 	}
 
 	private EntityId getMapObjectId(MapObject objS) {

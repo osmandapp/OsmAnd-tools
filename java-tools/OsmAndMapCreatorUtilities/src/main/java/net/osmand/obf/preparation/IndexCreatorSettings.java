@@ -91,6 +91,8 @@ public class IndexCreatorSettings {
 
 	public boolean ignorePropagate = false;
 
+	public boolean keepUnconfirmedBorderPoints = false;
+
 	public boolean indexRouteRelations = true;
 
 	public boolean poiGeocodingEnable = true; // enable detecting address for poi if possible

@@ -382,6 +382,9 @@ public class MainUtilities {
 			} else if (s.startsWith("--chars-build-addr-nameindex=")) {
 				settings.charsToBuildAddressNameIndex = Integer.parseInt(s.substring("--chars-build-addr-nameindex=".length()));
 				it.remove();
+			} else if (s.equals("--keep-unconfirmed-border-points")) {
+				settings.keepUnconfirmedBorderPoints = true;
+				it.remove();
 			} else if (s.startsWith("--ignore-propagate")) {
 				settings.ignorePropagate = true;
 				it.remove();
