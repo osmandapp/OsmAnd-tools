@@ -44,6 +44,8 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	private static final String NODE_NETWORK_TAG = "node_network_point";
 	private static final String NODE_NETWORK_MULTIPLE_VALUE = "multiple";
 	private static final boolean DELETE_AFTER_38_RELEASE = false;
+	public static final String UNCONFIRMED_BORDER_TAG = "osmand_border";
+	public static final String UNCONFIRMED_BORDER_VALUE = "unconfirmed";
 	private static final Map<String, String> OSMC_NO_NAME_FOREGROUND = Map.of(
 			"hiking", "black_hiker",
 			"bicycle", "black_bicycle",
@@ -96,6 +98,15 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 
 	private MapRulType getMapRuleType(String tag, String val) {
 		return getRuleType(tag, val, false, true);
+	}
+
+	public MapRulType getUnconfirmedBorderRuleType() {
+		MapRulType type = getEncodingRuleTypes().get(constructRuleKey(UNCONFIRMED_BORDER_TAG, UNCONFIRMED_BORDER_VALUE));
+		if (type == null) {
+			type = registerRuleType(MapRulType.createMainEntity(UNCONFIRMED_BORDER_TAG, UNCONFIRMED_BORDER_VALUE));
+			type.updateFreq();
+		}
+		return type;
 	}
 
 	public MapRulType getCoastlineRuleType() {
