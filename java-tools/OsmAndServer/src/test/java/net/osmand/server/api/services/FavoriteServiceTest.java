@@ -57,6 +57,7 @@ public class FavoriteServiceTest {
 
 		verify(userdataService).uploadFile(any(), any(), anyString(), anyString(), anyLong());
 		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
+		verify(userdataService, never()).deleteFile(anyString(), anyString(), any(), any(), any());
 		verify(userdataService, never()).getLastFileVersion(dev.userid, OLD_NAME, FILE_TYPE_FAVOURITES);
 	}
 }

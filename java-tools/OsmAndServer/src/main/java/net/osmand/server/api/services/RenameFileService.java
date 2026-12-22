@@ -179,7 +179,6 @@ public class RenameFileService {
 			} else if (rename.hasInfo()) {
 				userdataService.deleteFile(oldName + INFO_FILE_EXT, FILE_TYPE_GPX, null, null, dev);
 			}
-			//delete file with old name
 			userdataService.deleteRenamedFile(oldName, newName, type, dev, shareFiles);
 		}
 
@@ -209,6 +208,7 @@ public class RenameFileService {
 		return oldName.substring(oldName.lastIndexOf('/') + 1).equals(newName.substring(newName.lastIndexOf('/') + 1));
 	}
 
+	@Nullable
 	private String prepareFileName(String fileName) {
 		if (fileName == null || fileName.isEmpty()) {
 			return null;
@@ -219,6 +219,7 @@ public class RenameFileService {
 		return name.substring(name.lastIndexOf('/') + 1);
 	}
 
+	@Nullable
 	private File renameGpxTrack(CloudUserFilesRepository.UserFile file, String newName) throws IOException {
 		String preparedName = prepareFileName(newName);
 		if (preparedName == null) {
@@ -299,7 +300,6 @@ public class RenameFileService {
 	@Nullable
 	private byte[] renameInfoContent(CloudUserFilesRepository.UserFile file, byte[] stored, String newName) {
 		try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(stored))) {
-			// read json
 			ObjectMapper mapper = new ObjectMapper();
 
 			if (!(mapper.readTree(gis) instanceof ObjectNode json)) {
@@ -308,15 +308,12 @@ public class RenameFileService {
 				return null;
 			}
 			String oldPath = json.path("file").asText();
-			// save /tracks folder
 			int tracksFolderEndIndex = oldPath.indexOf('/', oldPath.startsWith("/") ? 1 : 0);
 			String folder = (tracksFolderEndIndex >= 0)
 					? oldPath.substring(0, tracksFolderEndIndex + 1)
 					: "";
 
-			// save new name
 			json.put("file", folder + newName);
-			// prepare new json
 			String jsonStr = mapper.writeValueAsString(json)
 					.replace("/", "\\/");
 

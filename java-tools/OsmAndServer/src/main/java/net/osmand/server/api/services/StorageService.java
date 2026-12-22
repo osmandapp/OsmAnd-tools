@@ -137,7 +137,7 @@ public class StorageService {
 		return false;
 	}
 
-	// copies the file inside S3 without downloading it; the original stays for version history
+	// copies the file inside S3 without downloading it, the original stays for version history
 	public void copyFile(String storage, String fld, String fileName, String newFileName) {
 		if (!Algorithms.isEmpty(storage)) {
 			String key = fld + FILE_SEPARATOR + fileName;

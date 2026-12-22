@@ -14,6 +14,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 
 public class StorageServiceTest {
 
+	private static final String FILE_NAME = "GPX/Other/1-track.gpx.gz";
+
 	private final StorageService storage = spy(new StorageService());
 
 	@Before
@@ -29,14 +31,20 @@ public class StorageServiceTest {
 	}
 
 	@Test
-	public void commitKeepsTheFileRegisteredForRollback() {
+	public void deletesTheFileOnlyOnRollback() {
 		TransactionSynchronizationManager.initSynchronization();
+		storage.deleteFileOnRollback("s3", "user-1", FILE_NAME);
 
-		storage.deleteFileOnRollback("s3", "user-1", "GPX/Other/1-track.gpx.gz");
-		for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
-			synchronization.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
-		}
-
+		complete(TransactionSynchronization.STATUS_COMMITTED);
 		verify(storage, never()).deleteFile(anyString(), anyString(), anyString());
+
+		complete(TransactionSynchronization.STATUS_ROLLED_BACK);
+		verify(storage).deleteFile("s3", "user-1", FILE_NAME);
+	}
+
+	private static void complete(int status) {
+		for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+			synchronization.afterCompletion(status);
+		}
 	}
 }
