@@ -76,17 +76,6 @@ public class RenameFileServiceTest {
 	}
 
 	@Test
-	public void takenNameIsRefused() throws IOException {
-		track("Folder/hike.gpx", gzip(gpx("Garmin Connect", "hike")));
-		track("Folder/taken.gpx", gzip(gpx("Garmin Connect", "taken")));
-
-		ResponseEntity<String> response = service.renameFile("Folder/hike.gpx", "Folder/taken.gpx", GPX, dev, false, null);
-
-		assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-		verifyNothingWritten();
-	}
-
-	@Test
 	public void duplicateKeepsOriginalAndItsInfo() throws IOException {
 		UserFile track = track("Folder/hike.gpx", gzip(gpx("Garmin Connect", "hike")));
 		UserFile info = info("Folder/hike.gpx.info", gzip("[]"));

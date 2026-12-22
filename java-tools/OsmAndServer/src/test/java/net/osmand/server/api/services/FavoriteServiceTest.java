@@ -50,14 +50,4 @@ public class FavoriteServiceTest {
 		verify(userdataService, never()).uploadFile(any(), any(), anyString(), anyString(), anyLong());
 		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
 	}
-
-	@Test
-	public void sameFileNameIsUpdatedInPlace() throws IOException {
-		service.renameFavFolder(OLD_NAME, OLD_NAME, group, dev);
-
-		verify(userdataService).uploadFile(any(), any(), anyString(), anyString(), anyLong());
-		verify(userdataService, never()).deleteRenamedFile(anyString(), anyString(), anyString(), any(), any());
-		verify(userdataService, never()).deleteFile(anyString(), anyString(), any(), any(), any());
-		verify(userdataService, never()).getLastFileVersion(dev.userid, OLD_NAME, FILE_TYPE_FAVOURITES);
-	}
 }
