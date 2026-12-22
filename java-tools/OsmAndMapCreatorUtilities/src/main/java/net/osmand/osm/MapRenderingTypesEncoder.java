@@ -459,16 +459,22 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		if (appType != EntityConvertApplyType.POI) {
 			return tags;
 		}
-		String phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
-		Map<String, String> phones = new LinkedHashMap<>();
-		addPhones(phones, tags.get(phoneTag));
-		int originalSize = phones.size();
+		String phoneTag = null;
+		Map<String, String> phones = null;
+		int originalSize = 0;
 		for (Entry<String, String> e : tags.entrySet()) {
-			if (COUNTRY_PHONE_TAG.matcher(e.getKey()).matches()) {
+			String key = e.getKey();
+			if (key.contains("phone:") && COUNTRY_PHONE_TAG.matcher(key).matches()) {
+				if (phones == null) {
+					phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
+					phones = new LinkedHashMap<>();
+					addPhones(phones, tags.get(phoneTag));
+					originalSize = phones.size();
+				}
 				addPhones(phones, e.getValue());
 			}
 		}
-		if (phones.size() > originalSize) {
+		if (phones != null && phones.size() > originalSize) {
 			tags = new LinkedHashMap<>(tags);
 			tags.put(phoneTag, String.join("; ", phones.values()));
 		}
