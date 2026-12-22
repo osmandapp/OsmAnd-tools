@@ -23,7 +23,6 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.regex.Pattern;
 
 public class MapRenderingTypesEncoder extends MapRenderingTypes {
 
@@ -45,7 +44,6 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	private static final String NODE_NETWORK_TAG = "node_network_point";
 	private static final String NODE_NETWORK_MULTIPLE_VALUE = "multiple";
 	private static final boolean DELETE_AFTER_38_RELEASE = false;
-	private static final Pattern COUNTRY_PHONE_TAG = Pattern.compile("(contact:)?phone:[A-Z]{2}");
 	private static final Map<String, String> OSMC_NO_NAME_FOREGROUND = Map.of(
 			"hiking", "black_hiker",
 			"bicycle", "black_bicycle",
@@ -463,8 +461,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		Map<String, String> phones = null;
 		int originalSize = 0;
 		for (Entry<String, String> e : tags.entrySet()) {
-			String key = e.getKey();
-			if (key.contains("phone:") && COUNTRY_PHONE_TAG.matcher(key).matches()) {
+			if (isCountryPhoneTag(e.getKey())) {
 				if (phones == null) {
 					phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
 					phones = new LinkedHashMap<>();
@@ -481,12 +478,20 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		return tags;
 	}
 
+	private boolean isCountryPhoneTag(String key) {
+		if (!key.startsWith("phone:") && !key.startsWith("contact:phone:")) {
+			return false;
+		}
+		String country = key.substring(key.indexOf("phone:") + "phone:".length());
+		return country.length() == 2 && Character.isUpperCase(country.charAt(0)) && Character.isUpperCase(country.charAt(1));
+	}
+
 	private void addPhones(Map<String, String> phones, String value) {
 		if (value != null) {
 			for (String phone : value.split(";")) {
-				String digits = phone.replaceAll("\\D", "");
-				if (!digits.isEmpty()) {
-					phones.putIfAbsent(digits, phone.trim());
+				String number = phone.replace(" ", "");
+				if (!number.isEmpty()) {
+					phones.putIfAbsent(number, phone.trim());
 				}
 			}
 		}
