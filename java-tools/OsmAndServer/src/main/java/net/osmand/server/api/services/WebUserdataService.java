@@ -408,6 +408,7 @@ public class WebUserdataService {
 		return appearance;
 	}
 
+	// unofficial "empty info", not expected from apps: color #00000000 comes from iOS, width "" from a web bug
 	private boolean isUnsetInfoAppearance(JsonObject info) {
 		return "".equals(getInfoValue(info, GpxUtilities.LINE_WIDTH_EXTENSION))
 				&& UNSET_INFO_COLOR.equals(getInfoValue(info, GpxUtilities.COLOR_NAME_EXTENSION));
