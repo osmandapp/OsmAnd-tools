@@ -166,7 +166,7 @@ public class WebGpxParserTest {
 		assertNull(data.trackAppearance.color);
 		GpxFile gpxFile = new WebGpxParser().createGpxFileFromTrackData(data);
 		assertNull(GpxUtilities.INSTANCE.writeGpx(null, new Buffer(), gpxFile, null));
-		assertFalse(gpxFile.getExtensions().containsKey(WebGpxParser.GPX_EXT_COLOR));
+		assertFalse(gpxFile.getExtensions().containsKey(GpxUtilities.COLOR_NAME_EXTENSION));
 	}
 
 	// as /gpx/save-track-data gets the track from the web map, then loaded as the apps load the saved file
