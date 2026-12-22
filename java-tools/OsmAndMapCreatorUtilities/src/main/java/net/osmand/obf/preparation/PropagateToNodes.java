@@ -12,6 +12,7 @@ import java.util.Set;
 
 import gnu.trove.list.array.TLongArrayList;
 import gnu.trove.map.hash.TLongObjectHashMap;
+import net.osmand.binary.ObfConstants;
 import net.osmand.data.LatLon;
 import net.osmand.osm.MapRenderingTypes;
 import net.osmand.osm.MapRenderingTypes.MapRulType;
@@ -239,6 +240,34 @@ public class PropagateToNodes {
 			}
 		}
 		return resultWay;
+	}
+
+	public static long getArtificialNodeId(long wayId, long ind) {
+		if (wayId < 0) {
+			wayId = Math.abs(wayId) % (1l << (ObfConstants.SHIFT_PROPAGATED_NODE_IDS - ObfConstants.SHIFT_PROPAGATED_NODES_BITS - 1));
+		}
+		return ObfConstants.PROPAGATE_NODE_BIT + (wayId << ObfConstants.SHIFT_PROPAGATED_NODES_BITS) + ind;
+	}
+
+	/**
+	 * All in-between nodes OsmDbCreator could create for the way (same ids and order), before border points are
+	 * filtered by connected ways. The way should have complete nodes.
+	 */
+	public List<Node> getPossibleArtificialNodes(Way w) {
+		List<Node> res = new ArrayList<>();
+		PropagateWayWithNodes pnodes = propagateTagsFromWays(w);
+		if (pnodes == null || pnodes.empty) {
+			return res;
+		}
+		List<Node> nodes = w.getNodes();
+		for (int i = 1; i < pnodes.points.length && res.size() < ObfConstants.MAX_ID_PROPAGATED_NODES; i += 2) {
+			PropagateFromWayToNode pn = pnodes.points[i];
+			if (pn != null) {
+				LatLon l = pn.getLatLon(nodes.get(pn.start), nodes.get(pn.end));
+				res.add(new Node(l.getLatitude(), l.getLongitude(), getArtificialNodeId(w.getId(), res.size())));
+			}
+		}
+		return res;
 	}
 
 	private List<PropagateRule> getRulesToApply(Way w) {
