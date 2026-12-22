@@ -36,6 +36,28 @@ public class MapRenderingTypesEncoderTest {
     }
 
     @Test
+    public void testCountryPhoneTags() {
+        assertEquals("0 800 500 609", poiPhone("phone:UA", "0 800 500 609"));
+        assertEquals("+31 20 1234567; 0900 0904", poiPhone("phone", "+31 20 1234567", "phone:NL", "0900 0904"));
+        assertEquals("+380 44 1234567; 0 800 500 609", poiPhone("contact:phone", "+380 44 1234567",
+                "phone:UA", "0 800 500 609", "contact:phone:UA", "0800500609"));
+        assertEquals("13 13 18", poiPhone("phone", "13 13 18", "phone:AU", "131318"));
+        assertEquals("+33 1 23456789", poiPhone("phone", "+33 1 23456789", "phone:signed", "1", "phone:fr", "3631"));
+        Map<String, String> tags = Map.of("amenity", "bank", "phone:UA", "0 800 500 609");
+        assertEquals(null, mapRenderingTypesEncoder.transformTags(tags, Entity.EntityType.NODE, MAP).get("phone"));
+    }
+
+    private String poiPhone(String... keyValues) {
+        Map<String, String> tags = new LinkedHashMap<>();
+        tags.put("amenity", "bank");
+        for (int i = 0; i < keyValues.length; i += 2) {
+            tags.put(keyValues[i], keyValues[i + 1]);
+        }
+        return mapRenderingTypesEncoder.transformTags(tags, Entity.EntityType.NODE,
+                MapRenderingTypesEncoder.EntityConvertApplyType.POI).get("phone");
+    }
+
+    @Test
     public void testIntegrityScoresSurfaceAfterTagTransform() {
         // rendering_types.xml renames these values, the score must use the new value
         assertSameIntegrity("soil", "ground");

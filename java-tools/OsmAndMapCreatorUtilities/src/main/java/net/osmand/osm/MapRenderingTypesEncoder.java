@@ -23,6 +23,7 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 
 public class MapRenderingTypesEncoder extends MapRenderingTypes {
 
@@ -44,6 +45,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	private static final String NODE_NETWORK_TAG = "node_network_point";
 	private static final String NODE_NETWORK_MULTIPLE_VALUE = "multiple";
 	private static final boolean DELETE_AFTER_38_RELEASE = false;
+	private static final Pattern COUNTRY_PHONE_TAG = Pattern.compile("(contact:)?phone:[A-Z]{2}");
 	private static final Map<String, String> OSMC_NO_NAME_FOREGROUND = Map.of(
 			"hiking", "black_hiker",
 			"bicycle", "black_bicycle",
@@ -375,6 +377,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		checkIfInitNeeded();
 		tags = transformShieldTags(tags, entity, appType);
 		tags = transformOpeningHoursTags(tags, appType);
+		tags = transformCountryPhoneTags(tags, appType);
 		tags = transformChargingTags(tags, entity);
 		tags = transformOsmcAndColorTags(tags);
 		tags = transformAddMultipleNetwoksTag(tags);
@@ -450,6 +453,37 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			}
 		}
 		return tags;
+	}
+
+	private Map<String, String> transformCountryPhoneTags(Map<String, String> tags, EntityConvertApplyType appType) {
+		if (appType != EntityConvertApplyType.POI) {
+			return tags;
+		}
+		String phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
+		Map<String, String> phones = new LinkedHashMap<>();
+		addPhones(phones, tags.get(phoneTag));
+		int originalSize = phones.size();
+		for (Entry<String, String> e : tags.entrySet()) {
+			if (COUNTRY_PHONE_TAG.matcher(e.getKey()).matches()) {
+				addPhones(phones, e.getValue());
+			}
+		}
+		if (phones.size() > originalSize) {
+			tags = new LinkedHashMap<>(tags);
+			tags.put(phoneTag, String.join("; ", phones.values()));
+		}
+		return tags;
+	}
+
+	private void addPhones(Map<String, String> phones, String value) {
+		if (value != null) {
+			for (String phone : value.split(";")) {
+				String digits = phone.replaceAll("\\D", "");
+				if (!digits.isEmpty()) {
+					phones.putIfAbsent(digits, phone.trim());
+				}
+			}
+		}
 	}
 
 	private Map<String, String> transformChargingTags(Map<String, String> tags, EntityType entity) {
