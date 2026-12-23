@@ -853,7 +853,8 @@ public class FixBasemapRoads {
 		boolean intRefEqualNotNull = intRefEqual && longRoadToKeep.getIntRef() != null;
 		boolean differentHighway = !Algorithms.stringsEqual(longRoadToKeep.getHighway(), candidate.getHighway());
 		if (differentHighway) {
-			if (!onlyUnique && (refEqual || intRefEqualNotNull) && candidate.distance < MINIMAL_DISTANCE) {
+			boolean refEqualNotNull = refEqual && !Algorithms.isEmpty(longRoadToKeep.getSimpleRef());
+			if (!onlyUnique && (refEqualNotNull || intRefEqualNotNull) && candidate.distance < MINIMAL_DISTANCE) {
 				// connect roads with same ref
 				return CONNECT_S4;
 			}
