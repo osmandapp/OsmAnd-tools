@@ -1,9 +1,11 @@
 package net.osmand.obf.preparation;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import net.osmand.util.OpeningHoursParser;
 import net.osmand.util.OpeningHoursParser.OpeningHours;
@@ -40,6 +42,15 @@ public class ConditionalRestrictions {
 			}
 		}
 		return res;
+	}
+
+	public static String normalizeExcept(String value) {
+		if (value == null) {
+			return null;
+		}
+		String except = Arrays.stream(value.split("[;,]")).map(s -> s.trim().toLowerCase())
+				.filter(s -> !s.isEmpty()).distinct().collect(Collectors.joining(";"));
+		return except.isEmpty() ? null : except;
 	}
 
 	private static boolean isTimeCondition(String condition) {

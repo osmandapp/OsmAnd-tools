@@ -756,6 +756,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				Collection<RelationMember> fromL = r.getMembers("from"); //$NON-NLS-1$
 				Collection<RelationMember> toL = r.getMembers("to"); //$NON-NLS-1$
 				Collection<RelationMember> viaL = r.getMembers("via"); //$NON-NLS-1$
+				String except = ConditionalRestrictions.normalizeExcept(r.getTag("except")); //$NON-NLS-1$
 				if (condition != null && viaL.size() > 1) {
 					return;
 				}
@@ -775,7 +776,12 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 								RestrictionInfo rd = new RestrictionInfo();
 								rd.toWay = mapId(to, absent, ctx);
 								rd.type = type;
-								rd.condition = condition;
+								if (condition != null) {
+									rd.addTag(RestrictionInfo.CONDITION_TAG, condition);
+								}
+								if (except != null) {
+									rd.addTag(RestrictionInfo.EXCEPT_TAG, except);
+								}
 								if (!viaL.isEmpty()) {
 									RelationMember via = viaL.iterator().next();
 									if (via.getEntityId().getType() == EntityType.WAY) {
@@ -1736,8 +1742,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
                             int viaId = wc.registerWayMapId(rd.viaWay);
                             restriction.setVia(viaId);
                         }
-                        if (rd.condition != null) {
-                            restriction.setCondition(rd.condition);
+                        if (rd.tags != null) {
+                            restriction.addAllTags(Arrays.asList(rd.tags));
                         }
                         dataBlock.addRestrictions(restriction.build());
                     }

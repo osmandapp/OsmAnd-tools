@@ -1,6 +1,7 @@
 package net.osmand.obf.preparation;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,14 @@ public class ConditionalRestrictionsTest {
 		check("no_left_turn @ (weight>3.5)");
 		check("no_left_turn @ trucks");
 		check("no_right_turn @ (Mo-Fr 08:00-20:00; Sa 08:00-14:00 AND maxlength >9)");
+	}
+
+	@Test
+	public void except() {
+		assertEquals("bicycle", ConditionalRestrictions.normalizeExcept("bicycle"));
+		assertEquals("bicycle;psv", ConditionalRestrictions.normalizeExcept(" bicycle; PSV,bicycle;"));
+		assertNull(ConditionalRestrictions.normalizeExcept(null));
+		assertNull(ConditionalRestrictions.normalizeExcept(" ; "));
 	}
 
 	private void check(String value, String... expected) {

@@ -1,12 +1,12 @@
 package net.osmand.obf.preparation;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 import gnu.trove.list.array.TLongArrayList;
@@ -581,7 +581,7 @@ public class MultiViaRestrictions {
 		prepareNested();
 		for (Copy c : copies) {
 			for (RestrictionInfo ri : new ArrayList<>(get(restrictions, c.v1))) {
-				RestrictionInfo n = put(restrictions, c.id, ri.toWay, ri.type, ri.viaWay, ri.condition);
+				RestrictionInfo n = put(restrictions, c.id, ri.toWay, ri.type, ri.viaWay, ri.tags);
 				if (closures.contains(ri)) {
 					closures.add(n);
 				}
@@ -589,7 +589,7 @@ public class MultiViaRestrictions {
 			for (RestrictionInfo ri : new ArrayList<>(get(restrictions, c.from))) {
 				if (ri.viaWay == c.v1 && !closures.contains(ri)) {
 					// F's traffic is on the lead when it enters the copy
-					put(restrictions, c.leadId, ri.toWay, ri.type, c.id, ri.condition);
+					put(restrictions, c.leadId, ri.toWay, ri.type, c.id, ri.tags);
 				}
 			}
 		}
@@ -600,7 +600,7 @@ public class MultiViaRestrictions {
 				}
 				Copy nested = findCopy(ri.viaWay, ri.toWay);
 				if (nested != null) {
-					put(restrictions, from, nested.leadId, ri.type, ri.viaWay, ri.condition);
+					put(restrictions, from, nested.leadId, ri.type, ri.viaWay, ri.tags);
 				}
 			}
 		}
@@ -616,14 +616,14 @@ public class MultiViaRestrictions {
 	}
 
 	private static RestrictionInfo put(TLongObjectHashMap<List<RestrictionInfo>> m, long from, long to, int type, long via,
-			String condition) {
+			String[] tags) {
 		List<RestrictionInfo> l = m.get(from);
 		if (l == null) {
 			l = new ArrayList<>();
 			m.put(from, l);
 		}
 		for (RestrictionInfo ri : l) {
-			if (ri.toWay == to && ri.viaWay == via && ri.type == type && Objects.equals(ri.condition, condition)) {
+			if (ri.toWay == to && ri.viaWay == via && ri.type == type && Arrays.equals(ri.tags, tags)) {
 				return ri;
 			}
 		}
@@ -631,7 +631,7 @@ public class MultiViaRestrictions {
 		ri.toWay = to;
 		ri.type = type;
 		ri.viaWay = via;
-		ri.condition = condition;
+		ri.tags = tags;
 		l.add(ri);
 		return ri;
 	}
