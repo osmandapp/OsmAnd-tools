@@ -1,19 +1,15 @@
 package net.osmand.server.tileManager;
 
-import org.jetbrains.annotations.NotNull;
-
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 
-public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVectorTile> {
+public class MapboxVectorTile implements TileCacheProvider {
 	public static final int MIN_SHIFT = -3;
 	public static final int MAX_SHIFT = 3;
 	public static final int MAX_ZOOM = 22;
 	private static final int MAX_MVT_TILES_ZOOM = 15;
-	private static final int MVT_TILE_INCREASE_DETAILS_BEFORE_DETAILED_ZOOM = 9;
 	private byte[] runtimeTile;
-	private long lastAccess;
 	private String tileId;
 	private final TileServerConfig cfg;
 	public final int x;
@@ -34,7 +30,6 @@ public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVec
 		this.contoursOnly = contoursOnly;
 		this.feetContours = feetContours;
 		setTileId();
-		touch();
 	}
 
 	public synchronized void setRuntimeTile(byte[] runtimeTile) {
@@ -42,25 +37,22 @@ public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVec
 	}
 
 	public synchronized void touch() {
-		lastAccess = System.currentTimeMillis();
+		long lastAccess = System.currentTimeMillis();
 		File cacheFile = getCacheFile(".mvt");
 		if (cacheFile != null && cacheFile.exists()) {
 			long lastModifiedTime = cacheFile.lastModified();
 			if (lastAccess > lastModifiedTime + THREE_HOURS_IN_MILLIS) {
-				boolean success = cacheFile.setLastModified(lastAccess);
-				if (!success) {
-					lastAccess = lastModifiedTime;
-				}
+				cacheFile.setLastModified(lastAccess);
 			}
 		}
 	}
 
 	public static int normalizeShift(int mapZoom, int shift) {
 		// Keep the data zoom calculation in sync with getMapboxVectorTileData in core-legacy.
-		int baseDataZoom = mapZoom < MVT_TILE_INCREASE_DETAILS_BEFORE_DETAILED_ZOOM - 1 ? mapZoom + 1 : mapZoom;
-		int dataZoom = Math.max(1, Math.min(MAX_MVT_TILES_ZOOM, baseDataZoom + shift));
+		int dataZoom = Math.max(1, Math.min(MAX_MVT_TILES_ZOOM, mapZoom + shift));
+		int unshiftedDataZoom = Math.max(1, Math.min(MAX_MVT_TILES_ZOOM, mapZoom));
 		// Reuse the unshifted cache when clamping makes the shift ineffective.
-		return dataZoom == Math.min(MAX_MVT_TILES_ZOOM, baseDataZoom) ? 0 : dataZoom - baseDataZoom;
+		return dataZoom == unshiftedDataZoom ? 0 : dataZoom - mapZoom;
 	}
 
 	// vector, vector-shift-1, vector-shift+1, vector-contours, vector-contours-shift+1, vector-contours-feet, etc.
@@ -119,10 +111,5 @@ public class MapboxVectorTile implements TileCacheProvider, Comparable<MapboxVec
 	@Override
 	public void setTile(Object tile) {
 		runtimeTile = (byte[]) tile;
-	}
-
-	@Override
-	public int compareTo(@NotNull MapboxVectorTile o) {
-		return Long.compare(lastAccess, o.lastAccess);
 	}
 }

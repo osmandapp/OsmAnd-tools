@@ -26,17 +26,11 @@ import net.osmand.util.MapUtils;
 @Component
 public class WebGpxParser {
     
-    private static final String COLOR_EXTENSION = "color";
     private static final String DESC_EXTENSION = "desc";
     
     public static final String LINE_PROFILE_TYPE = "line";
     public static final int NAN_MARKER = 99999;
 
-    // Track Appearance
-    public static final String GPX_EXT_SHOW_ARROWS = "show_arrows";
-    public static final String GPX_EXT_SHOW_START_FINISH = "show_start_finish";
-    public static final String GPX_EXT_COLOR = "color";
-    public static final String GPX_EXT_WIDTH = "width";
     private static final Log log = LogFactory.getLog((WebGpxParser.class));
 
     public static class TrackData {
@@ -132,7 +126,7 @@ public class WebGpxParser {
                         address = e.getValue();
                         it.remove();
                     }
-                    if (e.getKey().equals(COLOR_EXTENSION)) {
+                    if (e.getKey().equals(COLOR_NAME_EXTENSION)) {
                         color = e.getValue();
                         it.remove();
                     }
@@ -324,16 +318,16 @@ public class WebGpxParser {
                 return;
             }
             for (Map.Entry<String, String> entry : gpxExtensions.entrySet()) {
-                if (entry.getKey().equals(GPX_EXT_SHOW_ARROWS)) {
+                if (entry.getKey().equals(SHOW_ARROWS_EXTENSION)) {
                     showArrows = Boolean.parseBoolean(entry.getValue());
                 }
-                if (entry.getKey().equals(GPX_EXT_SHOW_START_FINISH)) {
+                if (entry.getKey().equals(SHOW_START_FINISH_EXTENSION)) {
                     showStartFinish = Boolean.parseBoolean(entry.getValue());
                 }
-                if (entry.getKey().equals(GPX_EXT_COLOR)) {
+                if (entry.getKey().equals(COLOR_NAME_EXTENSION)) {
                     color = entry.getValue();
                 }
-                if (entry.getKey().equals(GPX_EXT_WIDTH)) {
+                if (entry.getKey().equals(LINE_WIDTH_EXTENSION)) {
                     width = entry.getValue();
                 }
             }
@@ -664,13 +658,13 @@ public class WebGpxParser {
             if (trackExt == null) {
                 trackExt = new LinkedHashMap<>();
             }
-            trackExt.put(GPX_EXT_SHOW_ARROWS, String.valueOf(trackAppearance.showArrows));
-            trackExt.put(GPX_EXT_SHOW_START_FINISH, String.valueOf(trackAppearance.showStartFinish));
+            trackExt.put(SHOW_ARROWS_EXTENSION, String.valueOf(trackAppearance.showArrows));
+            trackExt.put(SHOW_START_FINISH_EXTENSION, String.valueOf(trackAppearance.showStartFinish));
             if (trackAppearance.color != null) {
-                trackExt.put(GPX_EXT_COLOR, trackAppearance.color);
+                trackExt.put(COLOR_NAME_EXTENSION, trackAppearance.color);
             }
             if (trackAppearance.width != null) {
-                trackExt.put(GPX_EXT_WIDTH, trackAppearance.width);
+                trackExt.put(LINE_WIDTH_EXTENSION, trackAppearance.width);
             }
         }
         return trackExt;
@@ -686,7 +680,7 @@ public class WebGpxParser {
         point.setLon(wpt.lon);
         point.setCategory(wpt.category);
         if (wpt.color != null) {
-            point.getExtensionsToWrite().put(COLOR_EXTENSION, wpt.color);
+            point.getExtensionsToWrite().put(COLOR_NAME_EXTENSION, wpt.color);
         }
         if (wpt.address != null) {
             point.getExtensionsToWrite().put(ADDRESS_EXTENSION, wpt.address);

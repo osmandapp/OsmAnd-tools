@@ -479,7 +479,8 @@ public class MapApiController {
 	                    @RequestParam String type,
 	                    @RequestParam(required = false) Boolean simplified,
 	                    @RequestParam(required = false) Long updatetime,
-	                    @RequestParam(required = false) Boolean shared) throws IOException {
+	                    @RequestParam(required = false) Boolean shared,
+	                    @RequestParam(required = false) Boolean addAppearance) throws IOException {
 		CloudUserDevice dev = osmAndMapsService.checkUser();
 		if (dev == null) {
 			ResponseEntity<String> error = userdataService.tokenNotValidResponse();
@@ -495,7 +496,11 @@ public class MapApiController {
 		}
 		if (userFile != null) {
 			boolean isSimplified = simplified != null && simplified;
-			userdataService.getFile(userFile, response, request, name, type, dev, isSimplified);
+			boolean withAppearance = addAppearance != null && addAppearance && (shared == null || !shared);
+			Map<String, String> gpxExtensions = withAppearance
+					? webUserdataService.getInfoAppearance(webUserdataService.getInfoData(dev, userFile.name))
+					: Collections.emptyMap();
+			userdataService.getFile(userFile, response, request, name, type, dev, isSimplified, gpxExtensions);
 		}
 	}
 

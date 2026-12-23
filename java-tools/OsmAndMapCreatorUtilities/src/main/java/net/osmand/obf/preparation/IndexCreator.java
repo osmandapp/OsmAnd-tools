@@ -292,12 +292,17 @@ public class IndexCreator {
 
 			@Override
 			public boolean acceptEntityToLoad(OsmBaseStorage storage, EntityId entityId, Entity entity) {
-				if (indexAddressCreator != null && entityId.getType() == EntityType.NODE) {
+				if (entityId.getType() == EntityType.NODE) {
 					Node n = (Node) entity;
 					if (!generateNewIds) {
 						n = new Node(n, n.getId() << ObfConstants.SHIFT_ID);
 					}
-					indexAddressCreator.registerCityNodes(n);
+					if (indexAddressCreator != null) {
+						indexAddressCreator.registerCityNodes(n);
+					}
+					if (indexMapCreator != null) {
+						indexMapCreator.registerPlaceNode(n);
+					}
 				}
 				// accept to allow db creator parse it
 				return true;
@@ -835,7 +840,7 @@ public class IndexCreator {
 					}
 					if (settings.indexRouting) {
 						indexRouteCreator.indexRelations(e, ctx);
-						indexRouteCreator.indexLowEmissionZones(e, ctx);
+						indexRouteCreator.indexTrafficZones(e, ctx);
 					}
 					if (settings.indexPOI) {
 						indexPoiCreator.iterateRelation((Relation) e, ctx);
@@ -859,7 +864,7 @@ public class IndexCreator {
 							indexAddressCreator.indexBoundaries(e, ctx);
 						}
 						if (settings.indexRouting) {
-							indexRouteCreator.indexLowEmissionZones(e, ctx);
+							indexRouteCreator.indexTrafficZones(e, ctx);
 						}
 					}
 				});

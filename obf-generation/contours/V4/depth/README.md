@@ -114,9 +114,14 @@ empty Atlantic side of Florida in the built map.
   Every grid-built map uses one unsmoothed grid and unsimplified geometry for all levels by default, so contours cannot
   cross at a change of grid and the 2/5/10 m lines stay exactly on their fill boundaries. `World_contours` is the
   exception: it keeps 4x4 smoothing and drops rings under 8 cells, because an unsmoothed 15" world section is 3.1 GB,
-  over the 2 GB limit of one map index. `-s` optionally enables one
-  common smoothed grid for every level; `-S` sets a common simplification tolerance, and `-g` filters short rings.
-  Long ways are split at the 2000-node OSM limit. Vector chart contours and areas also keep every vertex by default.
+  over the 2 GB limit of one map index. It also simplifies all contour lines of a tile together by half a 15" cell
+  (`SIMPLIFY=0.002083...` degrees, about 230 m at the equator) with `SIMPLIFY_TOPOLOGY=1`, so the dense cell-crossing
+  vertices go away without adjacent depths crossing; this brings the map from 1.9 GB to about 0.7 GB. Open contour
+  pieces shorter than 500 m are dropped in the coverage cut pass (`CUT_MIN_LENGTH_M=500`), so a simplified contour
+  leaves no tiny fragment at a coverage edge. `-s` optionally
+  enables one common smoothed grid for every level; `-S` sets a common simplification tolerance, and `-g` filters
+  short rings. Long ways are split at the 2000-node OSM limit. Vector chart contours and areas also keep every vertex
+  by default.
 - The EMODnet base of a regional map stops at the midpoint between its land and the land of the neighbouring
   countries (`uk_emodnet_fill.py --foreign`): the UK map must not cover the French coast with EMODnet, that ground
   belongs to the French and the Europe maps.

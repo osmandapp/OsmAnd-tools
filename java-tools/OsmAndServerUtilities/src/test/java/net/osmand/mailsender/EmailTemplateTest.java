@@ -155,6 +155,14 @@ public class EmailTemplateTest {
 		assertFalse(load("cloud/account/welcome").sendGridMail("b@b.com").build().contains("mail_settings"));
 	}
 
+	@Test
+	public void sendGridRequestTurnsOffOpenAndClickTracking() throws IOException {
+		String request = load("cloud/account/welcome").sendGridMail("b@b.com").build();
+
+		assertTrue(request.contains("\"open_tracking\":{\"enable\":false}"));
+		assertTrue(request.contains("\"click_tracking\":{\"enable\":false"));
+	}
+
 	@Test(expected = IllegalStateException.class)
 	public void missingTemplateFails() {
 		load("cloud/account/missing");

@@ -2,7 +2,6 @@ package net.osmand.server.api.services;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonPrimitive;
 import jakarta.servlet.http.HttpSession;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.controllers.pub.UserSessionResources;
@@ -184,8 +183,9 @@ public class SmartFolderService {
 			}
 		}
 		UserFile infoFile = userDataService.getLastFileVersion(userId, uf.name + INFO_FILE_EXT, FILE_TYPE_GPX);
-		if (infoFile != null && infoFile.details != null && infoFile.details.get(INFO_DATA_JSON) instanceof JsonObject infoData) {
-			setAppearanceFromJson(gpxFile, infoData);
+		JsonElement infoData = infoFile != null && infoFile.details != null ? infoFile.details.get(INFO_DATA_JSON) : null;
+		if (infoData != null && infoData.isJsonObject()) {
+			setAppearanceFromJson(gpxFile, infoData.getAsJsonObject());
 		}
 		return gpxFile;
 	}
@@ -201,11 +201,14 @@ public class SmartFolderService {
 	}
 
 	private void setAppearanceFromJson(GpxFile gpxFile, JsonObject details) {
-		if (details.get(COLOR_NAME_EXTENSION) instanceof JsonPrimitive color) {
-			gpxFile.setColor(color.getAsString());
+		Map<String, String> appearance = webUserdataService.getInfoAppearance(details);
+		String color = appearance.get(COLOR_NAME_EXTENSION);
+		if (color != null) {
+			gpxFile.setColor(color);
 		}
-		if (details.get(LINE_WIDTH_EXTENSION) instanceof JsonPrimitive width) {
-			gpxFile.setWidth(width.getAsString());
+		String width = appearance.get(LINE_WIDTH_EXTENSION);
+		if (width != null) {
+			gpxFile.setWidth(width);
 		}
 	}
 
