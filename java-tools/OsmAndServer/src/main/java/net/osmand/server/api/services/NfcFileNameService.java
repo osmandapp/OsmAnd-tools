@@ -7,9 +7,8 @@ import static net.osmand.server.api.services.UserdataService.INFO_FILE_FIELD;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Map;
+import java.util.Iterator;
 import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
@@ -73,23 +72,29 @@ public class NfcFileNameService {
 		return new StoredUpload(uploadName.name(), content);
 	}
 
-	/** Both name forms are one file on iPhone: a deleted copy deletes it and the live copy. */
-	public void hideDeletedFormsOfLiveFiles(CloudUserDevice dev, UserFilesResults result) {
-		if (result.allFiles == null || !BRAND_DEVICE_APPLE.equals(dev.brand)) {
+	/** Both name forms are one file on phones, so a deleted copy shows its last version while the other copy is live. */
+	public void hideDeletionsOfLiveNames(UserFilesResults result) {
+		if (result.allFiles == null) {
 			return;
 		}
-		Map<String, Boolean> newestIsLive = new HashMap<>();
-		for (UserFileNoData file : result.allFiles) {
-			newestIsLive.putIfAbsent(getFileKey(file), file.filesize >= 0);
-		}
+		Set<String> seenKeys = new HashSet<>();
 		Set<String> liveNfcKeys = new HashSet<>();
-		newestIsLive.forEach((key, live) -> {
-			if (Boolean.TRUE.equals(live)) {
+		for (UserFileNoData file : result.allFiles) {
+			String key = getFileKey(file);
+			if (seenKeys.add(key) && file.filesize >= 0) {
 				liveNfcKeys.add(KUnicode.INSTANCE.normalizeNFC(key));
 			}
-		});
-		result.allFiles.removeIf(file -> !newestIsLive.get(getFileKey(file))
-				&& liveNfcKeys.contains(KUnicode.INSTANCE.normalizeNFC(getFileKey(file))));
+		}
+		Set<String> keysWithLiveVersion = new HashSet<>();
+		for (Iterator<UserFileNoData> iterator = result.allFiles.iterator(); iterator.hasNext(); ) {
+			UserFileNoData file = iterator.next();
+			String key = getFileKey(file);
+			if (file.filesize >= 0) {
+				keysWithLiveVersion.add(key);
+			} else if (!keysWithLiveVersion.contains(key) && liveNfcKeys.contains(KUnicode.INSTANCE.normalizeNFC(key))) {
+				iterator.remove();
+			}
+		}
 	}
 
 	private UploadName getUploadName(int userid, String name, String type) {
