@@ -7,6 +7,10 @@ import static net.osmand.server.api.services.UserdataService.INFO_FILE_FIELD;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 import org.apache.commons.logging.Log;
@@ -21,6 +25,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.annotation.Nullable;
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
+import net.osmand.server.api.repo.CloudUserFilesRepository.UserFileNoData;
+import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
 import net.osmand.server.api.services.StorageService.InternalZipFile;
 import net.osmand.shared.gpx.GpxFile;
 import net.osmand.shared.gpx.GpxUtilities;
@@ -65,6 +71,25 @@ public class NfcFileNameService {
 				: getNfcFavoritesZipFile(zipfile, uploadName.name(), dev.userid);
 
 		return new StoredUpload(uploadName.name(), content);
+	}
+
+	/** Both name forms are one file on iPhone: a deleted copy deletes it and the live copy. */
+	public void hideDeletedFormsOfLiveFiles(CloudUserDevice dev, UserFilesResults result) {
+		if (result.allFiles == null || !BRAND_DEVICE_APPLE.equals(dev.brand)) {
+			return;
+		}
+		Map<String, Boolean> newestIsLive = new HashMap<>();
+		for (UserFileNoData file : result.allFiles) {
+			newestIsLive.putIfAbsent(getFileKey(file), file.filesize >= 0);
+		}
+		Set<String> liveNfcKeys = new HashSet<>();
+		newestIsLive.forEach((key, live) -> {
+			if (Boolean.TRUE.equals(live)) {
+				liveNfcKeys.add(KUnicode.INSTANCE.normalizeNFC(key));
+			}
+		});
+		result.allFiles.removeIf(file -> !newestIsLive.get(getFileKey(file))
+				&& liveNfcKeys.contains(KUnicode.INSTANCE.normalizeNFC(getFileKey(file))));
 	}
 
 	private UploadName getUploadName(int userid, String name, String type) {
@@ -154,6 +179,10 @@ public class NfcFileNameService {
 		}
 
 		return InternalZipFile.buildFromFileAndDelete(gpxService.createTmpFileByGpxFile(gpxFile, name));
+	}
+
+	private static String getFileKey(UserFileNoData file) {
+		return file.type + "____" + file.name;
 	}
 
 	private static boolean isNfc(String name) {
