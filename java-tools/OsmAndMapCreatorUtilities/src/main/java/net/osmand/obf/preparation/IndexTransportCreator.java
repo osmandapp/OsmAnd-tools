@@ -331,31 +331,35 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 	}
 
 	private void indexFerryWay(Way way) throws SQLException {
-		String name = way.getTag(OSMTagKey.NAME);
-		String ref = way.getTag(OSMTagKey.REF);
-		if (ref == null) {
-			ref = name;
-		}
 		List<TransportStop> stops = new ArrayList<>();
 		for (Node n : way.getNodes()) {
 			if (n != null && "ferry_terminal".equals(n.getTag(OSMTagKey.AMENITY))) {
 				stops.add(EntityParser.parseTransportStop(n));
 			}
 		}
-		if (ref == null || stops.size() < 2) {
+		if (stops.size() < 2) {
 			return;
 		}
-		insertFerryRoute(way, ref, stops, 0);
+		insertFerryRoute(way, stops, 0);
 		Collections.reverse(stops);
-		insertFerryRoute(way, ref, stops, 1);
+		insertFerryRoute(way, stops, 1);
 	}
 
-	private void insertFerryRoute(Way way, String ref, List<TransportStop> stops, int direction) throws SQLException {
+	private void insertFerryRoute(Way way, List<TransportStop> stops, int direction) throws SQLException {
 		TransportRoute route = new TransportRoute();
 		EntityParser.parseMapObject(route, way, way.getTags());
 		route.setId((way.getId() << 1) + direction);
 		route.setType(FERRY);
+		String ref = way.getTag(OSMTagKey.REF);
+		if (ref == null) {
+			ref = Algorithms.isEmpty(route.getName()) ? "Ferry" : route.getName();
+		}
 		route.setRef(ref);
+		String from = stops.get(0).getName();
+		String to = stops.get(stops.size() - 1).getName();
+		if (Algorithms.isEmpty(route.getName()) && !Algorithms.isEmpty(from) && !Algorithms.isEmpty(to)) {
+			route.setName(from + " - " + to);
+		}
 		route.setOperator(way.getTag(OSMTagKey.OPERATOR));
 		route.addWay(way);
 		route.getForwardStops().addAll(stops);
