@@ -6,6 +6,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import gnu.trove.list.array.TLongArrayList;
@@ -580,7 +581,7 @@ public class MultiViaRestrictions {
 		prepareNested();
 		for (Copy c : copies) {
 			for (RestrictionInfo ri : new ArrayList<>(get(restrictions, c.v1))) {
-				RestrictionInfo n = put(restrictions, c.id, ri.toWay, ri.type, ri.viaWay);
+				RestrictionInfo n = put(restrictions, c.id, ri.toWay, ri.type, ri.viaWay, ri.condition);
 				if (closures.contains(ri)) {
 					closures.add(n);
 				}
@@ -588,7 +589,7 @@ public class MultiViaRestrictions {
 			for (RestrictionInfo ri : new ArrayList<>(get(restrictions, c.from))) {
 				if (ri.viaWay == c.v1 && !closures.contains(ri)) {
 					// F's traffic is on the lead when it enters the copy
-					put(restrictions, c.leadId, ri.toWay, ri.type, c.id);
+					put(restrictions, c.leadId, ri.toWay, ri.type, c.id, ri.condition);
 				}
 			}
 		}
@@ -599,7 +600,7 @@ public class MultiViaRestrictions {
 				}
 				Copy nested = findCopy(ri.viaWay, ri.toWay);
 				if (nested != null) {
-					put(restrictions, from, nested.leadId, ri.type, ri.viaWay);
+					put(restrictions, from, nested.leadId, ri.type, ri.viaWay, ri.condition);
 				}
 			}
 		}
@@ -611,13 +612,18 @@ public class MultiViaRestrictions {
 	}
 
 	private static RestrictionInfo put(TLongObjectHashMap<List<RestrictionInfo>> m, long from, long to, int type, long via) {
+		return put(m, from, to, type, via, null);
+	}
+
+	private static RestrictionInfo put(TLongObjectHashMap<List<RestrictionInfo>> m, long from, long to, int type, long via,
+			String condition) {
 		List<RestrictionInfo> l = m.get(from);
 		if (l == null) {
 			l = new ArrayList<>();
 			m.put(from, l);
 		}
 		for (RestrictionInfo ri : l) {
-			if (ri.toWay == to && ri.viaWay == via && ri.type == type) {
+			if (ri.toWay == to && ri.viaWay == via && ri.type == type && Objects.equals(ri.condition, condition)) {
 				return ri;
 			}
 		}
@@ -625,6 +631,7 @@ public class MultiViaRestrictions {
 		ri.toWay = to;
 		ri.type = type;
 		ri.viaWay = via;
+		ri.condition = condition;
 		l.add(ri);
 		return ri;
 	}

@@ -882,6 +882,9 @@ public class BinaryInspector {
 						if(obj.getRestrictionVia(i) != 0) {
 							b.append(" via ").append(obj.getRestrictionVia(i));
 						}
+						if (obj.getRestrictionCondition(i) != null) {
+							b.append(" @ (").append(obj.getRestrictionCondition(i)).append(")");
+						}
 
 					}
 					b.append(" ]");
@@ -1470,7 +1473,9 @@ public class BinaryInspector {
 				b.append("\t<tag k='").append("to_osmand_id").append("' v='").append(ld).append("' />\n");
 				b.append("\t<tag k='").append("to_id").append("' v='").append(ld >> SHIFT_ID).append("' />\n");
 				b.append("\t<tag k='").append("type").append("' v='").append("restriction").append("' />\n");
-				b.append("\t<tag k='").append("restriction").append("' v='").append(tp).append("' />\n");
+				String condition = obj.getRestrictionCondition(i);
+				b.append("\t<tag k='").append(condition == null ? "restriction" : "restriction:conditional").append("' v='")
+						.append(condition == null ? tp : tp + " @ (" + quoteName(condition) + ")").append("' />\n");
 				b.append("</relation>\n");
 			}
 		}
