@@ -116,7 +116,11 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
     public TLongHashSet generatedIds = new TLongHashSet();
     private static boolean VALIDATE_DUPLICATE = false;
     private TLongObjectHashMap<Long> duplicateIds = new TLongObjectHashMap<Long>();
+    private static final int TILE_SHIFT = 31 - BasemapProcessor.TILE_ZOOMLEVEL;
     private BasemapProcessor checkSeaTile;
+    private SeaCoastline seaCoastline;
+    private Entity lastSeaEntity;
+    private boolean lastSeaResult;
 	private PropagateToNodes propagateToNodes;
 	private final Long lastModifiedDate;
 	private final PlaceNodeIndex placeNodeIndex = new PlaceNodeIndex();
@@ -751,6 +755,28 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
 
     }
 
+    public boolean belongsToSea(Entity e, OsmDbAccessorContext ctx) throws SQLException {
+        if (!settings.keepOnlySeaObjects) {
+            return true;
+        }
+        if (e == lastSeaEntity) {
+            return lastSeaResult;
+        }
+        boolean res;
+        if (e instanceof Node) {
+            res = checkBelongsToSea((Node) e);
+        } else if (e instanceof Way) {
+            res = checkBelongsToSea(((Way) e).getNodes());
+        } else if (e instanceof Relation) {
+            res = checkBelongsToSea(ctx.retrieveAllRelationNodes((Relation) e).values());
+        } else {
+            return true;
+        }
+        lastSeaEntity = e;
+        lastSeaResult = res;
+        return res;
+    }
+
     private boolean checkBelongsToSeaWays(List<Way> ways) {
         List<Node> nodes = new ArrayList<Node>();
         for (Way w : ways) {
@@ -765,43 +791,72 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         return checkBelongsToSea(nodes);
     }
 
-    private boolean checkBelongsToSea(List<Node> nodes) {
-        if (nodes == null || nodes.isEmpty()) {
-            return false;
-        }
+    SeaCoastline createSeaCoastline() throws IOException {
+        return new SeaCoastline();
+    }
+
+    private void initSeaFilter() {
         if (checkSeaTile == null) {
             checkSeaTile = new BasemapProcessor();
             checkSeaTile.constructBitSetInfo(null);
-        }
-        int x = MapUtils.get31TileNumberX(nodes.get(0).getLongitude());
-        int y = MapUtils.get31TileNumberY(nodes.get(0).getLatitude());
-        int minX = x, minY = y, maxX = x, maxY = y;
-        for (Node n : nodes) {
-            int sx = MapUtils.get31TileNumberX(n.getLongitude());
-            int sy = MapUtils.get31TileNumberY(n.getLatitude());
-            if (maxX < sx) {
-                maxX = sx;
-            } else if (sx < minX) {
-                minX = sx;
-            }
-            if (maxY < sy) {
-                maxY = sy;
-            } else if (sy < minY) {
-                minY = sy;
+            try {
+                seaCoastline = createSeaCoastline();
+            } catch (IOException e) {
+                throw new IllegalStateException("Sea coastline is not available", e);
             }
         }
-        int zoom = 31;
-        while ((minX != maxX && minY != maxY) || zoom >= 11) {
-            zoom--;
-            minX = minX >> 1;
-            maxX = maxX >> 1;
-            minY = minY >> 1;
-            maxY = maxY >> 1;
+    }
+
+    private boolean checkBelongsToSea(Node node) {
+        initSeaFilter();
+        int x = MapUtils.get31TileNumberX(node.getLongitude());
+        int y = MapUtils.get31TileNumberY(node.getLatitude());
+        if (!checkSeaTile.isLandTile(x >> TILE_SHIFT, y >> TILE_SHIFT, BasemapProcessor.TILE_ZOOMLEVEL)) {
+            return true;
         }
-        if (checkSeaTile.isLandTile(minX, minY, zoom)) {
+        return seaCoastline.isNearCoastline(x, y);
+    }
+
+    private boolean checkBelongsToSea(Collection<Node> nodes) {
+        if (nodes == null || nodes.isEmpty()) {
             return false;
         }
-        return true;
+        if (nodes.size() == 1) {
+            return checkBelongsToSea(nodes.iterator().next());
+        }
+        initSeaFilter();
+        int n = nodes.size();
+        int[] xs = new int[n];
+        int[] ys = new int[n];
+        int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+        int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+        int i = 0;
+        for (Node node : nodes) {
+            int x = MapUtils.get31TileNumberX(node.getLongitude());
+            int y = MapUtils.get31TileNumberY(node.getLatitude());
+            xs[i] = x;
+            ys[i] = y;
+            i++;
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+        }
+        // open sea: the smallest tile (z12 or larger) holding the object is not all land
+        int shift = TILE_SHIFT;
+        while (shift < 31 && ((minX >> shift) != (maxX >> shift) || (minY >> shift) != (maxY >> shift))) {
+            shift++;
+        }
+        if (!checkSeaTile.isLandTile(minX >> shift, minY >> shift, 31 - shift)) {
+            return true;
+        }
+        // land tile: keep objects close to the basemap coastline (lagoons, estuaries, harbours)
+        for (i = 0; i < n; i++) {
+            if (seaCoastline.isNearCoastline(xs[i], ys[i])) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void iterateMainEntity(Entity e, OsmDbAccessorContext ctx, IndexCreationContext icc) throws SQLException {
@@ -915,9 +970,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
             	tags = new LinkedHashMap<>(tags);
                 tags.remove("natural", "coastline");
             }
-            if (e instanceof Node && !checkBelongsToSea(Collections.singletonList((Node) e))) {
-                return;
-            } else if (e instanceof Way && !checkBelongsToSea(((Way) e).getNodes())) {
+            if ((e instanceof Node || e instanceof Way) && !belongsToSea(e, null)) {
                 return;
             }
         }

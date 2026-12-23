@@ -202,6 +202,9 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 		}
 		tempAmenityList = EntityParser.parseAmenities(poiTypes, e, tags, tempAmenityList, false);
 		if (!tempAmenityList.isEmpty() && poiPreparedStatement != null) {
+			if (settings.keepOnlySeaObjects && !icc.getIndexMapCreator().belongsToSea(e, ctx)) {
+				return;
+			}
 			if ((e instanceof Node || e instanceof Way) && icc.bboxFilter.shouldFilterPoiEntity(e)) {
 				icc.bboxFilter.logEntityWithAmenity(e, tempAmenityList.get(0));
                 return;
