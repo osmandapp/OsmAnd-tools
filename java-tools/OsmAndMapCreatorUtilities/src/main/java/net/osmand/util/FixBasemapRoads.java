@@ -83,6 +83,8 @@ public class FixBasemapRoads {
 	private static final int RAILWAY_ZOOM_SPLIT = 4;
 	private static final int REF_EMPTY_ZOOM_SPLIT = 6;
 
+	private static final String[] TOLL_TAGS = { "toll", "toll:motorcar", "toll:bicycle" };
+
 
     private static boolean FILTER_BBOX = false;
     private static double LEFT_LON = 0.0;
@@ -277,6 +279,7 @@ public class FixBasemapRoads {
         String int_ref;
         int idWayTagsSource = 0;
         double distance = 0;
+        Map<List<String>, Double> tollDistances = new LinkedHashMap<>();
         boolean deleted = false;
         boolean isLink = false;
 
@@ -287,6 +290,25 @@ public class FixBasemapRoads {
             this.highway = hwType;
             this.int_ref = int_ref;
 			updateData();
+			tollDistances.put(getTollValues(w), distance);
+        }
+
+        private static List<String> getTollValues(Way w) {
+        	List<String> values = new ArrayList<>();
+        	for (String tag : TOLL_TAGS) {
+        		String value = w.getTag(tag);
+        		boolean rendered = "yes".equals(value) || ("no".equals(value) && "toll:bicycle".equals(tag));
+        		values.add(rendered ? value : "");
+        	}
+        	return values;
+        }
+
+        public List<String> getToll() {
+        	return Collections.max(tollDistances.entrySet(), Map.Entry.comparingByValue()).getKey();
+        }
+
+        private void addTollDistances(RoadLine toMerge) {
+        	toMerge.tollDistances.forEach((toll, dist) -> tollDistances.merge(toll, dist, Double::sum));
         }
 
         public String getHighway() {
@@ -406,6 +428,7 @@ public class FixBasemapRoads {
             combinedWays.addAll(0, toMerge.combinedWays);
             first = toMerge.first;
             distance += toMerge.distance;
+            addTollDistances(toMerge);
             this.beginPoint = toMerge.beginPoint;
             isLink = toMerge.isLink && isLink;
         }
@@ -414,6 +437,7 @@ public class FixBasemapRoads {
             combinedWays.addAll(toMerge.combinedWays);
             last = toMerge.last;
             distance += toMerge.distance;
+            addTollDistances(toMerge);
             this.endPoint = toMerge.endPoint;
             isLink = toMerge.isLink && isLink;
         }
@@ -432,6 +456,14 @@ public class FixBasemapRoads {
             Way way = combinedWays.get(idWayTagsSource);
             if (way != null) {
                 first.replaceTags(way.getTags());
+            }
+            List<String> toll = getToll();
+            for (int i = 0; i < TOLL_TAGS.length; i++) {
+            	if (toll.get(i).isEmpty()) {
+            		first.removeTag(TOLL_TAGS[i]);
+            	} else {
+            		first.putTag(TOLL_TAGS[i], toll.get(i));
+            	}
             }
 	        // don't keep names
 	        first.removeTag("name");
@@ -852,6 +884,10 @@ public class FixBasemapRoads {
 		boolean intRefEqual = Algorithms.stringsEqual(longRoadToKeep.getIntRef(), candidate.getIntRef());
 		boolean intRefEqualNotNull = intRefEqual && longRoadToKeep.getIntRef() != null;
 		boolean differentHighway = !Algorithms.stringsEqual(longRoadToKeep.getHighway(), candidate.getHighway());
+		boolean differentToll = !longRoadToKeep.getToll().equals(candidate.getToll());
+		if (differentToll && (onlyUnique || candidate.distance >= MINIMAL_DISTANCE)) {
+			return CONNECT_NOT_ALLOWED;
+		}
 		if (differentHighway) {
 			boolean refEqualNotNull = refEqual && !Algorithms.isEmpty(longRoadToKeep.getSimpleRef());
 			if (!onlyUnique && (refEqualNotNull || intRefEqualNotNull) && candidate.distance < MINIMAL_DISTANCE) {
