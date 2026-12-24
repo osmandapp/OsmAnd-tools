@@ -128,6 +128,10 @@ spring:
   operationdatasource:
     url: jdbc:sqlite:${osmand.files.location}/operation.db
     driverClassname: org.sqlite.JDBC
+  turnlanesdatasource:
+    # the pragmas are per connection, SQLite does not keep them in the file
+    url: jdbc:sqlite:${osmand.files.location}/turn-lanes.db?foreign_keys=on&busy_timeout=10000&transaction_mode=IMMEDIATE
+    driverClassname: org.sqlite.JDBC
   monitordatasource:
     url:
     username:
