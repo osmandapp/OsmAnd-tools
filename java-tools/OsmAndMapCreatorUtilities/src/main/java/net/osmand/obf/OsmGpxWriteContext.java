@@ -81,6 +81,8 @@ import javax.annotation.Nullable;
 
 public class OsmGpxWriteContext {
 	private final static NumberFormat oneTenthFormat = new DecimalFormat("0.0", new DecimalFormatSymbols(Locale.US));
+	private static final String MEMBER_ROUTE_ID_PREFIX = "GPXT";
+	private static final int MAX_MEMBERS_PER_ROUTE = 10000;
 	private final static NumberFormat latLonFormat = new DecimalFormat("0.00#####", new DecimalFormatSymbols(Locale.US));
 
 	public final QueryParams qp;
@@ -278,9 +280,65 @@ public class OsmGpxWriteContext {
 		if (qp.details < QueryParams.DETAILS_TRACKS) {
 			writeTrackWithoutDetails(gpxInfo, gpxFile, analysis);
 		} else {
-			writeWaysAndPoints(gpxInfo, gpxFile, analysis);
+			List<GpxFile> members = splitByNamedTracks(gpxFile);
+			if (members.size() > 1) {
+				writeSuperTrack(gpxInfo, gpxFile, analysis, members);
+			} else {
+				writeWaysAndPoints(gpxInfo, gpxFile, analysis);
+			}
 		}
 		tracks++;
+	}
+
+	private List<GpxFile> splitByNamedTracks(GpxFile gpxFile) {
+		List<GpxFile> members = new ArrayList<>();
+		Track unnamed = new Track();
+		int named = 0;
+		for (Track t : gpxFile.getTracks()) {
+			if (t.getSegments().stream().noneMatch(s -> !s.getPoints().isEmpty() && validatedTrackSegment(s))) {
+				continue;
+			}
+			if (Algorithms.isEmpty(t.getName())) {
+				unnamed.getSegments().addAll(t.getSegments());
+			} else {
+				members.add(createMemberFile(gpxFile, t));
+				named++;
+			}
+		}
+		if (named < 2) {
+			return List.of();
+		}
+		if (!unnamed.getSegments().isEmpty()) {
+			members.add(createMemberFile(gpxFile, unnamed));
+		}
+		return members;
+	}
+
+	private GpxFile createMemberFile(GpxFile gpxFile, Track track) {
+		GpxFile member = new GpxFile(gpxFile.getAuthor());
+		member.setMetadata(new Metadata(gpxFile.getMetadata()));
+		member.copyExtensions(gpxFile);
+		member.getTracks().add(track);
+		return member;
+	}
+
+	private void writeSuperTrack(OsmGpxFile gpxInfo, GpxFile gpxFile, GpxTrackAnalysis analysis,
+	                             List<GpxFile> members) throws IOException {
+		Map<String, String> poiSectionTags = new LinkedHashMap<>();
+		collectGpxTrackTags(gpxInfo, gpxFile, analysis, poiSectionTags, null, null, null);
+		List<String> memberIds = new ArrayList<>();
+		for (GpxFile member : members) {
+			OsmGpxFile memberInfo = gpxInfo.createMember(memberIds.size() + 1, member.getTracks().get(0));
+			memberIds.add(memberInfo.getRouteId());
+			writeWaysAndPoints(memberInfo, member, member.getAnalysis(gpxInfo.timestamp.getTime()));
+		}
+		for (WptPt p : gpxFile.getPointsList()) {
+			writePoint(baseOsmId--, p, "point", gpxInfo.getRouteId(), gpxInfo.name);
+		}
+		poiSectionTags.remove(Amenity.ROUTE_BBOX_RADIUS);
+		poiSectionTags.put(Amenity.ROUTE_MEMBERS_IDS, String.join(" ", memberIds));
+		WptPt start = members.get(0).findPointToShow();
+		flushXmlTag("node", poiSectionTags, new LatLon(start.getLat(), start.getLon()), 0, 0);
 	}
 
 	private Map<String, String> collectGpxTrackTags(OsmGpxFile gpxInfo, GpxFile gpxFile, GpxTrackAnalysis analysis,
@@ -733,6 +791,18 @@ public class OsmGpxWriteContext {
 
 		public String getRouteId() {
 			return routeIdPrefix + id;
+		}
+
+		private OsmGpxFile createMember(int index, Track track) {
+			OsmGpxFile member = new OsmGpxFile(MEMBER_ROUTE_ID_PREFIX);
+			member.id = id * MAX_MEMBERS_PER_ROUTE + index;
+			member.name = Algorithms.isEmpty(track.getName()) ? name : track.getName();
+			member.ref = ref;
+			member.user = user;
+			member.timestamp = timestamp;
+			member.filename = filename;
+			member.tags = tags;
+			return member;
 		}
 
 		public void updateRouteId(@Nullable String routeId) {
