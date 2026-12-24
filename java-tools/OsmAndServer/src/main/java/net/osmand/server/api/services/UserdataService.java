@@ -58,6 +58,9 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.gson.Gson;
@@ -93,6 +96,9 @@ public class UserdataService {
 	@Lazy
 	@Autowired
 	ShareFileService shareFileService;
+
+	@Autowired
+	NfcFileNameService nfcFileNameService;
 
 	@Lazy
 	@Autowired
@@ -148,6 +154,7 @@ public class UserdataService {
 
     public static final String ERROR_MESSAGE_FILE_IS_NOT_AVAILABLE = "File is not available";
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
+    public static final String BRAND_DEVICE_APPLE = "Apple";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
     private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
@@ -194,6 +201,8 @@ public class UserdataService {
             FILE_TYPE_ITINERARY_GROUPS, FILE_TYPE_HISTORY_MARKERS, FILE_TYPE_ACTIVE_MARKERS, FILE_TYPE_QUICK_ACTIONS);
     public static final String EMPTY_FILE_NAME = "__folder__.info";
     public static final String INFO_EXT = ".info";
+    public static final String INFO_FILE_FIELD = "file";
+    private static final ObjectMapper INFO_MAPPER = new ObjectMapper();
 
 	public static final String FILE_NOT_FOUND = "File not found";
 	public static final String FILE_WAS_DELETED = "File was deleted";
@@ -479,6 +488,18 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
+		NfcFileNameService.StoredUpload upload = nfcFileNameService.getStoredUpload(dev, name, type, zipfile);
+		try {
+			return saveNewFile(upload.content(), dev, upload.name(), type, clienttime);
+		} finally {
+			if (upload.content() != zipfile) {
+				upload.content().close();
+			}
+		}
+	}
+
+	private ResponseEntity<String> saveNewFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
+			String name, String type, Long clienttime) throws IOException {
 		CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
 		usf.name = name;
 		usf.type = type;
@@ -496,7 +517,18 @@ public class UserdataService {
 			usf.data = zipfile.getBytes();
 		}
 		filesRepository.saveAndFlush(usf);
+
 		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+	}
+
+	// cloud name of the gpx the info file belongs to, folder included: "Folder/Track.gpx.info" -> "Folder/Track.gpx"
+	public static String removeInfoExt(String name) {
+		return name.endsWith(INFO_EXT) ? name.substring(0, name.length() - INFO_EXT.length()) : name;
+	}
+
+	// slashes escaped as the apps write them
+	public static byte[] writeInfoJson(JsonNode json) throws JsonProcessingException {
+		return INFO_MAPPER.writeValueAsString(json).replace("/", "\\/").getBytes(StandardCharsets.UTF_8);
 	}
 
 
