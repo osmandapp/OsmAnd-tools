@@ -16,6 +16,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import com.amazonaws.SdkClientException;
 import com.amazonaws.auth.AWSStaticCredentialsProvider;
@@ -133,6 +135,25 @@ public class StorageService {
 			}
 		}
 		return false;
+	}
+
+	// copies the file inside S3 without downloading it, the original stays for version history
+	public void copyFile(String storage, String fld, String fileName, String newFileName) {
+		if (!Algorithms.isEmpty(storage)) {
+			String key = fld + FILE_SEPARATOR + fileName;
+			String newKey = fld + FILE_SEPARATOR + newFileName;
+			for (String id : storage.split(",")) {
+				StorageType st = getStorageProviderById(id);
+				if (!st.local) {
+					try {
+						st.s3Conn.copyObject(st.bucket, key, st.bucket, newKey);
+					} catch (com.amazonaws.SdkClientException e) {
+						handleException(st, "copy", fld, fileName, e);
+						throw e;
+					}
+				}
+			}
+		}
 	}
 
 	public boolean remapFileNames(long trackId, String storage, String userFolder, String oldStorageFileName, String newStorageFileName) {
@@ -279,6 +300,20 @@ public class StorageService {
 				}
 			}
 		}
+	}
+
+	public void deleteFileOnRollback(String storage, String fld, String fileName) {
+		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+			return;
+		}
+		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+			@Override
+			public void afterCompletion(int status) {
+				if (status == STATUS_ROLLED_BACK) {
+					deleteFile(storage, fld, fileName);
+				}
+			}
+		});
 	}
 
 	private void handleException(StorageType st, String req, String fld, String fileName, SdkClientException e) {

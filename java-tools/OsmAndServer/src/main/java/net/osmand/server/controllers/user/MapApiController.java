@@ -68,12 +68,16 @@ public class MapApiController {
 	protected static final Log LOG = LogFactory.getLog(MapApiController.class);
 
 	private static final String INFO_KEY = "info";
+	private static final String SAME_FOLDER_NAME_ERROR = "Old folder name and new folder name are the same!";
 
 	@Autowired
 	AuthenticationManager authManager;
 
 	@Autowired
 	WebUserdataService webUserdataService;
+
+	@Autowired
+	RenameFileService renameFileService;
 
 	@Autowired
 	CloudUsersRepository usersRepository;
@@ -337,7 +341,7 @@ public class MapApiController {
 			return userdataService.tokenNotValidResponse();
 		}
 		if (!oldName.equals(newName)) {
-			return webUserdataService.renameFile(oldName, newName, type, dev, saveCopy, session);
+			return renameFileService.renameFile(oldName, newName, type, dev, saveCopy, session);
 		}
 		return ResponseEntity.badRequest().body("Old track name and new track name are the same!");
 	}
@@ -351,7 +355,7 @@ public class MapApiController {
 			return userdataService.tokenNotValidResponse();
 		}
 		if (folderName.equals(newFolderName)) {
-			return ResponseEntity.badRequest().body("Old folder name and new folder name are the same!");
+			return ResponseEntity.badRequest().body(SAME_FOLDER_NAME_ERROR);
 		}
 		return smartFolderService.renameSmartFolderByUserId(folderName, newFolderName, dev, session);
 	}
@@ -375,7 +379,11 @@ public class MapApiController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		return webUserdataService.renameFolder(folderName, newFolderName, type, dev, session);
+		if (folderName.equals(newFolderName)) {
+			return ResponseEntity.badRequest().body(SAME_FOLDER_NAME_ERROR);
+		}
+
+		return renameFileService.renameFolder(folderName, newFolderName, type, dev, session);
 	}
 
 	@GetMapping(value = "/delete-folder")

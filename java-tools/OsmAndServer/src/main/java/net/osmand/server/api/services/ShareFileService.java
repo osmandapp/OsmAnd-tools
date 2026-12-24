@@ -20,6 +20,7 @@ import java.io.*;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 
@@ -64,7 +65,7 @@ public class ShareFileService {
 	public UUID generateSharedCode(CloudUserFilesRepository.UserFile userFile, boolean publicAccess) {
 		UUID uniqueCode = generateUniqueCode();
 		// Update existing file with new code
-		ShareFileRepository.ShareFile existingFile = getFileByOwnerAndFilepath(userFile.userid, userFile.name);
+		ShareFileRepository.ShareFile existingFile = getFileByOwnerAndTypeAndFilepath(userFile.userid, userFile.type, userFile.name);
 		if (existingFile != null) {
 			existingFile.uuid = (uniqueCode);
 			shareFileRepository.saveAndFlush(existingFile);
@@ -85,13 +86,13 @@ public class ShareFileService {
 
 	@Transactional
 	public ShareFileRepository.ShareFile createShareFile(CloudUserFilesRepository.UserFile userFile, boolean publicAccess, UUID uniqueCode) {
-		ShareFileRepository.ShareFile existingFile = getFileByOwnerAndFilepath(userFile.userid, userFile.name);
+		ShareFileRepository.ShareFile existingFile = getFileByOwnerAndTypeAndFilepath(userFile.userid, userFile.type, userFile.name);
 		if (existingFile != null) {
 			throw new IllegalStateException("File already shared");
 		}
 		ShareFileRepository.ShareFile shareFile = new ShareFileRepository.ShareFile();
 
-		String name = userFile.name.substring(userFile.name.lastIndexOf("/") + 1);
+		String name = getShareName(userFile.name);
 
 		shareFile.uuid = (uniqueCode);
 		shareFile.shareKey = UUID.randomUUID();
@@ -105,8 +106,8 @@ public class ShareFileService {
 		return shareFile;
 	}
 
-	public ShareFileRepository.ShareFile getFileByOwnerAndFilepath(int ownerid, String filepath) {
-		return shareFileRepository.findByOwneridAndFilepath(ownerid, filepath);
+	public ShareFileRepository.ShareFile getFileByOwnerAndTypeAndFilepath(int ownerid, String type, String filepath) {
+		return shareFileRepository.findByOwneridAndTypeAndFilepath(ownerid, type, filepath);
 	}
 
 	public Map<String, Set<String>> getFilesByOwner(int ownerid) {
@@ -118,25 +119,13 @@ public class ShareFileService {
 				));
 	}
 
-	public ShareFileRepository.ShareFile getFileById(long id) {
-		return shareFileRepository.findById(id).orElse(null);
+	public Map<String, ShareFileRepository.ShareFile> getShareFilesByPaths(int ownerid, String type, List<String> filepaths) {
+		return shareFileRepository.findByOwneridAndTypeAndFilepathIn(ownerid, type, filepaths).stream()
+				.collect(Collectors.toMap(ShareFileRepository.ShareFile::getFilepath, Function.identity()));
 	}
 
-	@Transactional
-	public boolean editAccessList(ShareFileRepository.ShareFile shareFile, Map<Integer, String> accessMap) {
-		List<ShareFileRepository.ShareFilesAccess> accessList = shareFile.accessRecords;
-		if (accessList == null) {
-			accessList = new ArrayList<>();
-		}
-		accessList.forEach(access -> {
-			String accessType = accessMap.get(access.getUser().id);
-			if (accessType != null) {
-				access.access = (accessType);
-			}
-		});
-		shareFile.accessRecords = (accessList);
-		shareFileRepository.saveAndFlush(shareFile);
-		return true;
+	public ShareFileRepository.ShareFile getFileById(long id) {
+		return shareFileRepository.findById(id).orElse(null);
 	}
 
 	@Transactional
@@ -150,13 +139,33 @@ public class ShareFileService {
 		return true;
 	}
 
-	public boolean deleteShareFile(String name, int userid) {
-		ShareFileRepository.ShareFile shareFile = shareFileRepository.findByOwneridAndFilepath(userid, name);
+	public boolean deleteShareFile(String name, String type, int userid) {
+		ShareFileRepository.ShareFile shareFile = shareFileRepository.findByOwneridAndTypeAndFilepath(userid, type, name);
 		if (shareFile != null) {
 			shareFileRepository.delete(shareFile);
 			return true;
 		}
 		return false;
+	}
+
+	// shareFiles: the links of the renamed file's type on the old and new paths
+	public void renameShareFile(String name, String newName, Map<String, ShareFileRepository.ShareFile> shareFiles) {
+		ShareFileRepository.ShareFile target = shareFiles.get(newName);
+		if (target != null) {
+			shareFileRepository.delete(target);
+			shareFileRepository.flush(); // (ownerid, filepath, type) is unique, and Hibernate runs deletes after updates
+		}
+		ShareFileRepository.ShareFile shareFile = shareFiles.get(name);
+		if (shareFile == null) {
+			return;
+		}
+		shareFile.filepath = newName;
+		shareFile.name = getShareName(newName);
+		shareFileRepository.saveAndFlush(shareFile);
+	}
+
+	private static String getShareName(String filepath) {
+		return filepath.substring(filepath.lastIndexOf("/") + 1);
 	}
 
 	public void deleteAllShareFiles(int userid) {

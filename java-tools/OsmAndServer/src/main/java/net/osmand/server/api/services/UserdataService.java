@@ -479,7 +479,39 @@ public class UserdataService {
 
 	public ResponseEntity<String> uploadFile(InternalZipFile zipfile, CloudUserDevicesRepository.CloudUserDevice dev,
 			String name, String type, Long clienttime) throws IOException {
-		CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
+		UserFile usf = newUserFile(dev, name, type, clienttime);
+		usf.filesize = zipfile.getContentSize();
+		usf.zipfilesize = zipfile.getSize();
+		usf.storage = storageService.getDefaultStorage();
+		storageService.deleteFileOnRollback(usf.storage, userFolder(usf), storageFileName(usf));
+		storageService.save(userFolder(usf), storageFileName(usf), zipfile);
+		if (storageService.storeLocally()) {
+			usf.data = zipfile.getBytes();
+		}
+		filesRepository.saveAndFlush(usf);
+
+		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+	}
+
+	public ResponseEntity<String> saveFileAs(UserFile file, CloudUserDevicesRepository.CloudUserDevice dev, String newName, boolean saveCopy) {
+		UserFile usf = newUserFile(dev, newName, file.type, System.currentTimeMillis());
+		usf.filesize = file.filesize;
+		usf.zipfilesize = file.zipfilesize;
+		if (!saveCopy && file.details != null) {
+			usf.details = file.details.deepCopy();
+		}
+		usf.shortlinktiles = file.shortlinktiles;
+		usf.storage = file.storage;
+		storageService.deleteFileOnRollback(usf.storage, userFolder(usf), storageFileName(usf));
+		storageService.copyFile(file.storage, userFolder(file), storageFileName(file), storageFileName(usf));
+		usf.data = file.data;
+		filesRepository.saveAndFlush(usf);
+
+		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+	}
+
+	private UserFile newUserFile(CloudUserDevicesRepository.CloudUserDevice dev, String name, String type, Long clienttime) {
+		UserFile usf = new UserFile();
 		usf.name = name;
 		usf.type = type;
 		usf.updatetime = new Date();
@@ -488,15 +520,9 @@ public class UserdataService {
 		}
 		usf.userid = dev.userid;
 		usf.deviceid = dev.id;
-		usf.filesize = zipfile.getContentSize();
-		usf.zipfilesize = zipfile.getSize();
 		usf.storagename = computeStorageName(usf.type, usf.name, usf.updatetime);
-		usf.storage = storageService.save(userFolder(usf), storageFileName(usf), zipfile);
-		if (storageService.storeLocally()) {
-			usf.data = zipfile.getBytes();
-		}
-		filesRepository.saveAndFlush(usf);
-		return ResponseEntity.ok(gson.toJson(new ResponseFileStatus(usf)));
+
+		return usf;
 	}
 
 
@@ -1022,7 +1048,7 @@ public class UserdataService {
     
     public InputStream getInputStream(CloudUserFilesRepository.UserFile userFile) {
 		if (!Algorithms.isEmpty(userFile.storage) && userFile.storage.equals("local")) {
-			return new ByteArrayInputStream(userFile.data);
+			return userFile.data != null ? new ByteArrayInputStream(userFile.data) : null;
 		}
         return storageService.getFileInputStream(userFile.storage, userFolder(userFile), storageFileName(userFile));
     }
@@ -1045,6 +1071,19 @@ public class UserdataService {
 
 	@Transactional
     public void deleteFile(String name, String type, Integer deviceId, Long clienttime, CloudUserDevicesRepository.CloudUserDevice dev) {
+        saveDeletionMarker(name, type, deviceId, clienttime, dev);
+        shareFileService.deleteShareFile(name, type, dev.userid);
+    }
+
+	@Transactional
+    public void deleteRenamedFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev,
+                                  Map<String, ShareFileRepository.ShareFile> shareFiles) {
+        saveDeletionMarker(oldName, type, null, null, dev);
+        shareFileService.renameShareFile(oldName, newName, shareFiles);
+    }
+
+    private void saveDeletionMarker(String name, String type, Integer deviceId, Long clienttime,
+                                    CloudUserDevicesRepository.CloudUserDevice dev) {
         CloudUserFilesRepository.UserFile usf = new CloudUserFilesRepository.UserFile();
         usf.name = name;
         usf.type = type;
@@ -1058,7 +1097,6 @@ public class UserdataService {
             usf.clienttime = new Date(clienttime);
         }
         filesRepository.saveAndFlush(usf);
-		shareFileService.deleteShareFile(name, dev.userid);
     }
 
     //delete entry from database!
@@ -1248,44 +1286,10 @@ public class UserdataService {
 		}
 	}
 
-    @Transactional
-    public ResponseEntity<String> renameFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev, boolean saveCopy) throws IOException {
-        CloudUserFilesRepository.UserFile file = getLastFileVersion(dev.userid, oldName, type);
-        if (file != null) {
-            try (InternalZipFile zipFile = getZipFile(file, newName)) {
-                if (zipFile != null) {
-                    try {
-                        validateUserForUpload(dev, type, zipFile.getSize());
-                    } catch (OsmAndPublicApiException e) {
-                        return ResponseEntity.badRequest().body(e.getMessage());
-                    }
-                    //create file with new name
-                    ResponseEntity<String> res = uploadFile(zipFile, dev, newName, type, System.currentTimeMillis());
-                    if (res.getStatusCode().is2xxSuccessful()) {
-                        if (!saveCopy) {
-                            //delete file with old name
-                            deleteFile(oldName, type, null, null, dev);
-                        }
-                        return ok();
-                    }
-                } else {
-                    // skip deleted files
-                    return ok();
-                }
-            }
-        }
-        return ResponseEntity.badRequest().body(saveCopy ? "Error create duplicate file!" : "Error rename file!");
-    }
-
     public InternalZipFile getZipFile(CloudUserFilesRepository.UserFile file, String newName) throws IOException {
-        return getZipFile(file, newName, null);
-    }
-
-    public InternalZipFile getZipFile(CloudUserFilesRepository.UserFile file, String newName, HttpSession session) throws IOException {
         InternalZipFile zipFile = null;
         File tmpGpx = File.createTempFile(tmpFilePrefix(newName), ".gpx");
         if (file.filesize == 0 && file.name.endsWith(EMPTY_FILE_NAME)) {
-            sessionResources.addGpxTempFilesToSession(session, tmpGpx);
             zipFile = InternalZipFile.buildFromFileAndDelete(tmpGpx);
         } else {
             InputStream in = file.data != null ? new ByteArrayInputStream(file.data) : getInputStream(file);
@@ -1298,7 +1302,6 @@ public class UserdataService {
                 if (exception != null) {
                     return null;
                 }
-                sessionResources.addGpxTempFilesToSession(session, tmpGpx);
                 zipFile = InternalZipFile.buildFromFileAndDelete(tmpGpx);
             }
         }
@@ -1322,6 +1325,10 @@ public class UserdataService {
 
     public UserFile getLastFileVersion(int id, String fileName, String fileType) {
         return filesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(id, fileName, fileType);
+    }
+
+    public static boolean isNonDeletedCloudFile(@Nullable UserFile file) {
+        return file != null && file.filesize != null && file.filesize != -1L;
     }
 
 	public void updateFileSize(UserFileNoData ufnd) {

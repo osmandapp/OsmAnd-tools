@@ -27,9 +27,11 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.Date;
+import java.util.List;
 import java.util.zip.GZIPInputStream;
 
 import static net.osmand.router.RouteExporter.OSMAND_ROUTER_V2;
+import static net.osmand.server.api.services.UserdataService.isNonDeletedCloudFile;
 
 @Service
 public class FavoriteService {
@@ -41,9 +43,13 @@ public class FavoriteService {
     public static final String ERROR_FILE_WAS_CHANGED_MSG = "File was changed!";
     public static final String ERROR_READING_GPX_MSG = "Error reading gpx!";
     public static final String ERROR_GROUP_NOT_FOUND_MSG = "Favorites group not found!";
+    private static final String ERROR_GROUP_EXISTS_MSG = "Favorites group already exists!";
     
     @Autowired
     UserdataService userdataService;
+
+    @Autowired
+    ShareFileService shareFileService;
     
     @Autowired
     protected GpxService gpxService;
@@ -58,11 +64,18 @@ public class FavoriteService {
     
     Gson gsonWithNans = GpxJson.createWithNans();
     
-    @Transactional
+    @Transactional(rollbackOn = IOException.class)
     public ResponseEntity<String> renameFavFolder(String oldName, String newName, StorageService.InternalZipFile fl, CloudUserDevicesRepository.CloudUserDevice dev) throws IOException {
+        boolean renamed = !oldName.equals(newName);
+        if (renamed && isNonDeletedCloudFile(userdataService.getLastFileVersion(dev.userid, newName, FILE_TYPE_FAVOURITES))) {
+            return ResponseEntity.badRequest().body(ERROR_GROUP_EXISTS_MSG);
+        }
         userdataService.validateUserForUpload(dev, FILE_TYPE_FAVOURITES, fl.getSize());
         userdataService.uploadFile(fl, dev, newName, FILE_TYPE_FAVOURITES, System.currentTimeMillis());
-        userdataService.deleteFile(oldName, FILE_TYPE_FAVOURITES, null, null, dev);
+        if (renamed) {
+            userdataService.deleteRenamedFile(oldName, newName, FILE_TYPE_FAVOURITES, dev,
+                    shareFileService.getShareFilesByPaths(dev.userid, FILE_TYPE_FAVOURITES, List.of(oldName, newName)));
+        }
         
         return userdataService.ok();
     }
