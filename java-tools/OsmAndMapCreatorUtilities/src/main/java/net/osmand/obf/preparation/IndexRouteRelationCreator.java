@@ -173,17 +173,15 @@ public class IndexRouteRelationCreator {
 
 	public void iterateRelation(Relation relation, OsmDbAccessorContext ctx, IndexCreationContext icc)
 			throws SQLException {
-		if (!isSupportedRouteType(relation.getTag(Amenity.ROUTE))) {
+		Map<String, Map<String, String>> modes = renderingTypes.splitRouteModes(relation.getTags());
+		if (modes.values().stream().noneMatch(tags -> isSupportedRouteType(tags.get(ROUTE)))) {
 			return;
 		}
 		if ("proposed".equals(relation.getTag("state")) || "yes".equals(relation.getTag("proposed"))) {
 			return;
 		}
 		if ("route".equals(relation.getTag("type"))) {
-			List<Way> joinedWays = new ArrayList<>();
-			List<Node> pointsForPoiSearch = new ArrayList<>();
 			List<Node> pointsOfRelationNodes = new ArrayList<>();
-			Map<String, String> preparedTags = new LinkedHashMap<>();
 
 			TLongHashSet geometryBeforeCompletion = new TLongHashSet();
 			fillRelationWaysGeometrySet(relation, geometryBeforeCompletion);
@@ -199,27 +197,10 @@ public class IndexRouteRelationCreator {
 			if (COLLECT_OSM_ROUTE_RELATION_NODES) {
 				collectOsmRouteRelationNodes(relation, pointsOfRelationNodes);
 			}
-			collectJoinedWaysAndShieldTags(relation, joinedWays, preparedTags, hash);
-			calcRadiusDistanceAndPoiSearchPoints(relation.getId(), joinedWays, pointsForPoiSearch, preparedTags, hash);
-
-			Map<String, String> mapSectionTags = new LinkedHashMap<>();
-			Map<String, String> poiSectionTags = new LinkedHashMap<>();
-			collectElevationStatsForWays(joinedWays, preparedTags, icc);
-			collectMapAndPoiSectionTags(relation, preparedTags, mapSectionTags, poiSectionTags);
-
-			for (Way way : joinedWays) {
-				for (Node node : way.getNodes()) {
-					if (geometryBeforeCompletion.contains(getNodeLongId(node))) {
-						way.replaceTags(mapSectionTags);
-						indexMapCreator.iterateMainEntity(way, ctx, icc);
-						break; // one-off
-					}
-				}
-			}
-			for (Node node : pointsForPoiSearch) {
-				if (geometryBeforeCompletion.contains(getNodeLongId(node))) {
-					poiSectionTags.forEach(node::putTag); // append tags
-					indexPoiCreator.iterateEntity(node, ctx, icc);
+			int modeIndex = 0;
+			for (Map.Entry<String, Map<String, String>> mode : modes.entrySet()) {
+				if (isSupportedRouteType(mode.getValue().get(ROUTE)) && transformer.isModeWithMembers(mode.getKey())) {
+					indexRouteMode(relation, mode.getKey(), mode.getValue(), geometryBeforeCompletion, hash, modeIndex++, ctx, icc);
 				}
 			}
 			if (COLLECT_OSM_ROUTE_RELATION_NODES) {
@@ -233,12 +214,43 @@ public class IndexRouteRelationCreator {
 			Map<String, String> mapSectionTags = new LinkedHashMap<>();
 			Map<String, String> poiSectionTags = new LinkedHashMap<>();
 			Map<String, String> preparedTags = new LinkedHashMap<>();
-			collectMapAndPoiSectionTags(relation, preparedTags, mapSectionTags, poiSectionTags);
+			collectMapAndPoiSectionTags(relation, relation.getTags(), 0, preparedTags, mapSectionTags, poiSectionTags);
 			for (Map.Entry<String, String> entry : poiSectionTags.entrySet()) {
 				relation.putTag(entry.getKey(), entry.getValue());
 			}
 			indexPoiCreator.iterateEntity(relation, ctx, icc);
 			indexPoiCreator.excludeFromMainIteration(relation.getId());
+		}
+	}
+
+	private void indexRouteMode(Relation relation, String relationGroup, Map<String, String> relationTags,
+	                            TLongHashSet geometryBeforeCompletion, int hash, int modeIndex,
+	                            OsmDbAccessorContext ctx, IndexCreationContext icc) throws SQLException {
+		List<Way> joinedWays = new ArrayList<>();
+		List<Node> pointsForPoiSearch = new ArrayList<>();
+		Map<String, String> preparedTags = new LinkedHashMap<>();
+		collectJoinedWaysAndShieldTags(relation, relationGroup, relationTags, joinedWays, preparedTags, hash, modeIndex);
+		calcRadiusDistanceAndPoiSearchPoints(relation.getId(), joinedWays, pointsForPoiSearch, preparedTags, hash, modeIndex);
+
+		Map<String, String> mapSectionTags = new LinkedHashMap<>();
+		Map<String, String> poiSectionTags = new LinkedHashMap<>();
+		collectElevationStatsForWays(joinedWays, preparedTags, icc);
+		collectMapAndPoiSectionTags(relation, relationTags, modeIndex, preparedTags, mapSectionTags, poiSectionTags);
+
+		for (Way way : joinedWays) {
+			for (Node node : way.getNodes()) {
+				if (geometryBeforeCompletion.contains(getNodeLongId(node))) {
+					way.replaceTags(mapSectionTags);
+					indexMapCreator.iterateMainEntity(way, ctx, icc);
+					break; // one-off
+				}
+			}
+		}
+		for (Node node : pointsForPoiSearch) {
+			if (geometryBeforeCompletion.contains(getNodeLongId(node))) {
+				poiSectionTags.forEach(node::putTag); // append tags
+				indexPoiCreator.iterateEntity(node, ctx, icc);
+			}
 		}
 	}
 
@@ -366,7 +378,7 @@ public class IndexRouteRelationCreator {
 	                                                  @Nonnull List<Way> joinedWays,
 	                                                  @Nonnull List<Node> pointsForPoiSearch,
 	                                                  @Nonnull Map<String, String> tagsToFill,
-	                                                  int hash) {
+	                                                  int hash, int modeIndex) {
 		final int MIN_RADIUS_FOR_SHORT_LINK = 50 * 1000; // 50 km
 		final int SHORT_LINK_ZOOM = 9; // z9 = 3 chars ~50x50km
 		Set<String> shortLinkTiles = new TreeSet<>();
@@ -384,7 +396,7 @@ public class IndexRouteRelationCreator {
 			if (nodes.size() >= 2) {
 				// place the very first point in the approx middle
 				LatLon middle = nodes.get(nodes.size() / 2).getLatLon();
-				long nodeId = calcEntityIdFromRelationId(relationId, searchPointsCounter++, hash);
+				long nodeId = calcEntityIdFromRelationId(relationId, searchPointsCounter++, hash, modeIndex);
 				localPoints.add(new Node(middle.getLatitude(), middle.getLongitude(), nodeId));
 
 				for (int i = 1; i < nodes.size(); i++) {
@@ -401,7 +413,7 @@ public class IndexRouteRelationCreator {
 					if (distStart > POI_SEARCH_POINTS_EDGE_DISTANCE_M && distEnd > POI_SEARCH_POINTS_EDGE_DISTANCE_M) {
 						if (localPoints.stream().noneMatch(node ->
 								MapUtils.getDistance(candidate, node.getLatLon()) < POI_SEARCH_POINTS_INTERVAL_M)) {
-							nodeId = calcEntityIdFromRelationId(relationId, searchPointsCounter++, hash);
+							nodeId = calcEntityIdFromRelationId(relationId, searchPointsCounter++, hash, modeIndex);
 							localPoints.add(new Node(candidate.getLatitude(), candidate.getLongitude(), nodeId));
 						}
 					}
@@ -440,17 +452,18 @@ public class IndexRouteRelationCreator {
 	}
 
 	private void collectMapAndPoiSectionTags(@Nonnull Relation relation,
+	                                         @Nonnull Map<String, String> relationTags,
+	                                         int modeIndex,
 	                                         @Nonnull Map<String, String> preparedTags,
 	                                         @Nonnull Map<String, String> mapSectionTags,
 	                                         @Nonnull Map<String, String> poiSectionTags) {
-		Map<String, String> commonTags = new LinkedHashMap<>(relation.getTags());
-
-		commonTags.putAll(relation.getTags());
+		Map<String, String> commonTags = new LinkedHashMap<>(relationTags);
 
 		// route_id and appearance tags
 		commonTags.put("width", "roadstyle");
 		commonTags.put("translucent_line_colors", "yes");
-		commonTags.put(ROUTE_ID_TAG, Amenity.ROUTE_ID_OSM_PREFIX + relation.getId());
+		// the apps join all geometry with the same route_id and route_type: O123 and O0123 are two modes of relation 123
+		commonTags.put(ROUTE_ID_TAG, Amenity.ROUTE_ID_OSM_PREFIX + "0".repeat(modeIndex) + relation.getId());
 
 		// shield tags, etc
 		commonTags.putAll(preparedTags);
@@ -594,8 +607,10 @@ public class IndexRouteRelationCreator {
 	}
 
 	private void collectJoinedWaysAndShieldTags(@Nonnull Relation relation,
+	                                            @Nonnull String relationGroup,
+	                                            @Nonnull Map<String, String> relationTags,
 	                                            @Nonnull List<Way> joinedWays,
-	                                            @Nonnull Map<String, String> shieldTags, int hash) {
+	                                            @Nonnull Map<String, String> shieldTags, int hash, int modeIndex) {
 		List<Way> waysToJoin = new ArrayList<>();
 
 		for (Relation.RelationMember member : relation.getMembers()) {
@@ -606,17 +621,17 @@ public class IndexRouteRelationCreator {
 				waysToJoin.add(way);
 				transformer.addPropogatedTags(renderingTypes,
 						MapRenderingTypesEncoder.EntityConvertApplyType.MAP, way, way.getModifiableTags());
-				shieldTags.putAll(getShieldTagsFromOsmcTags(way.getTags(), relation.getId()));
+				shieldTags.putAll(getShieldTagsFromOsmcTags(way.getTags(), relation.getId(), relationGroup));
 			}
 		}
-		applyShieldTagsBySymbolOrActivity(shieldTags, relation.getTags());
-		spliceWaysIntoSegments(waysToJoin, joinedWays, relation.getId(), hash);
+		applyShieldTagsBySymbolOrActivity(shieldTags, relationTags);
+		spliceWaysIntoSegments(waysToJoin, joinedWays, relation.getId(), hash, modeIndex);
 	}
 
 	public static void spliceWaysIntoSegments(@Nonnull List<Way> waysToJoin,
 	                                          @Nonnull List<Way> joinedWays,
 	                                          long relationId,
-	                                          int hash) {
+	                                          int hash, int modeIndex) {
 		boolean[] done = new boolean[waysToJoin.size()];
 		while (true) {
 			List<Node> nodes = new ArrayList<>();
@@ -644,7 +659,7 @@ public class IndexRouteRelationCreator {
 			if (nodes.isEmpty()) {
 				break; // all done
 			}
-			long generatedId = calcEntityIdFromRelationId(relationId, joinedWays.size(), hash);
+			long generatedId = calcEntityIdFromRelationId(relationId, joinedWays.size(), hash, modeIndex);
 			joinedWays.add(new Way(generatedId, nodes)); // ID = relationId + counter + hash(all-relation)
 		}
 	}
@@ -668,7 +683,7 @@ public class IndexRouteRelationCreator {
 				: (int) (1000.0 * (Math.abs(center.getLatitude() + center.getLongitude()))) % 64;
 	}
 
-	private static long calcEntityIdFromRelationId(long relationId, long counter, int hash) {
+	private static long calcEntityIdFromRelationId(long relationId, long counter, int hash, int modeIndex) {
 		final long MAX_RELATION_ID_BITS = 27;
 		final long MAX_COUNTER_BITS = 9;
 		final long MAX_HASH_BITS = 6;
@@ -683,6 +698,7 @@ public class IndexRouteRelationCreator {
 
 		// Max OSM Relation ID has 25 bits @ 2025/02/05 = 18655715
 		return (1L << (ObfConstants.SHIFT_MULTIPOLYGON_IDS - 1)) // 43rd bit = 1 (42 bits left for numbers)
+				+ ((long) modeIndex << ObfConstants.SHIFT_MULTIPOLYGON_IDS) // several modes of one relation
 				+ (relationId << 15)                             // 27 bits (15 left) (with 4x reserve)
 				+ (counter << 6)                                 // 9 bits (6 left)
 				+ hash;                                          // 6 bits
@@ -752,12 +768,18 @@ public class IndexRouteRelationCreator {
 
 	@Nonnull
 	public static Map<String, String> getShieldTagsFromOsmcTags(@Nonnull Map<String, String> tags, long relationId) {
+		return getShieldTagsFromOsmcTags(tags, relationId, "");
+	}
+
+	@Nonnull
+	private static Map<String, String> getShieldTagsFromOsmcTags(@Nonnull Map<String, String> tags, long relationId,
+	                                                             @Nonnull String relationGroup) {
 		String requiredGroupPrefix = "route_"; // default prefix for generated OSMC-related tags
 		Map<String, String> result = new LinkedHashMap<>();
 		if (relationId != 0) {
 			boolean relationPrefixFound = false;
 			for (String tag : tags.keySet()) {
-				if (tag.endsWith(RELATION_ID) && tags.get(tag).equals(Long.toString(relationId))) {
+				if (tag.startsWith(relationGroup) && tag.endsWith(RELATION_ID) && tags.get(tag).equals(Long.toString(relationId))) {
 					// mandatory prefix of this relation to catch tags from the distinct group
 					requiredGroupPrefix = tag.replace(RELATION_ID, "");
 					relationPrefixFound = true;

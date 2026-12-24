@@ -32,6 +32,8 @@ public class RelationTagsPropagation {
 	final static String SPLIT_VALUE= "SPLITVL";
 	private static final String RELATION_SORT_TAG = "relation_sort:";
 	private Map<EntityId, PropagateEntityTags> propogatedTags = new LinkedHashMap<Entity.EntityId, PropagateEntityTags>();
+	// modes of the last relation that wouldn't have loaded its members if they were alone
+	private final Set<String> modesWithoutMembers = new TreeSet<>();
 	
 	private static class RelationRulePropagation {
 		String relationGroupKeyString;
@@ -163,9 +165,21 @@ public class RelationTagsPropagation {
 	public void handleRelationPropogatedTags(Relation relation, MapRenderingTypesEncoder renderingTypes,
 	                                         OsmDbAccessorContext ctx, EntityConvertApplyType at) throws SQLException {
 		Map<String, String> relationTags = relation.getTags();
-		relationTags = renderingTypes.transformTags(relationTags, EntityType.RELATION, at);
-		relationTags = addRelationIdForRoutes(relationTags, relation);
-		List<RelationRulePropagation> lst = processRelationTags(renderingTypes, relationTags, at);
+		List<RelationRulePropagation> lst = null;
+		modesWithoutMembers.clear();
+		for (Entry<String, Map<String, String>> mode : renderingTypes.splitRouteModes(relationTags).entrySet()) {
+			relationTags = renderingTypes.transformTags(mode.getValue(), EntityType.RELATION, at);
+			relationTags = addRelationIdForRoutes(relationTags, relation);
+			List<RelationRulePropagation> modeLst = processRelationTags(renderingTypes, relationTags, at);
+			if (modeLst == null && !relation.isDataLoaded()) {
+				modesWithoutMembers.add(mode.getKey());
+			}
+			if (lst == null) {
+				lst = modeLst;
+			} else if (modeLst != null) {
+				lst.addAll(modeLst);
+			}
+		}
 		if (lst != null) {
 			if (ctx != null) {
 				ctx.loadEntityRelation(relation);
@@ -277,6 +291,14 @@ public class RelationTagsPropagation {
 					- (b.getLongitude() - first.getLongitude()) * (a.getLatitude() - first.getLatitude());
 		}
 		return area > 0;
+	}
+
+	/**
+	 * @param mode key of {@link MapRenderingTypesEncoder#splitRouteModes}
+	 * @return false if only other modes of the last relation loaded its members
+	 */
+	public boolean isModeWithMembers(String mode) {
+		return !modesWithoutMembers.contains(mode);
 	}
 
 	public Map<String, String> addRelationIdForRoutes(Map<String, String> tags, Relation relation) {
