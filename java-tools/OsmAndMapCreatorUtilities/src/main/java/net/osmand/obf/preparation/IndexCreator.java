@@ -249,6 +249,7 @@ public class IndexCreator {
         }
 		icc.translitJapaneseNames(e);
 		icc.translitChineseNames(e);
+		icc.translitCantoneseNames(e);
 	}
 
 	private boolean checkBoundary(Entity e) {

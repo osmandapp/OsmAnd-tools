@@ -12,6 +12,7 @@ import net.osmand.search.rules.SearchModLocaleRules.PoiService;
 import net.osmand.search.rules.SearchModLocales;
 import net.osmand.search.rules.SearchModRules;
 import net.osmand.util.Algorithms;
+import net.osmand.util.translit.CantoneseTranslitHelper;
 import net.osmand.util.translit.ChineseTranslitHelper;
 import net.osmand.util.translit.JapaneseTranslitHelper;
 import net.osmand.util.MapUtils;
@@ -33,12 +34,14 @@ public class IndexCreationContext {
 	// transliteration of names of <locales> of rules.xml (SearchModLocales.translitForMap)
 	private static final String JAPANESE = "ja";
 	private static final String CHINESE = "zh";
+	private static final String CANTONESE = "yue";
 
     public OsmandRegions allRegions;
     public boolean basemap;
 
     private boolean translitJapaneseNames = false;
 	private boolean translitChineseNames = false;
+	private boolean translitCantoneseNames = false;
 	private final IndexCreator indexCreator;
 	// <locales> of the search rules, read on first use
 	private SearchModLocales locales;
@@ -59,6 +62,7 @@ public class IndexCreationContext {
 			String translit = locales().translitForMap(regionName);
 			this.translitJapaneseNames = JAPANESE.equals(translit);
 			this.translitChineseNames = CHINESE.equals(translit);
+			this.translitCantoneseNames = CANTONESE.equals(translit);
 			String mapLocale = locales().forMap(regionName);
 			if (!Algorithms.isEmpty(mapLocale)) {
 				this.poiServices = searchRules().rules(mapLocale).services();
@@ -168,6 +172,21 @@ public class IndexCreationContext {
 				}
 			} catch (Throwable e1) {
 				log.error(e1.getMessage(), e1);
+			}
+		}
+	}
+
+	public void translitCantoneseNames(Entity e) {
+		if (needTranslitName(e, e.getTags(), translitCantoneseNames, CANTONESE)) {
+			String latin = e.getTag("name:yue-latn-hk");
+			if (Algorithms.isEmpty(latin)) {
+				latin = e.getTag("name:yue-latn");
+			}
+			if (Algorithms.isEmpty(latin)) {
+				latin = CantoneseTranslitHelper.getEnglishTransliteration(e.getTag(OSMTagKey.NAME.getValue()));
+			}
+			if (!Algorithms.isEmpty(latin)) {
+				e.putTag(OSMTagKey.NAME_EN.getValue(), latin);
 			}
 		}
 	}
