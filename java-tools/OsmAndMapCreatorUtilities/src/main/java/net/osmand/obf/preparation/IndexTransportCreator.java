@@ -1110,6 +1110,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 			Entity e = entry.getEntity();
 			icc.translitJapaneseNames(e);
 			icc.translitChineseNames(e);
+			icc.translitCantoneseNames(e);
 			boolean isPlatform = role.startsWith("platform");
 			boolean isMergePlatformCandidate = role.isEmpty() && ("platform".equals(e.getTag(OSMTagKey.PUBLIC_TRANSPORT)) || "platform".equals(e.getTag(OSMTagKey.RAILWAY)));
 			if (isPlatform || isMergePlatformCandidate) {
