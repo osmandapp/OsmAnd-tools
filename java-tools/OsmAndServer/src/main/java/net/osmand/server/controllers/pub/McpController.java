@@ -867,7 +867,7 @@ public class McpController {
 		if (uf == null || uf.filesize < 0) {
 			throw new ToolException("File not found");
 		}
-		userdataService.deleteFile(name, type, null, System.currentTimeMillis(), webDevice(grant.userid));
+		userdataService.deleteFile(name, type, null, System.currentTimeMillis(), webDevice(grant.userid), false);
 		LOG.info("MCP delete " + type + " " + name + " user " + grant.userid + " client " + grant.clientid);
 		return Map.of("status", "deleted", "previousVersion", uf.updatetime.getTime());
 	}
