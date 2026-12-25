@@ -234,11 +234,11 @@ public class WeatherController {
 		Integer iPrec = bandIndexByCode(codes, IndexWeatherData.WeatherParam.PRECIP.code);
 		Integer iCloud = bandIndexByCode(codes, IndexWeatherData.WeatherParam.CLOUD.code);
 
-		if (iTemp != null) wp.temp = wt.getValue(iTemp, lat, lon, weatherType);
-		if (iPres != null) wp.press = wt.getValue(iPres, lat, lon, weatherType);
-		if (iWind != null) wp.wind = wt.getValue(iWind, lat, lon, weatherType);
-		if (iPrec != null) wp.precip = wt.getValue(iPrec, lat, lon, weatherType);
-		if (iCloud != null) wp.cloud = wt.getValue(iCloud, lat, lon, weatherType);
+		if (iTemp != null) wp.temp = wt.getValue(iTemp, lat, lon);
+		if (iPres != null) wp.press = wt.getValue(iPres, lat, lon);
+		if (iWind != null) wp.wind = wt.getValue(iWind, lat, lon);
+		if (iPrec != null) wp.precip = wt.getValue(iPrec, lat, lon);
+		if (iCloud != null) wp.cloud = wt.getValue(iCloud, lat, lon);
 
 		wp.fileModified = fileModified;
 		normalizeValues(wp, weatherType, increment);
