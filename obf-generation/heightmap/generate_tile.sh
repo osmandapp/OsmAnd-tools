@@ -94,11 +94,14 @@ if [ -z "$LAT" ] || [ -z "$LON" ]; then
    echo "Please specify -lat LAT -lon LON to process the tile"
    exit 1;
 fi
-LATL='N'; if (( LAT < 0 )); then LATL='S'; fi
-LONL='E'; if (( LON < 0 )); then LONL='W'; fi
-LATP=$LAT; if (( LAT < 0 )); then LATP=$(( - $LATP)); fi
-LONP=$LON; if (( LON < 0 )); then LONP=$(( - $LONP)); fi
-TILE=${LATL}$(printf "%02d" $LATP)${LONL}$(printf "%03d" $LONP)
+
+dem_tile_name() {
+    local lat=$1 lon=$2 ns=N ew=E
+    if (( lat < 0 )); then ns=S; lat=$((-lat)); fi
+    if (( lon < 0 )); then ew=W; lon=$((-lon)); fi
+    printf "%s%02d%s%03d" "$ns" "$lat" "$ew" "$lon"
+}
+TILE=$(dem_tile_name "$LAT" "$LON")
 
 # Step 0. Clean output path and recreate it
 WORK_PATH="./.tmp_${TILE}_${TYPE}"
@@ -141,82 +144,42 @@ fi
 
 # Step 1. Create GDAL VRT to reference needed DEM files
 echo "Creating VRT..."
-LATMIN=$(($LAT - 1))
-LATMAX=$(($LAT + 1))
-LONMIN=$(($LON - 1))
-LONMAX=$(($LON + 1))
-TLATL='N'; if (( LATMAX < 0 )); then TLATL='S'; fi
-LLONL='E'; if (( LONMIN < 0 )); then LLONL='W'; fi
-TLATP=$LATMAX; if (( LATMAX < 0 )); then TLATP=$(( - $TLATP)); fi
-LLONP=$LONMIN; if (( LONMIN < 0 )); then LLONP=$(( - $LLONP)); fi
-TLTILE=${TLATL}$(printf "%02d" $TLATP)${LLONL}$(printf "%03d" $LLONP)
-BLATL='N'; if (( LATMIN < 0 )); then BLATL='S'; fi
-RLONL='E'; if (( LONMAX < 0 )); then RLONL='W'; fi
-BLATP=$LATMIN; if (( LATMIN < 0 )); then BLATP=$(( - $BLATP)); fi
-RLONP=$LONMAX; if (( LONMAX < 0 )); then RLONP=$(( - $RLONP)); fi
-BRTILE=${BLATL}$(printf "%02d" $BLATP)${RLONL}$(printf "%03d" $RLONP)
-TRTILE=${TLATL}$(printf "%02d" $TLATP)${RLONL}$(printf "%03d" $RLONP)
-BLTILE=${BLATL}$(printf "%02d" $BLATP)${LLONL}$(printf "%03d" $LLONP)
-TCTILE=${TLATL}$(printf "%02d" $TLATP)${LONL}$(printf "%03d" $LONP)
-BCTILE=${BLATL}$(printf "%02d" $BLATP)${LONL}$(printf "%03d" $LONP)
-CLTILE=${LATL}$(printf "%02d" $LATP)${LLONL}$(printf "%03d" $LLONP)
-CRTILE=${LATL}$(printf "%02d" $LATP)${RLONL}$(printf "%03d" $RLONP)
-NODATA="0"; if [[  "$TYPE" == "heightmap" ]]; then NODATA="0"; fi
-if [ -f "$DEMS_PATH/$TLTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMIN)) $(($LATMAX)) $(($LON)) $(($LATMAX + 1)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$TLTILE.vrt" "$DEMS_PATH/$TLTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$TCTILE.tif" ]; then
-    gdalbuildvrt -te $(($LON)) $(($LATMAX)) $(($LONMAX)) $(($LATMAX + 1)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$TCTILE.vrt" "$DEMS_PATH/$TCTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$TRTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMAX)) $(($LATMAX)) $(($LONMAX + 1)) $(($LATMAX + 1)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$TRTILE.vrt" "$DEMS_PATH/$TRTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$CLTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMIN)) $(($LAT)) $(($LON)) $(($LATMAX)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$CLTILE.vrt" "$DEMS_PATH/$CLTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$TILE.tif" ]; then
-    gdalbuildvrt -te $(($LON)) $(($LAT)) $(($LONMAX)) $(($LATMAX)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$TILE.vrt" "$DEMS_PATH/$TILE.tif"
-fi
-if [ -f "$DEMS_PATH/$CRTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMAX)) $(($LAT)) $(($LONMAX + 1)) $(($LATMAX)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$CRTILE.vrt" "$DEMS_PATH/$CRTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$BLTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMIN)) $(($LATMIN)) $(($LON)) $(($LAT)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$BLTILE.vrt" "$DEMS_PATH/$BLTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$BCTILE.tif" ]; then
-    gdalbuildvrt -te $(($LON)) $(($LATMIN)) $(($LONMAX)) $(($LAT)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$BCTILE.vrt" "$DEMS_PATH/$BCTILE.tif"
-fi
-if [ -f "$DEMS_PATH/$BRTILE.tif" ]; then
-    gdalbuildvrt -te $(($LONMAX)) $(($LATMIN)) $(($LONMAX + 1)) $(($LAT)) \
-        -resolution highest -hidenodata -vrtnodata "$NODATA" \
-        "$WORK_PATH/$BRTILE.vrt" "$DEMS_PATH/$BRTILE.tif"
+NODATA=0
+VRT_FILES=()
+for (( lat = LAT + 1; lat >= LAT - 1; lat-- )); do
+    for (( lon = LON - 1; lon <= LON + 1; lon++ )); do
+        # DEM filenames run from W180 to E179. Keep the mosaic longitude continuous.
+        source_lon=$(( (lon + 540) % 360 - 180 ))
+        name=$(dem_tile_name "$lat" "$source_lon")
+        if [[ ! -f "$DEMS_PATH/$name.tif" ]]; then
+            continue
+        fi
+
+        # Clip any padding in the source coordinates before shifting the one-degree tile.
+        vrt="$WORK_PATH/$name.vrt"
+        gdalbuildvrt -te "$source_lon" "$lat" $((source_lon + 1)) $((lat + 1)) \
+            -resolution highest -hidenodata -vrtnodata "$NODATA" \
+            "$vrt" "$DEMS_PATH/$name.tif"
+        if (( lon != source_lon )); then
+            gdal_translate -of VRT -a_ullr "$lon" $((lat + 1)) $((lon + 1)) "$lat" \
+                "$vrt" "$WORK_PATH/$name-shifted.vrt"
+            vrt="$WORK_PATH/$name-shifted.vrt"
+        fi
+        VRT_FILES+=("$vrt")
+    done
+done
+
+if (( ${#VRT_FILES[@]} == 0 )); then
+    echo "No DEM files found for $TILE or its neighbors in $DEMS_PATH" >&2
+    exit 1
 fi
 
 gdalbuildvrt \
-    -te $(($LON - 1)) $(($LAT - 1)) $(($LON + 2)) $(($LAT + 2)) \
+    -te $((LON - 1)) $((LAT - 1)) $((LON + 2)) $((LAT + 2)) \
     -resolution highest \
     -hidenodata \
     -vrtnodata "$NODATA" \
-    "$WORK_PATH/heighttiles_$TYPE.vrt" \
-    "$WORK_PATH/$TLTILE.vrt" "$WORK_PATH/$TCTILE.vrt" "$WORK_PATH/$TRTILE.vrt" \
-    "$WORK_PATH/$CLTILE.vrt" "$WORK_PATH/$TILE.vrt" "$WORK_PATH/$CRTILE.vrt" \
-    "$WORK_PATH/$BLTILE.vrt" "$WORK_PATH/$BCTILE.vrt" "$WORK_PATH/$BRTILE.vrt"
+    "$WORK_PATH/heighttiles_$TYPE.vrt" "${VRT_FILES[@]}"
 
 # Step 2. Convert VRT to single GeoTIFF file
 DELTA=0.4
@@ -245,6 +208,7 @@ if [[ "$TYPE" == "heightmap" ]] || [[ "$TYPE" == "tifheightmap" ]]; then
         fi
       fi
       PIXEL_SIZE=$(printf "%.17g" $((40075016.68557848615314309804 / (2 ** $ZOOM * $TILE_SIZE))))
+      # Keep the overlap beyond ±180° continuous in Web Mercator with +over.
       gdalwarp -of GTiff -co "COMPRESS=LZW" -co "BIGTIFF=YES" -co "PREDICTOR=2" -ot Int16 -co "SPARSE_OK=TRUE" \
         -t_srs "+init=epsg:3857 +over" -r cubic -multi \
         -tr $PIXEL_SIZE $PIXEL_SIZE -tap \
