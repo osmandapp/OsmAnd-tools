@@ -173,6 +173,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		indexHighwayRestrictions(e, ctx);
 		if (e instanceof Relation) {
 			tagsTransformer.handleRelationPropogatedTags((Relation) e, renderingTypes, ctx, EntityConvertApplyType.ROUTING);
+			propagatePedestrianAreaTags((Relation) e, ctx);
 			Map<String, String> tags = renderingTypes.transformTags(e.getTags(), EntityType.RELATION, EntityConvertApplyType.ROUTING);
 			if ("enforcement".equals(tags.get("type")) && "maxspeed".equals(tags.get("enforcement"))) {
 				Relation r = (Relation) e;
@@ -198,6 +199,22 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 						}
 					}
 				}
+			}
+		}
+	}
+
+	private void propagatePedestrianAreaTags(Relation r, OsmDbAccessorContext ctx) throws SQLException {
+		String highway = r.getTag("highway");
+		if (!"multipolygon".equals(r.getTag("type")) || !"pedestrian".equals(highway) && !"footway".equals(highway)) {
+			return;
+		}
+		ctx.loadEntityRelation(r);
+		for (RelationMember m : r.getMembers()) {
+			if (m.getEntity() instanceof Way w && !"inner".equals(m.getRole()) && w.getTag("highway") == null) {
+				Map<String, String> tags = tagsTransformer.getPropogateTagForEntity(m.getEntityId()).putThroughTags;
+				tags.putAll(r.getTags());
+				tags.remove("type");
+				tags.put("area", "yes");
 			}
 		}
 	}
