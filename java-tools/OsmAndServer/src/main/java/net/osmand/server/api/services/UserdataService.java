@@ -330,8 +330,13 @@ public class UserdataService {
 	}
 
 	private void sanitizeFileNames(List<UserFileNoData> files) {
-		for(UserFileNoData f : files) {
-			f.name = sanitizeEncode(f.name);
+		for (UserFileNoData f : files) {
+			// Clients derive the local favorites filename from the group name inside the GPX.
+			// Replacing CR/LF here breaks name matching and triggers uploads on every sync.
+			// Keep encoding other files for Android storage that rejects CR/LF in paths.
+			if (!FILE_TYPE_FAVOURITES.equals(f.type)) {
+				f.name = sanitizeEncode(f.name);
+			}
 		}
 	}
 
@@ -339,7 +344,7 @@ public class UserdataService {
 		return name.replace("\r", CR_SANITIZE).replace("\n", LF_SANITIZE);
 	}
 
-	private String sanitizeDecode(String name) {
+	public String sanitizeDecode(String name) {
 		return name.replace(CR_SANITIZE, "\r").replace(LF_SANITIZE, "\n");
 	}
 
