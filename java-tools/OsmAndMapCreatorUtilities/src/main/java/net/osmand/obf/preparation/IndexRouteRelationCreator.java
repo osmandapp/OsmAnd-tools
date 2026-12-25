@@ -30,6 +30,8 @@ import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
 import java.text.NumberFormat;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static net.osmand.data.Amenity.*;
 import static net.osmand.shared.gpx.GpxUtilities.ACTIVITY_TYPE;
@@ -63,8 +65,10 @@ public class IndexRouteRelationCreator {
 	private static final boolean COLLECT_OSM_ROUTE_RELATION_NODES = false; // Don't forget to implement unique node.id before use !!
 
 	private static final String SHIELD_FG = "shield_fg";
+	private static final String SHIELD_FG_2 = "shield_fg_2";
 	private static final String SHIELD_BG = "shield_bg";
 	private static final String SHIELD_TEXT = "shield_text";
+	private static final String SHIELD_TEXTCOLOR = "shield_textcolor";
 	public static final String SHIELD_STUB_NAME = "shield_stub_name";
 
 	private static final String ROUTE = "route";
@@ -112,6 +116,8 @@ public class IndexRouteRelationCreator {
 			"mtb", "red"
 			// ...
 	);
+
+	private static final Pattern EUROVELO_REF = Pattern.compile("EV[ -]?(\\d{1,2})");
 
 	private static final String OSMC_ICON_PREFIX = "osmc_";
 	private static final String OSMC_ICON_BG_SUFFIX = "_bg";
@@ -240,6 +246,18 @@ public class IndexRouteRelationCreator {
 			indexPoiCreator.iterateEntity(relation, ctx, icc);
 			indexPoiCreator.excludeFromMainIteration(relation.getId());
 		}
+	}
+
+	static void applyEuroVeloShieldTags(Map<String, String> shieldTags, Map<String, String> relationTags) {
+		Matcher ref = EUROVELO_REF.matcher(relationTags.getOrDefault("ref", ""));
+		if (!"bicycle".equals(relationTags.get(ROUTE)) || !ref.matches()) {
+			return;
+		}
+		shieldTags.keySet().removeAll(Set.of(SHIELD_BG, SHIELD_FG, SHIELD_FG_2, SHIELD_TEXT, SHIELD_TEXTCOLOR));
+		shieldTags.put(SHIELD_BG, "osmc_blue_bg");
+		shieldTags.put(SHIELD_FG, "osmc_eurovelo");
+		shieldTags.put(SHIELD_TEXT, ref.group(1));
+		shieldTags.put(SHIELD_TEXTCOLOR, "white");
 	}
 
 	private void applyShieldTagsBySymbolOrActivity(Map<String, String> shieldTags, Map<String, String> relationTags) {
@@ -610,6 +628,7 @@ public class IndexRouteRelationCreator {
 			}
 		}
 		applyShieldTagsBySymbolOrActivity(shieldTags, relation.getTags());
+		applyEuroVeloShieldTags(shieldTags, relation.getTags());
 		spliceWaysIntoSegments(waysToJoin, joinedWays, relation.getId(), hash);
 	}
 
