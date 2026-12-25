@@ -94,6 +94,8 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 
 	private QuadTree<Multipolygon> cityQuadTree;
 	private Map<Multipolygon, List<PoiCreatorTagGroup>> cityTagsGroup;
+	private final Map<Multipolygon, List<String>> namedAreas = new LinkedHashMap<>();
+	private int nextTagGroupId = 1;
 	private Map<Long, List<Integer>> poiTagGroups = new HashMap<>();
 	private Map<String, Map<Integer, Integer>> tagGroupIdsByRegion = new HashMap<>();// region => <oldTagGroupId, newTagGroupId>
 	private int maxTagGroupId = 0;
@@ -115,6 +117,10 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 	private static final int MAX_POI_OUTER_MULTIPOLYGON_SIZE = 256;
 	private static final double BBOX_INDEX_MIN_SIZE_M = 2000; // min width / height in km
 
+	private static final Map<String, Set<String>> NAMED_AREA_TAGS = Map.of(
+			"shop", Set.of("mall"),
+			"aeroway", Set.of("aerodrome", "terminal"));
+
 	public IndexPoiCreator(IndexCreatorSettings settings, MapRenderingTypesEncoder renderingTypes) {
 		this.settings = settings;
 		this.renderingTypes = renderingTypes;
@@ -126,7 +132,6 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 			cityQuadTree = new QuadTree<Multipolygon>(new QuadRect(0, 0, Integer.MAX_VALUE, Integer.MAX_VALUE),
 					8, 0.55f);
 			cityTagsGroup = new HashMap<>();
-			int id = 1;
 			Set<String> allLanguages =new HashSet<>(Arrays.asList(MapRenderingTypes.langs));
 			for (Map.Entry<City, Boundary> entry : cityDataStorage.cityBoundaries.entrySet()) {
 				Boundary b = entry.getValue();
@@ -161,21 +166,73 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 					continue;
 				}
 
-				PoiCreatorTagGroup poiCreatorTagGroup = new PoiCreatorTagGroup(id, tags);
+				PoiCreatorTagGroup poiCreatorTagGroup = new PoiCreatorTagGroup(nextTagGroupId++, tags);
 				List<PoiCreatorTagGroup> tagGroups = cityTagsGroup.computeIfAbsent(b.getMultipolygon(), s -> new ArrayList<>());
 				tagGroups.add(poiCreatorTagGroup);
-				id++;
 
-				Multipolygon m = b.getMultipolygon();
-				QuadRect bboxLatLon = m.getLatLonBbox();
-				int left = MapUtils.get31TileNumberX(bboxLatLon.left);
-				int right = MapUtils.get31TileNumberX(bboxLatLon.right);
-				int top = MapUtils.get31TileNumberY(bboxLatLon.top);
-				int bottom = MapUtils.get31TileNumberY(bboxLatLon.bottom);
-				QuadRect bbox = new QuadRect(left, top, right, bottom);
-				cityQuadTree.insert(m, bbox);
+				cityQuadTree.insert(b.getMultipolygon(), getBbox31(b.getMultipolygon()));
 			}
 		}
+	}
+
+	private static QuadRect getBbox31(Multipolygon m) {
+		QuadRect bbox = m.getLatLonBbox();
+		return new QuadRect(MapUtils.get31TileNumberX(bbox.left), MapUtils.get31TileNumberY(bbox.top),
+				MapUtils.get31TileNumberX(bbox.right), MapUtils.get31TileNumberY(bbox.bottom));
+	}
+
+	private void collectNamedArea(Entity e, OsmDbAccessorContext ctx) throws SQLException {
+		if (cityQuadTree == null || e instanceof Node || Algorithms.isEmpty(e.getTag("name"))) {
+			return;
+		}
+		String areaTag = null;
+		for (Map.Entry<String, Set<String>> entry : NAMED_AREA_TAGS.entrySet()) {
+			String value = e.getTag(entry.getKey());
+			if (value != null && entry.getValue().contains(value)) {
+				areaTag = entry.getKey();
+				break;
+			}
+		}
+		if (areaTag == null) {
+			return;
+		}
+		MultipolygonBuilder builder = new MultipolygonBuilder();
+		builder.setId(e.getId());
+		if (e instanceof Relation relation) {
+			ctx.loadEntityRelation(relation);
+			builder.createInnerAndOuterWays(relation);
+		} else {
+			builder.addOuterWay((Way) e);
+		}
+		Multipolygon m = builder.build();
+		if (m.getOuterRings().isEmpty() || !m.areRingsComplete()) {
+			return;
+		}
+		Set<String> allLanguages = new HashSet<>(Arrays.asList(MapRenderingTypes.langs));
+		List<String> tags = new ArrayList<>(List.of("name", e.getTag("name")));
+		for (Map.Entry<String, String> t : e.getTags().entrySet()) {
+			if (t.getKey().startsWith("name:") && allLanguages.contains(t.getKey().substring("name:".length()))) {
+				tags.add(t.getKey());
+				tags.add(t.getValue());
+			}
+		}
+		tags.add(areaTag);
+		tags.add(e.getTag(areaTag));
+		namedAreas.put(m, tags);
+	}
+
+	private void storeNamedAreas() {
+		List<Multipolygon> areas = new ArrayList<>(namedAreas.keySet());
+		areas.sort(Comparator.comparingDouble(m -> {
+			QuadRect bbox = getBbox31(m);
+			return bbox.width() * bbox.height();
+		}));
+		for (Multipolygon m : areas) {
+			cityTagsGroup.computeIfAbsent(m, s -> new ArrayList<>())
+					.add(new PoiCreatorTagGroup(nextTagGroupId++, namedAreas.get(m)));
+			cityQuadTree.insert(m, getBbox31(m));
+		}
+		namedAreas.clear();
 	}
 
 	public void setPoiTypes(MapPoiTypes poiTypes) {
@@ -188,6 +245,7 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 			return;
 		}
 		if (!settings.keepOnlyRouteRelationObjects) {
+			collectNamedArea(e, ctx);
 			iterateEntityInternal(e, ctx, icc);
 		}
 	}
@@ -770,6 +828,7 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 		Tree<PoiTileBox> rootZoomsTree = new Tree<PoiTileBox>();
 		collectTopIndexMap();
 		collectTagGroups();
+		storeNamedAreas();
 		
 		// 0. process all entities
 		int allCount = processPOIIntoTree(poiGeocoding, namesIndex, zoomToStart, bbox, rootZoomsTree);
