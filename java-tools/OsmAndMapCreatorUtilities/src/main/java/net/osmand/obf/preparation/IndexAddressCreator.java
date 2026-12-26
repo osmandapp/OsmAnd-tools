@@ -87,6 +87,8 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 	private String[] normalizeDefaultSuffixes;
 	private String[] normalizeSuffixes;
 
+	private static final String ADDR2_UNIT = "addr2:unit";
+
 	private boolean DEBUG_FULL_NAMES = false; //true to see attached cityPart and boundaries to the street names
 
 	private TreeSet<String> langAttributes = new TreeSet<String>();
@@ -1029,14 +1031,9 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 						building.setName(hname + additionalHname);
 					}
 					if (!Algorithms.isEmpty(street2)) {
-						String secondHno = e.getTag(OSMTagKey.ADDR2_HOUSE_NUMBER);
-						String firstNo = building.getName();
-						int secondNumberInd = hname.indexOf('/');
-						if (secondNumberInd != -1 && secondNumberInd < hname.length() - 1 &&
-								Algorithms.isEmpty(secondHno)) {
-							firstNo = hname.substring(0, secondNumberInd) + additionalHname;
-							secondHno = hname.substring(secondNumberInd + 1);
-						}
+						String[] numbers = splitSecondHouseNumber(e, hname, hname.equals(houseNumber));
+						String firstNo = numbers[0] == null ? building.getName() : numbers[0] + additionalHname;
+						String secondHno = numbers[1];
 						if (secondHno != null) {
 							Building building2 = EntityParser.parseBuilding(e);
 							building2.setName(secondHno + additionalHname);
@@ -1110,6 +1107,30 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 	}
 
 	
+	String[] splitSecondHouseNumber(Entity e, String hname, boolean houseNumber) {
+		String unit = e.getTag(OSMTagKey.ADDR_UNIT);
+		String unit2 = e.getTag(ADDR2_UNIT);
+		if (Algorithms.isEmpty(unit2)) {
+			unit2 = unit;
+		}
+		String secondHno = e.getTag(OSMTagKey.ADDR2_HOUSE_NUMBER);
+		if (!Algorithms.isEmpty(secondHno)) {
+			return new String[] {null, normalizeHousenumber(secondHno, unit2, null)};
+		}
+		String hno = houseNumber ? e.getTag(OSMTagKey.ADDR_HOUSE_NUMBER) : hname;
+		int ind = hno.indexOf('/');
+		if (ind == -1 || ind == hno.length() - 1) {
+			return new String[] {null, null};
+		}
+		String first = hno.substring(0, ind);
+		String second = hno.substring(ind + 1);
+		if (houseNumber) {
+			first = normalizeHousenumber(first, unit, e.getTag(OSMTagKey.ADDR_BLOCK_NUMBER));
+			second = normalizeHousenumber(second, unit2, null);
+		}
+		return new String[] {first, second};
+	}
+
 	private String normalizeHousenumber(String hno, String unit, String blockNumber) {
 		String suffix = Algorithms.isEmpty(unit) ? "" : ("-" + unit);
 		if (hno != null) {
