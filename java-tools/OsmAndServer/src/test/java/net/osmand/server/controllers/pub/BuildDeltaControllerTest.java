@@ -4,6 +4,8 @@ import net.osmand.apkdelta.ApkArchive;
 import net.osmand.apkdelta.ApkDeltaFormat;
 import net.osmand.server.api.services.BuildDeltaService;
 import org.junit.Before;
+import org.junit.BeforeClass;
+import org.junit.ClassRule;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -33,31 +35,49 @@ public class BuildDeltaControllerTest {
 
 	private static final String BUILD = "latest-night-build/OsmAnd-test.apk";
 
+	@ClassRule
+	public static TemporaryFolder builds = new TemporaryFolder();
+
 	@Rule
 	public TemporaryFolder temp = new TemporaryFolder();
+
+	/** Big enough for a delta to be worth it; built once, the tests take links to them. */
+	private static File build;
+	private static File phoneBuild;
 
 	private MockMvc mvc;
 	private BuildDeltaService service;
 	private File root;
 	private File gen;
 	private File phoneApk;
-	private byte[] payload;
+
+	@BeforeClass
+	public static void zipBuilds() throws Exception {
+		byte[] payload = new byte[30_000_000];
+		new Random(1).nextBytes(payload);
+		build = builds.newFile("build.apk");
+		zip(build, payload);
+		phoneBuild = builds.newFile("phone.apk");
+		zip(phoneBuild, payload, "changed.bin", new byte[] {1, 2, 3});
+	}
 
 	@Before
 	public void setUp() throws Exception {
 		root = temp.newFolder();
 		new File(root, "latest-night-build").mkdirs();
 		new File(root, "secret").mkdirs();
-		payload = new byte[30_000_000];
-		new Random(1).nextBytes(payload);
-		zip(new File(root, BUILD), payload);
-		zip(new File(root, "secret/x.apk"), payload);
-		phoneApk = temp.newFile("phone.apk");
-		zip(phoneApk, payload, "changed.bin", new byte[] {1, 2, 3});
+		Files.createLink(new File(root, BUILD).toPath(), build.toPath());
+		Files.createLink(new File(root, "secret/x.apk").toPath(), build.toPath());
+		phoneApk = new File(temp.getRoot(), "phone.apk");
+		Files.createLink(phoneApk.toPath(), phoneBuild.toPath());
 		service = new BuildDeltaService();
 		ReflectionTestUtils.setField(service, "filesLocation", root.getPath());
 		gen = temp.newFolder();
 		ReflectionTestUtils.setField(service, "genLocation", gen.getPath());
+		// a phone asking for sizes starts a sync of the old builds: give it an empty list instead of no URL
+		File noBuilds = temp.newFile("no-builds.json");
+		Files.writeString(noBuilds.toPath(), "[]");
+		ReflectionTestUtils.setField(service, "nightBuildsUrl", noBuilds.toURI().toString());
 		BuildDeltaController controller = new BuildDeltaController();
 		ReflectionTestUtils.setField(controller, "deltaService", service);
 		mvc = MockMvcBuilders.standaloneSetup(controller).build();

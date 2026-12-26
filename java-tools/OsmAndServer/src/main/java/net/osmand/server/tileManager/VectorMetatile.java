@@ -15,10 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
-public class VectorMetatile implements TileCacheProvider, Comparable<VectorMetatile> {
+public class VectorMetatile implements TileCacheProvider {
 
 	public BufferedImage runtimeImage;
-	public long lastAccess;
 	public final String key;
 	public final int z;
 	public final int left;
@@ -45,7 +44,6 @@ public class VectorMetatile implements TileCacheProvider, Comparable<VectorMetat
 		this.interactiveKey = interactiveKey;
 		this.renderingProps = renderingProps;
 		this.cacheKey = cacheKey;
-		touch();
 	}
 
 	public int getLeft(int x, int z, int metaSizeLog) {
@@ -74,15 +72,6 @@ public class VectorMetatile implements TileCacheProvider, Comparable<VectorMetat
 
 	public JsonObject getInfo() {
 		return info;
-	}
-
-	public void touch() {
-		lastAccess = System.currentTimeMillis();
-	}
-
-	@Override
-	public int compareTo(VectorMetatile o) {
-		return Long.compare(lastAccess, o.lastAccess);
 	}
 
 	public BufferedImage readSubImage(BufferedImage img, int x, int y) {

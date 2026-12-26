@@ -39,6 +39,7 @@ import net.osmand.data.TransportSchedule;
 import net.osmand.data.TransportStop;
 import net.osmand.data.TransportStopExit;
 import net.osmand.osm.MapRenderingTypesEncoder;
+import net.osmand.binary.ObfConstants;
 import net.osmand.osm.edit.Entity;
 import net.osmand.osm.edit.Entity.EntityId;
 import net.osmand.osm.edit.EntityParser;
@@ -775,10 +776,8 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 				// here ways are changed !!!
 				directRoute.mergeForwardWays();
 				for (Way w : directRoute.getForwardWays()) {
-					// way id are not correct after merge! could be fixed in future, so missing stops will be consistent
-					// we need to avoid duplicate ids in completely different stops
-					insertMissingStop(directRoute, incompleteNodes, w.getFirstNode(), w.getId() << 1, true);
-					insertMissingStop(directRoute, incompleteNodes, w.getLastNode(), (w.getId() << 1) + 1, false);
+					insertMissingStop(directRoute, incompleteNodes, w.getFirstNode(), true);
+					insertMissingStop(directRoute, incompleteNodes, w.getLastNode(), false);
 				}
 			}
 			troutes.add(directRoute);
@@ -807,7 +806,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 	}
 
 	private void insertMissingStop(TransportRoute directRoute, List<Entity> incompleteStops,
-			Node node, long wayId, boolean before) {
+			Node node, boolean before) {
 		Entity insertNode = null;
 		LatLon loc = node.getLatLon();
 		for (int i = 0; i < incompleteStops.size(); i += 2) {
@@ -823,19 +822,23 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 		if (insertNode != null && 
 				MapUtils.getDistance(insertNode.getLatLon(), loc) > MISSING_STOP_DISTANCE_THRESHOLD) {
 			TransportStop stp = new TransportStop();
-			stp.setId(-wayId);
+			// id of the node: a stop is written once per id, so routes that leave the map at different nodes
+			// must not share it (an id of the merged way did, #16569)
+			stp.setId(-node.getId());
 			stp.setLocation(node.getLatitude(), node.getLongitude());
 			stp.setName(MISSING_STOP_NAME);
 			List<TransportStop> forwardStops = directRoute.getForwardStops();
 			for (int i = 0; i < forwardStops.size(); i++) {
 				TransportStop ts = forwardStops.get(i);
-				if (ts.getId() == insertNode.getId()) {
+				if (ts.getId() == getTransportStopId(insertNode)) {
 					int insertInd = before ? i  : i + 1;
+					// a hole needs a pair <A, MISSING, MISSING, B>: a missing stop next to this one may be the one of
+					// the previous / next stop
 					boolean alreadyExistMissing = false;
-					if(before && i > 0 && forwardStops.get(i - 1).isMissingStop()) {
-						alreadyExistMissing = true;
-					} else if(!before && i < forwardStops.size() - 1 && forwardStops.get(i + 1).isMissingStop()) {
-						alreadyExistMissing = true;
+					if (before && i > 0 && forwardStops.get(i - 1).isMissingStop()) {
+						alreadyExistMissing = i == 1 || forwardStops.get(i - 2).isMissingStop();
+					} else if (!before && i < forwardStops.size() - 1 && forwardStops.get(i + 1).isMissingStop()) {
+						alreadyExistMissing = i == forwardStops.size() - 2 || forwardStops.get(i + 2).isMissingStop();
 					}
 					if (!alreadyExistMissing) {
 						forwardStops.add(insertInd, stp);
@@ -848,6 +851,11 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 	}
 
 	
+	// same id as EntityParser.parseMapObject gives to the TransportStop of this entity
+	private static long getTransportStopId(Entity e) {
+		return e.getId() > 0 ? ObfConstants.createMapObjectIdFromOsmAndEntity(e) : e.getId();
+	}
+
 	private void addIncompleteRoute(long routeId, TransportRoute t) {
 		incompleteRoutesMap.put(routeId, t);
 	}
@@ -872,12 +880,14 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 		for (RelationMember rm : rel.getMembers()) {
 //			boolean node = rm.getEntityId().getType() == EntityType.NODE;
 			boolean validNode = ("stop".equals(rm.getRole()) || "platform".equals(rm.getRole()));
-			if (rm.getEntity() == null && validNode) {
+			// a stop outside of the extract: node is not loaded, way is loaded without nodes
+			boolean missing = rm.getEntity() == null || rm.getEntity().getLatLon() == null;
+			if (missing && validNode) {
 				if (!missingPrevious) {
 					missingStopsAfterStop.add(previousStop);
 				}
 				missingPrevious = true;
-			} else if (stopPlatformIds.contains(rm.getEntityId().getId())) {
+			} else if (!missing && stopPlatformIds.contains(getTransportStopId(rm.getEntity()))) {
 				previousStop = rm.getEntity();
 				if (missingPrevious) {
 					missingStopsAfterStop.add(previousStop);
@@ -1100,6 +1110,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 			Entity e = entry.getEntity();
 			icc.translitJapaneseNames(e);
 			icc.translitChineseNames(e);
+			icc.translitCantoneseNames(e);
 			boolean isPlatform = role.startsWith("platform");
 			boolean isMergePlatformCandidate = role.isEmpty() && ("platform".equals(e.getTag(OSMTagKey.PUBLIC_TRANSPORT)) || "platform".equals(e.getTag(OSMTagKey.RAILWAY)));
 			if (isPlatform || isMergePlatformCandidate) {

@@ -119,6 +119,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
     private BasemapProcessor checkSeaTile;
 	private PropagateToNodes propagateToNodes;
 	private final Long lastModifiedDate;
+	private final PlaceNodeIndex placeNodeIndex = new PlaceNodeIndex();
+	private final boolean hasRelationLabelTypes;
+	private final boolean collectPlaceNodes;
 
     public IndexVectorMapCreator(Log logMapDataWarn, MapZooms mapZooms, MapRenderingTypesEncoder renderingTypes,
             IndexCreatorSettings settings, PropagateToNodes propagateToNodes, Long lastModifiedDate) {
@@ -129,6 +132,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
 		this.propagateToNodes = propagateToNodes;
 		this.lastModifiedDate = lastModifiedDate;
         lowLevelWays = -1;
+        hasRelationLabelTypes = renderingTypes.hasRelationLabelTypes();
+        collectPlaceNodes = hasRelationLabelTypes && settings.indexMap && settings.indexMultipolygon
+                && !settings.keepOnlyRouteRelationObjects && !settings.keepOnlySeaObjects;
     }
 
     private long assignIdForMultipolygon(Relation orig) {
@@ -164,6 +170,16 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         return gen;
     }
 
+    /**
+     * Index a named place node for the duplicate check of relation label points. Called for every
+     * node while the OSM file is read, before relations are processed.
+     */
+    public void registerPlaceNode(Node n) {
+        if (collectPlaceNodes) {
+            placeNodeIndex.register(n);
+        }
+    }
+
     public void indexMapRelationsAndMultiPolygons(Entity e, OsmDbAccessorContext ctx, IndexCreationContext icc)
             throws SQLException {
         if (e instanceof Relation relation) {
@@ -172,7 +188,10 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
             Map<String, String> tags = renderingTypes.transformTags(e.getTags(), EntityType.RELATION,
                     EntityConvertApplyType.MAP);
             if (!settings.keepOnlyRouteRelationObjects && settings.indexMultipolygon) {
-                indexMultiPolygon(relation, tags, ctx);
+                indexMultiPolygon(relation, tags, ctx, icc);
+                if (hasRelationLabelTypes && !settings.keepOnlySeaObjects) {
+                    createLabelNodeForBoundary(relation, tags, ctx, icc);
+                }
             }
             tagsTransformer.handleRelationPropogatedTags(relation, renderingTypes, ctx, EntityConvertApplyType.MAP);
             long tm = (System.currentTimeMillis() - ts) / 1000;
@@ -250,7 +269,8 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
      * @param ctx  the database context
      * @throws SQLException
      */
-    private void indexMultiPolygon(Relation e, Map<String, String> tags, OsmDbAccessorContext ctx) throws SQLException {
+    private void indexMultiPolygon(Relation e, Map<String, String> tags, OsmDbAccessorContext ctx,
+                                   IndexCreationContext icc) throws SQLException {
         // Don't handle things that aren't multipolygon, and nothing administrative
         if (!OsmMapUtils.isMultipolygon(tags)) {
             return;
@@ -272,7 +292,8 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
             List<Entity> me = e.getMemberEntities("outer");
             for (Entity es : me) {
                 if (es instanceof Way && !((Way) es).getEntityIds().isEmpty()) {
-                    boolean coastline = "coastline".equals(tags.get(OSMTagKey.NATURAL.getValue()));
+                    // the member way is the coastline, the island relation itself is not tagged natural=coastline
+                    boolean coastline = "coastline".equals(es.getTag(OSMTagKey.NATURAL));
                     if (coastline) {
                         coastlines++;
                     } else {
@@ -287,15 +308,15 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                     log.error(String.format(
                             "Wrong coastline (island) relation %d has %d coastlines out of %d entries", e.getId(),
                             coastlines, otherWays + coastlines));
-                    return;
-                }
-                if (e.getMembers("inner").size() > 0) {
+                } else if (e.getMembers("inner").size() > 0) {
                     log.error(String.format(
                             "Wrong coastline (island) relation %d has inner ways", e.getId()));
-                    return;
+                } else {
+                    log.info(String.format("Relation %s %d consists only of coastlines so it was skipped.",
+                            tags.get(OSMTagKey.NAME.getValue()), e.getId()));
                 }
-                log.info(String.format("Relation %s %d consists only of coastlines so it was skipped.",
-                        tags.get(OSMTagKey.NAME.getValue()), e.getId()));
+                // the land is drawn by the coastline, keep only the island name
+                createCenterNodeForRelation(e, tags, false, icc);
                 return;
             }
         }
@@ -796,6 +817,73 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                 processMainEntity(e, originalId, assignedId, level, tags, icc);
             }
             createCenterNodeForSmallIsland(e, tags, originalId, icc);
+        }
+    }
+
+    private void createLabelNodeForBoundary(Relation e, Map<String, String> tags, OsmDbAccessorContext ctx,
+                                            IndexCreationContext icc) throws SQLException {
+        boolean polygon = OsmMapUtils.isMultipolygon(tags) && tags.get(OSMTagKey.ADMIN_LEVEL.getValue()) == null;
+        if (polygon || !renderingTypes.isRelationLabel(tags)) {
+            return;
+        }
+        ctx.loadEntityRelation(e);
+        for (RelationMember m : e.getMembers()) {
+            if (m.getEntity() instanceof Node && m.getEntity().getTag(OSMTagKey.PLACE) != null
+                    && ("label".equals(m.getRole()) || "admin_centre".equals(m.getRole()))) {
+                return;
+            }
+        }
+        OverpassFetcher.getInstance().fetchCompleteGeometryRelation(e, ctx, lastModifiedDate);
+        createCenterNodeForRelation(e, tags, true, icc);
+    }
+
+    private void createCenterNodeForRelation(Relation e, Map<String, String> tags, boolean checkPlaceNodeDuplicates,
+                                             IndexCreationContext icc) throws SQLException {
+        MultipolygonBuilder mb = new MultipolygonBuilder();
+        mb.setId(e.getId());
+        mb.createInnerAndOuterWays(e);
+        List<Multipolygon> polygons = mb.splitPerOuterRing(logMapDataWarn);
+        if (checkPlaceNodeDuplicates && placeNodeIndex.hasSameNameInside(polygons, tags)) {
+            log.info("Skip label point for relation " + e.getId()
+                    + ": place node with same name already inside");
+            return;
+        }
+        Ring largestRing = null;
+        Multipolygon largestPolygon = null;
+        for (Multipolygon m : polygons) {
+            for (Ring r : m.getOuterRings()) {
+                if (largestRing == null || r.getArea() > largestRing.getArea()) {
+                    largestRing = r;
+                    largestPolygon = m;
+                }
+            }
+        }
+        if (largestRing == null || largestRing.getBorder().isEmpty()) {
+            return;
+        }
+        // the label must not fall into a hole (a lake) of the polygon
+        List<List<Node>> innerWays = null;
+        if (!largestPolygon.getInnerRings().isEmpty()) {
+            innerWays = new ArrayList<>();
+            for (Ring r : largestPolygon.getInnerRings()) {
+                innerWays.add(r.getBorder());
+            }
+        }
+        LatLon center = OsmMapUtils.getComplexPolyCenter(largestRing.getBorder(), innerWays);
+        if (center == null) {
+            return;
+        }
+        Node node = new Node(center.getLatitude(), center.getLongitude(), e.getId());
+        Map<String, String> nodeTags = new LinkedHashMap<>(tags);
+        nodeTags.remove(OSMTagKey.TYPE.getValue());
+        nodeTags.remove(OSMTagKey.NATURAL.getValue());
+        nodeTags.remove(OSMTagKey.BOUNDARY.getValue());
+        nodeTags.remove(OSMTagKey.ADMIN_LEVEL.getValue());
+        // the id the island multipolygon would get: it decodes back to the relation, and an OsmAnd Live diff
+        // replaces the island area of an older map by this point
+        long assignedId = assignIdForMultipolygon(e);
+        for (int level = 0; level < mapZooms.size(); level++) {
+            processMainEntity(node, e.getId(), assignedId, level, nodeTags, icc);
         }
     }
 

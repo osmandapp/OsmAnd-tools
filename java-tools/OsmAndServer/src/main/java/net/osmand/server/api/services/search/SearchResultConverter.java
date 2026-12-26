@@ -13,6 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 import java.util.TreeMap;
 
@@ -44,6 +45,8 @@ public class SearchResultConverter {
 
 	public static final String IS_OPENED_PREFIX = "open:";
 	public static final String OPENING_HOURS_INFO_SUFFIX = "_info";
+
+	private static final Set<String> ELEVATION_STATISTICS_TAGS = Set.of(Amenity.DIFF_ELE_UP, Amenity.DIFF_ELE_DOWN);
 
 	private volatile Map<String, PoiType> poiAdditionalsByKey;
 
@@ -128,7 +131,7 @@ public class SearchResultConverter {
 			String key = entry.getKey().startsWith(OSM_PREFIX) ? entry.getKey().substring(OSM_PREFIX.length())
 					: entry.getKey();
 			PoiType additionalType = getPoiAdditionalsByKey().get(key);
-			if (additionalType != null && additionalType.isHidden()) {
+			if (additionalType != null && additionalType.isHidden() && !ELEVATION_STATISTICS_TAGS.contains(key)) {
 				continue;
 			}
 			String value = unzipContent(entry.getValue());
@@ -270,7 +273,7 @@ public class SearchResultConverter {
 	}
 
 	private void addOpeningHoursInfo(Feature feature, String timeZone) {
-		OpeningHoursTime clientTime = getClientTime(timeZone);
+		OpeningHoursTime clientTime = getCurrentTime(timeZone);
 		if (clientTime != null && feature.properties.get(AMENITY_PREFIX + OPENING_HOURS) instanceof String openingHoursValue) {
 			String openingHoursInfo = getOpeningHoursInfo(openingHoursValue, clientTime);
 			if (openingHoursInfo != null) {
@@ -373,7 +376,7 @@ public class SearchResultConverter {
 	}
 
 	@Nullable
-	public static OpeningHoursTime getClientTime(String timeZone) {
+	public static OpeningHoursTime getCurrentTime(String timeZone) {
 		if (Algorithms.isBlank(timeZone)) {
 			return null;
 		}

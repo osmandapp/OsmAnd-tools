@@ -235,6 +235,9 @@ public class FavoriteController {
         GpxFile gpxFile = favoriteService.createGpxFile(fullOldName, dev, oldUpdatetime, session);
         if (gpxFile != null) {
             GpxUtilities.PointsGroup pointsGroup = gpxFile.getPointsGroups().get(oldName);
+            if (pointsGroup == null) {
+                return ResponseEntity.badRequest().body(FavoriteService.ERROR_GROUP_NOT_FOUND_MSG);
+            }
             pointsGroup.setName(newName);
             pointsGroup.getPoints().forEach(p -> p.setCategory(newName));
             gpxFile.updatePointsGroup(oldName, pointsGroup);

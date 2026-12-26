@@ -3,6 +3,7 @@ package net.osmand.server.controllers.user;
 import java.io.*;
 
 import jakarta.servlet.http.HttpSession;
+import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.repo.*;
 import net.osmand.shared.gpx.GpxTrackAnalysis;
 import okio.Buffer;
@@ -172,7 +173,7 @@ public class MapApiController {
 		if (user != null) {
 			request.logout();
 		}
-		String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
 		String password = credentials.password;
 		if (username == null || password == null) {
 			return ResponseEntity.badRequest().body("Username and password are required");
@@ -209,7 +210,7 @@ public class MapApiController {
 
 	@PostMapping(path = { "/auth/activate" }, consumes = "application/json", produces = "application/json")
 	public ResponseEntity<String> activateMapUser(@RequestBody UserPasswordPost credentials) {
-		String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
 		String password = credentials.password;
 		String token = credentials.token;
 		if (username == null || password == null) {
@@ -230,7 +231,7 @@ public class MapApiController {
 
 	@PostMapping(path = { "/auth/cancel-link" }, consumes = "application/json", produces = "application/json")
 	public ResponseEntity<String> cancelWebLoginLink(@RequestBody UserPasswordPost credentials) {
-		return userdataService.cancelWebLoginLink(credentials.username, credentials.token);
+		return userdataService.cancelWebLoginLink(EmailSenderTemplate.trimLowerCaseEmail(credentials.username), credentials.token);
 	}
 
 	@PostMapping(path = { "/auth/logout" }, consumes = "application/json", produces = "application/json")
@@ -244,7 +245,7 @@ public class MapApiController {
 	                                              @RequestParam String lang,
 	                                              @RequestParam boolean isNew,
 	                                              HttpServletRequest request) {
-		String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
 		if (username == null) {
 			return ResponseEntity.badRequest().body("Username is required");
 		}
@@ -253,7 +254,7 @@ public class MapApiController {
 	
 	@PostMapping(path = {"/auth/validate-token"}, consumes = "application/json", produces = "application/json")
 	public ResponseEntity<String> registerMapUser(@RequestBody UserPasswordPost credentials) {
-		String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
 		String token = credentials.token;
 		if (username == null) {
 			return ResponseEntity.badRequest().body("Username and token are required");
@@ -396,6 +397,7 @@ public class MapApiController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
+		userdataService.updateDeviceSyncTime(dev);
 		Set<String> types = userdataService.parseFileTypes(type);
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, true, types);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, true);
@@ -469,7 +471,8 @@ public class MapApiController {
 	                    @RequestParam String type,
 	                    @RequestParam(required = false) Boolean simplified,
 	                    @RequestParam(required = false) Long updatetime,
-	                    @RequestParam(required = false) Boolean shared) throws IOException {
+	                    @RequestParam(required = false) Boolean shared,
+	                    @RequestParam(required = false) Boolean addAppearance) throws IOException {
 		CloudUserDevice dev = osmAndMapsService.checkUser();
 		if (dev == null) {
 			ResponseEntity<String> error = userdataService.tokenNotValidResponse();
@@ -485,7 +488,11 @@ public class MapApiController {
 		}
 		if (userFile != null) {
 			boolean isSimplified = simplified != null && simplified;
-			userdataService.getFile(userFile, response, request, name, type, dev, isSimplified);
+			boolean withAppearance = addAppearance != null && addAppearance && (shared == null || !shared);
+			Map<String, String> gpxExtensions = withAppearance
+					? webUserdataService.getInfoAppearance(webUserdataService.getInfoData(dev, userFile.name))
+					: Collections.emptyMap();
+			userdataService.getFile(userFile, response, request, name, type, dev, isSimplified, gpxExtensions);
 		}
 	}
 
@@ -733,7 +740,7 @@ public class MapApiController {
 			return ResponseEntity.badRequest().body("Unknown product " + id + " " + type);
 		}
 		CloudUsersRepository.CloudUser pu = usersRepository.findById(dev.userid);
-		if (userSubService.hasActivePurchase(pu, product.sku())) {
+		if (userSubService.hasIdenticalActivePurchase(pu, product.sku())) {
 			return ResponseEntity.status(HttpStatus.CONFLICT).body("Already purchased " + id + " " + type);
 		}
 		String sessionId = FastSpringHelper.createSession(pu.email, product.path(), country, language);
@@ -763,7 +770,8 @@ public class MapApiController {
 		if (emailAction != CloudAccountAction.EMAIL_CHANGE) {
 			return ResponseEntity.badRequest().body("Unsupported action");
 		}
-		if (emailSender.isEmail(email)) {
+		String newEmail = EmailSenderTemplate.trimLowerCaseEmail(email);
+		if (emailSender.isEmail(newEmail)) {
 			CloudUserDevice dev = osmAndMapsService.checkUser();
 			if (dev == null) {
 				return userdataService.tokenNotValidResponse();
@@ -778,11 +786,11 @@ public class MapApiController {
 				return response;
 			}
 			// check if new email is not registered
-			CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(email);
+			CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(newEmail);
 			if (pu == null) {
 				// create temp user with new email
 				pu = new CloudUsersRepository.CloudUser();
-				pu.email = email;
+				pu.email = newEmail;
 				pu.regTime = new Date();
 				pu.orderid = null;
 				usersRepository.saveAndFlush(pu);
@@ -796,19 +804,18 @@ public class MapApiController {
 			// send code to new email
 			String oldEmail = currentAcc.email;
 			return userdataService.sendCode(emailAction, lang, pu, () -> emailSender.sendOsmAndCloudAccountEmail(
-					oldEmail, null, lang, CloudAccountAction.EMAIL_CHANGED, EmailSenderService.maskEmail(email)));
+					oldEmail, null, lang, CloudAccountAction.EMAIL_CHANGED, EmailSenderService.maskEmail(newEmail)));
 		}
 		return ResponseEntity.badRequest().body("Please enter valid email");
 	}
 
 	@PostMapping(path = {"/auth/change-email"})
 	public ResponseEntity<String> changeEmail(@RequestBody UserPasswordPost credentials, HttpServletRequest request) throws ServletException {
-		String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
 		String token = credentials.token;
 		if (username == null || token == null) {
 			return ResponseEntity.badRequest().body("Username and token are required");
 		}
-		username = username.toLowerCase().trim();
 		if (emailSender.isEmail(username)) {
 			CloudUserDevice dev = osmAndMapsService.checkUser();
 			if (dev == null) {

@@ -45,6 +45,9 @@ import java.util.Iterator;
 import java.util.List;
 
 public class MainUtilities {
+	public static final String USER_AGENT =
+			"OsmAnd-Bot/1.0 (+https://osmand.net; support@osmand.net) OsmAndJavaServer/1.0";
+
 	private static Log log = PlatformUtil.getLog(MainUtilities.class);
 
 	public static void main(String[] args) {
@@ -300,7 +303,7 @@ public class MainUtilities {
 				if (a.startsWith("--")) {
 					if (a.contains("=")) {
 						String[] keyval = a.split("=");
-						setOpt(keyval[0], keyval[1]); // --opt=value
+						setOpt(keyval[0], keyval.length > 1 ? keyval[1] : ""); // --opt=[value]
 					} else {
 						setOpt(a, "true"); // --opt
 					}

@@ -50,6 +50,9 @@ CREATE INDEX user_oauth_grants_userid_idx on user_oauth_grants(userid);
 CREATE UNIQUE INDEX user_oauth_grants_codehash_idx on user_oauth_grants(codehash);
 CREATE UNIQUE INDEX user_oauth_grants_accesshash_idx on user_oauth_grants(accesshash);
 CREATE UNIQUE INDEX user_oauth_grants_refreshhash_idx on user_oauth_grants(refreshhash);
+-- Android Restore Credentials: zero-tap Cloud sign-in on a new phone (RestoreKeyService)
+ALTER TABLE user_account_devices ADD COLUMN restorekey text;
+ALTER TABLE user_account_devices ADD COLUMN restorekeyexpire timestamp;
 ---
 --- alter table user_files add column storage text;
 --- alter table user_files alter column filesize type bigint;
@@ -90,6 +93,7 @@ CREATE INDEX user_share_files_ownerid_idx ON user_share_files(ownerid);
 CREATE INDEX user_share_files_uuid_idx ON user_share_files(uuid);
 CREATE INDEX user_share_files_filepath_idx ON user_share_files(filepath);
 CREATE UNIQUE INDEX user_share_files_ownerid_filepath_idx ON user_share_files(ownerid, filepath);
+ALTER TABLE user_share_files ADD COLUMN share_key UUID NOT NULL UNIQUE DEFAULT md5(random()::text || clock_timestamp()::text)::uuid;
 
 CREATE INDEX user_share_files_access_userid_idx ON user_share_files_access(user_id);
 CREATE INDEX user_share_files_access_file_id_idx ON user_share_files_access(file_id);

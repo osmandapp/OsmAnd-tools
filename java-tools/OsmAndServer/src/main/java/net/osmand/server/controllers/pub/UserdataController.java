@@ -17,6 +17,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 
+import net.osmand.mailsender.EmailSenderTemplate;
 import net.osmand.server.api.repo.*;
 import net.osmand.server.api.services.*;
 import net.osmand.server.api.services.DownloadIndexesService.ServerCommonFile;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 
 import net.osmand.server.api.repo.CloudUserDevicesRepository.CloudUserDevice;
 import net.osmand.server.api.repo.CloudUserFilesRepository.UserFile;
@@ -83,6 +85,9 @@ public class UserdataController {
 
 	@Autowired
 	CloudMapFilesService cloudMapFilesService;
+
+	@Autowired
+	RestoreKeyService restoreKeyService;
 
     @Autowired
     DeviceInAppPurchasesRepository iapsRepository;
@@ -168,7 +173,7 @@ public class UserdataController {
 	                                                @RequestParam(name = "deviceid", required = false) String deviceId,
 	                                                @RequestParam(required = false) String orderid,
 	                                                HttpServletRequest request) {
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		CloudUser pu = usersRepository.findByEmailIgnoreCase(email);
 		if (pu == null) {
 			logErrorWithThrow(request, ERROR_CODE_EMAIL_IS_INVALID, "email is not registered");
@@ -197,7 +202,7 @@ public class UserdataController {
                                                @RequestParam(required = false) String userToken,
                                                HttpServletRequest request) {
 		// allow to register only with small case
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		if (!emailSender.isEmail(email)) {
 			logErrorWithThrow(request, ERROR_CODE_EMAIL_IS_INVALID, "email is not valid to be registered");
 		}
@@ -308,9 +313,49 @@ public class UserdataController {
 												 @RequestParam(name = "model", required = false) String model,
 												 @RequestParam(name = "lang", required = false) String lang
 	) throws IOException {
-		email = email.toLowerCase().trim();
+		email = EmailSenderTemplate.trimLowerCaseEmail(email);
 		String accessToken = UUID.randomUUID().toString();
 		return userdataService.registerNewDevice(email, token, deviceId, accessToken, lang, brand, model);
+	}
+
+	// Android Restore Credentials: zero-tap sign-in on a new phone, see RestoreKeyService
+	@PostMapping(value = "/restore-key/register")
+	public ResponseEntity<String> restoreKeyRegister(@RequestParam(name = "deviceid") int deviceId,
+	                                                 @RequestParam(name = "accessToken") String accessToken,
+	                                                 @RequestParam(name = "response") String responseJson) {
+		CloudUserDevice dev = checkToken(deviceId, accessToken);
+		if (dev == null) {
+			return userdataService.tokenNotValidError();
+		}
+		restoreKeyService.register(dev, responseJson);
+		return userdataService.ok();
+	}
+
+	@PostMapping(value = "/restore-key/logout")
+	public ResponseEntity<String> restoreKeyLogout(@RequestParam(name = "deviceid") int deviceId,
+	                                               @RequestParam(name = "accessToken") String accessToken) {
+		CloudUserDevice dev = checkToken(deviceId, accessToken);
+		if (dev == null) {
+			return userdataService.tokenNotValidError();
+		}
+		restoreKeyService.logout(dev);
+		return userdataService.ok();
+	}
+
+	// a new device row with a new access token; the device that created the key keeps its own
+	@PostMapping(value = "/restore-key/login")
+	public ResponseEntity<String> restoreKeyLogin(@RequestParam(name = "response") String responseJson,
+	                                              @RequestParam(name = "deviceid", required = false) String deviceId,
+	                                              @RequestParam(name = "brand", required = false) String brand,
+	                                              @RequestParam(name = "model", required = false) String model,
+	                                              @RequestParam(name = "lang", required = false) String lang) {
+		CloudUser user = restoreKeyService.login(responseJson);
+		CloudUserDevice device = userdataService.createDevice(user, deviceId, UUID.randomUUID().toString(),
+				lang, brand, model);
+		JsonObject result = gson.toJsonTree(device).getAsJsonObject();
+		result.addProperty("email", user.email);
+		LOG.info(String.format("restore-key: signed in new device %d of user %d", device.id, user.id));
+		return ResponseEntity.ok(gson.toJson(result));
 	}
 
 	@PostMapping(value = "/delete-file")
@@ -452,6 +497,7 @@ public class UserdataController {
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
+		userdataService.updateDeviceSyncTime(dev);
 		Set<String> types = userdataService.parseFileTypes(type);
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, false);
@@ -518,8 +564,8 @@ public class UserdataController {
 
 	@PostMapping(path = {"/auth/confirm-code"})
 	public ResponseEntity<String> confirmCode(@RequestBody MapApiController.UserPasswordPost credentials) {
-		if (emailSender.isEmail(credentials.username)) {
-			String username = credentials.username;
+		String username = EmailSenderTemplate.trimLowerCaseEmail(credentials.username);
+		if (emailSender.isEmail(username)) {
 			String token = credentials.token;
 			return userdataService.confirmCode(username, token);
 		}

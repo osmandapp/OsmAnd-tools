@@ -1,0 +1,32 @@
+{
+  "type": "FeatureCollection",
+  "name": "gulf_cutline",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Gulf side of the Florida cut",
+        "description": "The Gulf of Mexico map keeps this area. The Atlantic side of Florida and the peninsula east of the line are cut at the source: the line runs inland from the Florida/Georgia border down the peninsula, passes south of Naples and keeps Florida Bay and the Keys. Only the part inside the Gulf bbox is used; the line approximates the red polygon of the user (the Atlantic seaboard is not this map)."
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [-98.0, 24.0],
+            [-80.5, 24.0],
+            [-80.5, 26.0],
+            [-81.8, 26.1],
+            [-81.8, 26.5],
+            [-81.6, 27.5],
+            [-81.7, 28.5],
+            [-81.9, 29.5],
+            [-82.1, 30.5],
+            [-82.3, 31.5],
+            [-98.0, 31.5],
+            [-98.0, 24.0]
+          ]
+        ]
+      }
+    }
+  ]
+}

@@ -93,7 +93,7 @@ public class UserdataServiceEmailTokenTest {
         assertEquals(400, service.validateToken(user.email, "").getStatusCode().value());
         assertSame(cachedToken, cache.getIfPresent(user.email));
 
-        service.registerNewDevice(user.email, token, null, "access-token", "en", null, null);
+        service.registerNewDevice(user.email, token, "test-device", "access-token", "en", null, "test-model");
         assertNull(user.token);
         assertNull(user.tokenTime);
         assertNull(cache.getIfPresent(user.email));

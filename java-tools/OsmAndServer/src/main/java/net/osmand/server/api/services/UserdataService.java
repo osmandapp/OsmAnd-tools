@@ -150,6 +150,7 @@ public class UserdataService {
     public static final String BRAND_DEVICE_WEB = "OsmAnd";
     public static final String MODEL_DEVICE_WEB = "Web";
     public static final String TOKEN_DEVICE_WEB = "web";
+    private static final int DEVICE_SYNC_TIME_UPDATE_DAYS = 7;
     public static final int ERROR_CODE_PRO_USERS = 100;
     static final long MB = 1024 * 1024;
     public static final int BUFFER_SIZE = 1024 * 512;
@@ -182,7 +183,15 @@ public class UserdataService {
     public static final String FILE_TYPE_GPX = "GPX";
     public static final String FILE_TYPE_OSM_EDITS = "OSM_EDITS";
     public static final String FILE_TYPE_OSM_NOTES = "OSM_NOTES";
-    public static final Set<String> FREE_TYPES = Set.of(FILE_TYPE_FAVOURITES, FILE_TYPE_GLOBAL, FILE_TYPE_PROFILE, FILE_TYPE_OSM_EDITS, FILE_TYPE_OSM_NOTES);
+    public static final String FILE_TYPE_SEARCH_HISTORY = "SEARCH_HISTORY";
+    public static final String FILE_TYPE_NAVIGATION_HISTORY = "NAVIGATION_HISTORY";
+    public static final String FILE_TYPE_ITINERARY_GROUPS = "ITINERARY_GROUPS";
+    public static final String FILE_TYPE_HISTORY_MARKERS = "HISTORY_MARKERS";
+    public static final String FILE_TYPE_ACTIVE_MARKERS = "ACTIVE_MARKERS";
+    public static final String FILE_TYPE_QUICK_ACTIONS = "QUICK_ACTIONS";
+    public static final Set<String> FREE_TYPES = Set.of(FILE_TYPE_FAVOURITES, FILE_TYPE_GLOBAL, FILE_TYPE_PROFILE,
+            FILE_TYPE_OSM_EDITS, FILE_TYPE_OSM_NOTES, FILE_TYPE_SEARCH_HISTORY, FILE_TYPE_NAVIGATION_HISTORY,
+            FILE_TYPE_ITINERARY_GROUPS, FILE_TYPE_HISTORY_MARKERS, FILE_TYPE_ACTIVE_MARKERS, FILE_TYPE_QUICK_ACTIONS);
     public static final String EMPTY_FILE_NAME = "__folder__.info";
     public static final String INFO_EXT = ".info";
 
@@ -597,7 +606,6 @@ public class UserdataService {
             return response;
         }
         
-		email = email.toLowerCase().trim();
 		if (!emailSender.isEmail(email)) {
             return ResponseEntity.badRequest().body("Email is not valid.");
 		}
@@ -682,7 +690,6 @@ public class UserdataService {
 			LOG.error("device-register: email is empty (" + EmailSenderService.shortenEmail(email) + ")");
 			throw new OsmAndPublicApiException(ERROR_CODE_USER_IS_NOT_REGISTERED, "empty email");
 		}
-        email = email.toLowerCase().trim();
         CloudUsersRepository.CloudUser pu = usersRepository.findByEmailIgnoreCase(email);
         if (pu == null) {
             LOG.error("device-register: email is not found (" + EmailSenderService.shortenEmail(email) + ")");
@@ -705,6 +712,15 @@ public class UserdataService {
         pu.token = null;
         pu.tokenTime = null;
         emailTokenRequests.invalidate(pu.email.trim().toLowerCase(Locale.ROOT));
+        CloudUserDevicesRepository.CloudUserDevice device = createDevice(pu, deviceId, accessToken, lang, brand, model);
+        LOG.info("device-register: success (" + EmailSenderService.shortenEmail(email) + ")");
+        return ResponseEntity.ok(gson.toJson(device));
+    }
+
+    // a new device with its own access token, after the email code, web password or a restore key
+    public CloudUserDevicesRepository.CloudUserDevice createDevice(CloudUser pu, String deviceId, String accessToken,
+                                                                   String lang, String brand, String model) {
+        String email = pu.email;
         CloudUserDevicesRepository.CloudUserDevice device = new CloudUserDevicesRepository.CloudUserDevice();
 	    if (Algorithms.isEmpty(deviceId) || Algorithms.isEmpty(model)) {
 		    LOG.error("device-register: avoid delete-anonymous-same-device (" + EmailSenderService.shortenEmail(email) + ")");
@@ -730,8 +746,7 @@ public class UserdataService {
 	    userSubService.verifyAndRefreshProOrderId(pu);
 
         devicesRepository.saveAndFlush(device);
-        LOG.info("device-register: success (" + EmailSenderService.shortenEmail(email) + ")");
-        return ResponseEntity.ok(gson.toJson(device));
+        return device;
     }
 
     private boolean validateWithWebPassword(int userId, String password) {
@@ -755,6 +770,11 @@ public class UserdataService {
 
     public void getFile(CloudUserFilesRepository.UserFile userFile, HttpServletResponse response, HttpServletRequest request, String name, String type,
                         CloudUserDevicesRepository.CloudUserDevice dev, boolean simplified) throws IOException {
+        getFile(userFile, response, request, name, type, dev, simplified, Collections.emptyMap());
+    }
+
+    public void getFile(CloudUserFilesRepository.UserFile userFile, HttpServletResponse response, HttpServletRequest request, String name, String type,
+                        CloudUserDevicesRepository.CloudUserDevice dev, boolean simplified, Map<String, String> gpxExtensions) throws IOException {
         cloudMapFilesService.validateDownload(name, type);
         InputStream bin = null;
         File fileToDelete = null;
@@ -784,27 +804,17 @@ public class UserdataService {
 				bin = getInputStream(dev, userFile);
 			}
 
-			// Simplify GPX file
-			if (simplified && "GPX".equalsIgnoreCase(type) && bin != null) {
-				InputStream sourceStream = gzin ? new GZIPInputStream(bin) : bin;
-				GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(Okio.source(sourceStream));
-				if (gpxFile.getError() == null) {
-					GpxFile simplifiedGpx = gpxService.createSimplifiedGpxFile(gpxFile);
-					File tmpGpx = File.createTempFile("simplified_", ".gpx");
-					Exception exception = GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), simplifiedGpx);
-					if (exception == null) {
-						if (fileToDelete != null) {
-							try {
-								Files.delete(fileToDelete.toPath());
-							} catch (IOException e) {
-								LOG.warn("Could not delete temp file: " + fileToDelete.getAbsolutePath(), e);
-							}
-						}
-						fileToDelete = tmpGpx;
-						bin.close();
-						bin = new FileInputStream(tmpGpx);
-						gzin = false;
-					}
+			// Simplify GPX file, add extensions
+			if ((simplified || !gpxExtensions.isEmpty()) && "GPX".equalsIgnoreCase(type) && bin != null) {
+				InputStream gpxStream = gzin ? new GZIPInputStream(bin) : bin;
+				File downloadGpx = writeDownloadGpx(gpxStream, userFile.name, simplified, gpxExtensions);
+				bin.close();
+				if (downloadGpx != null) {
+					fileToDelete = downloadGpx;
+					bin = new FileInputStream(downloadGpx);
+					gzin = false;
+				} else {
+					bin = getInputStream(dev, userFile);
 				}
 			}
 
@@ -841,7 +851,29 @@ public class UserdataService {
 			}
 		}
     }
-    
+
+	@Nullable
+	private File writeDownloadGpx(InputStream gpxStream, String fileName, boolean simplified,
+	                              Map<String, String> gpxExtensions) throws IOException {
+		GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(Okio.source(gpxStream));
+		if (gpxFile.getError() != null) {
+			return null;
+		}
+		GpxFile downloadGpx = simplified ? gpxService.createSimplifiedGpxFile(gpxFile) : gpxFile;
+		downloadGpx.getExtensionsToWrite().putAll(gpxExtensions);
+		downloadGpx.setPath(fileName);
+		File tmpGpx = File.createTempFile("download_", ".gpx");
+		if (GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), downloadGpx) == null) {
+			return tmpGpx;
+		}
+		try {
+			Files.delete(tmpGpx.toPath());
+		} catch (IOException e) {
+			LOG.warn("Could not delete temp file: " + tmpGpx.getAbsolutePath(), e);
+		}
+		return null;
+	}
+
     public ResponseEntity<String> restoreFile(String name, String type, Long updatetime, CloudUserDevicesRepository.CloudUserDevice dev) throws IOException {
         CloudUserFilesRepository.UserFile userFile = getUserFile(name, type, updatetime, dev);
         if (userFile == null) {
@@ -1727,7 +1759,7 @@ public class UserdataService {
     }
 
     public ResponseEntity<String> cancelWebLoginLink(String email, String cancelCode) {
-        CloudUsersRepository.CloudUser pu = email == null ? null : usersRepository.findByEmailIgnoreCase(email.trim());
+        CloudUsersRepository.CloudUser pu = email == null ? null : usersRepository.findByEmailIgnoreCase(email);
         if (pu == null || pu.webLinkToken == null || cancelCode == null || !getWebLinkCancelCode(pu.webLinkToken).equals(cancelCode)) {
             return ResponseEntity.badRequest().body("Link is not valid or already cancelled");
         }
@@ -1815,6 +1847,15 @@ public class UserdataService {
         }
     }
 
+    public void updateDeviceSyncTime(CloudUserDevicesRepository.CloudUserDevice dev) {
+        long now = System.currentTimeMillis();
+        Date staleBefore = new Date(now - TimeUnit.DAYS.toMillis(DEVICE_SYNC_TIME_UPDATE_DAYS));
+        // Web dev is from the login session and its udpatetime can be stale
+        if (dev.udpatetime == null || dev.udpatetime.before(staleBefore)) {
+            devicesRepository.updateSyncTime(dev.id, new Date(now), staleBefore);
+        }
+    }
+
 	public Map<String, GpxFile> getGpxFilesMap(CloudUserDevicesRepository.CloudUserDevice dev,
 	                                           List<String> names, List<UserFile> selectedFiles) throws IOException {
 		Map<String, GpxFile> files = new HashMap<>();
@@ -1837,12 +1878,14 @@ public class UserdataService {
 		return files;
 	}
 
-	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, boolean allVersions, String[] tiles) {
+	public UserdataController.UserFilesResults generateGpxFilesByQuadTiles(int userId, String[] tiles) {
 		String query = "SELECT u.id, u.userid, u.deviceid, u.type, u.name, u.updatetime, u.clienttime, u.filesize, u.zipfilesize, u.storage, u.storagename " +
 				"FROM user_files u " +
 				"WHERE u.userid = ? " +
 				"AND u.type = 'GPX' " +
 				"AND u.shortlinktiles && CAST(? AS text[]) " +
+				"AND NOT EXISTS (SELECT 1 FROM user_files n " +
+				"WHERE n.userid = u.userid AND n.type = u.type AND n.name = u.name AND n.updatetime > u.updatetime) " +
 				"ORDER BY u.updatetime DESC";
 
 
@@ -1867,7 +1910,7 @@ public class UserdataService {
 
 		sanitizeFileNames(userFileNoDataList);
 
-		return getUserFilesResults(userFileNoDataList, userId, allVersions);
+		return getUserFilesResults(userFileNoDataList, userId, false);
 	}
 
 	private void processGpxFile(CloudUserDevicesRepository.CloudUserDevice dev, UserFile userFile,

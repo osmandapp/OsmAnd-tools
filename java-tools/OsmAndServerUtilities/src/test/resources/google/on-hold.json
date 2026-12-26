@@ -1,0 +1,21 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "acknowledgementState": "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+  "externalAccountIdentifiers": { "obfuscatedExternalAccountId": "100003 200003" },
+  "latestOrderId": "GPA.0000-0000-0000-00003..1",
+  "lineItems": [ {
+    "autoRenewingPlan": {
+      "autoRenewEnabled": true,
+      "recurringPrice": { "currencyCode": "EUR", "nanos": 990000000, "units": "5" }
+    },
+    "expiryTime": "2026-12-20T08:30:00.000Z",
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00003..1",
+    "offerDetails": { "basePlanId": "p1m" },
+    "offerPhase": { "basePrice": { } },
+    "productId": "osmand_pro_monthly_free_v1"
+  } ],
+  "onHoldStateContext": { "renewalDeclined": { "pendingOrderId": "GPA.0000-0000-0000-00003..2" } },
+  "regionCode": "ES",
+  "startTime": "2026-11-20T08:30:10.000Z",
+  "subscriptionState": "SUBSCRIPTION_STATE_ON_HOLD"
+}

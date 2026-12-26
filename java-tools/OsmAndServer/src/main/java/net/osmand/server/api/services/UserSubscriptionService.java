@@ -14,14 +14,13 @@ import net.osmand.server.api.repo.DeviceInAppPurchasesRepository.SupporterDevice
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
-import com.google.api.services.androidpublisher.AndroidPublisher;
-import com.google.api.services.androidpublisher.AndroidPublisher.Purchases.Subscriptions;
-import com.google.api.services.androidpublisher.model.SubscriptionPurchase;
+import com.google.api.services.androidpublisher.model.SubscriptionPurchaseV2;
 import com.google.gson.JsonObject;
 
 import net.osmand.purchases.ReceiptValidationHelper.ReceiptResult;
@@ -44,8 +43,6 @@ public class UserSubscriptionService {
 	public static final String OSMAND_PRO_ANDROID_SUBSCRIPTION = UpdateSubscription.OSMAND_PRO_ANDROID_SUBSCRIPTION_PREFIX;
 	public static final String OSMAND_PROMO_SUBSCRIPTION = "promo_";
 
-	private static final String GOOGLE_PACKAGE_NAME = UpdateSubscription.GOOGLE_PACKAGE_NAME;
-	private static final String GOOGLE_PACKAGE_NAME_FREE = UpdateSubscription.GOOGLE_PACKAGE_NAME_FREE;
 	public static final String OSMAND_PRO_IOS_SUBSCRIPTION = UpdateSubscription.OSMAND_PRO_IOS_SUBSCRIPTION_PREFIX;
 
 	private static final String PLATFORM_WEB_NAME_FASTSPRING = "OsmAnd Web (FastSpring)";
@@ -56,6 +53,7 @@ public class UserSubscriptionService {
 
 	private static final String ACCOUNT_KEY = "account";
 	private static final String FREE_ACCOUNT = "Free";
+	private static final String MAPS_PLUS_KEY = "mapsPlus";
 	private static final String MAX_ACCOUNT_SIZE = "maxAccSize";
 	private static final String PURCHASE_NAME_KEY = "name";
 	private static final String PURCHASE_STORE_KEY = "store";
@@ -95,7 +93,7 @@ public class UserSubscriptionService {
 
 	Gson gson = new Gson();
 
-	private AndroidPublisher androidPublisher;
+	private GoogleIAPHelper googleIAPHelper;
 	private HuaweiIAPHelper huaweiIAPHelper;
 	private AmazonIAPHelper amazonIAPHelper;
 
@@ -129,36 +127,58 @@ public class UserSubscriptionService {
 				LOG.info("Subscription sku is not pro: " + s.sku);
 				return "subscription is not pro: " + s.sku;
 			}
-			String platform = PurchaseHelper.getPlatformBySku(s.sku);
-			// s.sku could be checked for pro
-			if (s.expiretime == null || s.expiretime.getTime() < System.currentTimeMillis() || s.checktime == null) {
-				if (s.sku.contains(OSMAND_PROMO_SUBSCRIPTION) || (s.purchaseToken != null && s.purchaseToken.equals(MANUALLY_VALIDATED))) {
-					// no need to revalidate
-				} else if (platform.equalsIgnoreCase(PLATFORM_GOOGLE)) {
-					s = revalidateGoogleSubscription(s);
-				} else if (platform.equalsIgnoreCase(PLATFORM_HUAWEI)) {
-					s = revalidateHuaweiSubscription(s);
-				} else if (platform.equalsIgnoreCase(PLATFORM_AMAZON)) {
-					s = revalidateAmazonSubscription(s);
-				} else if (platform.equalsIgnoreCase(PLATFORM_APPLE)) {
-					s = revalidateiOSSubscription(s);
-				} else if (platform.equalsIgnoreCase(PLATFORM_FASTSPRING)) {
-					s = revalidateFastSpringSubscription(s);
-				} else {
-					return "subscription is not eligible for OsmAnd Cloud";
-				}
-			}
-			if (s.valid == null || !s.valid) {
-				return "no valid subscription present";
-			} else {
-				if (s.expiretime != null && s.expiretime.getTime() > System.currentTimeMillis()) {
-					return null;
-				} else {
-					return "subscription is expired or not validated yet";
-				}
-			}
+			return isSubscriptionValid(s);
 		}
 		return "no subscription present";
+	}
+
+	@Nullable
+	private String isSubscriptionValid(SupporterDeviceSubscription s) {
+		String platform = PurchaseHelper.getPlatformBySku(s.sku);
+		// s.sku could be checked for pro
+		if (s.expiretime == null || s.expiretime.getTime() < System.currentTimeMillis() || s.checktime == null) {
+			if (s.sku.contains(OSMAND_PROMO_SUBSCRIPTION) || (s.purchaseToken != null && s.purchaseToken.equals(MANUALLY_VALIDATED))) {
+				// no need to revalidate
+			} else if (platform.equalsIgnoreCase(PLATFORM_GOOGLE)) {
+				s = revalidateGoogleSubscription(s);
+			} else if (platform.equalsIgnoreCase(PLATFORM_HUAWEI)) {
+				s = revalidateHuaweiSubscription(s);
+			} else if (platform.equalsIgnoreCase(PLATFORM_AMAZON)) {
+				s = revalidateAmazonSubscription(s);
+			} else if (platform.equalsIgnoreCase(PLATFORM_APPLE)) {
+				s = revalidateiOSSubscription(s);
+			} else if (platform.equalsIgnoreCase(PLATFORM_FASTSPRING)) {
+				s = revalidateFastSpringSubscription(s);
+			} else {
+				return "subscription is not eligible for OsmAnd Cloud";
+			}
+		}
+		if (s.valid == null || !s.valid) {
+			return "no valid subscription present";
+		} else {
+			if (s.expiretime != null && s.expiretime.getTime() > System.currentTimeMillis()) {
+				return null;
+			} else {
+				return "subscription is expired or not validated yet";
+			}
+		}
+	}
+
+	private boolean hasValidMapsPurchase(List<SupporterDeviceSubscription> subscriptions,
+	                                     List<SupporterDeviceInAppPurchase> inApps,
+	                                     Map<String, PurchasesDataLoader.Subscription> subMap,
+	                                     Map<String, PurchasesDataLoader.InApp> inappMap) {
+		for (SupporterDeviceInAppPurchase p : inApps) {
+			PurchasesDataLoader.InApp inAppBaseData = inappMap.get(p.sku);
+			if (inAppBaseData != null && inAppBaseData.isMaps() && Boolean.TRUE.equals(p.valid)) {
+				return true;
+			}
+		}
+		return subscriptions.stream()
+				.filter(s -> Boolean.TRUE.equals(s.valid) && subMap.get(s.sku) != null && subMap.get(s.sku).isMaps())
+				.max(Comparator.comparing(s -> s.expiretime != null ? s.expiretime : new Date(0)))
+				.map(s -> isSubscriptionValid(s) == null)
+				.orElse(false);
 	}
 
 	private String isProInappValid(String orderid, Map<String, PurchasesDataLoader.InApp> inappMap) {
@@ -191,10 +211,17 @@ public class UserSubscriptionService {
 		}
 	}
 
-	public long latestProExpiry(int userId) {
+	public long latestProExpiry(CloudUsersRepository.CloudUser user) {
+		List<SupporterDeviceSubscription> subscriptions = new ArrayList<>(subscriptionsRepo.findAllByUserId(user.id));
+		List<SupporterDeviceInAppPurchase> inApps = new ArrayList<>(inAppPurchasesRepo.findByUserId(user.id));
+		// TODO orderid will be removed soon, Pro will be computed by a method
+		if (!Algorithms.isEmpty(user.orderid)) {
+			subscriptions.addAll(subscriptionsRepo.findByOrderId(user.orderid));
+			inApps.addAll(inAppPurchasesRepo.findByOrderId(user.orderid));
+		}
 		long last = 0;
 		Map<String, PurchasesDataLoader.Subscription> subMap = purchasesDataLoader.getSubscriptions();
-		for (SupporterDeviceSubscription s : subscriptionsRepo.findAllByUserId(userId)) {
+		for (SupporterDeviceSubscription s : subscriptions) {
 			boolean isPro = s.sku != null && (s.sku.contains(OSMAND_PROMO_SUBSCRIPTION)
 					|| (subMap.get(s.sku) != null && subMap.get(s.sku).isPro()));
 			if (isPro && s.expiretime != null) {
@@ -202,7 +229,7 @@ public class UserSubscriptionService {
 			}
 		}
 		Map<String, PurchasesDataLoader.InApp> inappMap = purchasesDataLoader.getInApps();
-		for (SupporterDeviceInAppPurchase p : inAppPurchasesRepo.findByUserId(userId)) {
+		for (SupporterDeviceInAppPurchase p : inApps) {
 			Date expire = getInappExpireTime(p, inappMap);
 			if (expire != null) {
 				last = Math.max(last, expire.getTime());
@@ -238,31 +265,33 @@ public class UserSubscriptionService {
 		return errorMsg;
 	}
 
-	private SupporterDeviceSubscription revalidateGoogleSubscription(SupporterDeviceSubscription s) {
+	@Nullable
+	public GoogleIAPHelper getGoogleIAPHelper() {
 		if (!Algorithms.isEmpty(clientSecretFile)) {
-			if (androidPublisher == null) {
+			if (googleIAPHelper == null) {
 				try {
 					// watch first time you need to open special url on web server
-					this.androidPublisher = UpdateSubscription.getPublisherApi(clientSecretFile);
+					this.googleIAPHelper = new GoogleIAPHelper(UpdateSubscription.getPublisherApi(clientSecretFile));
 				} catch (Exception e) {
 					LOG.error("Error configuring android publisher api: " + e.getMessage(), e);
 				}
 			}
 		}
-		if (androidPublisher != null) {
+
+		return googleIAPHelper;
+	}
+
+	private SupporterDeviceSubscription revalidateGoogleSubscription(SupporterDeviceSubscription s) {
+		GoogleIAPHelper helper = getGoogleIAPHelper();
+		if (helper != null) {
 			try {
-				Subscriptions subs = androidPublisher.purchases().subscriptions();
-				SubscriptionPurchase subscription;
-				if (s.sku.contains("_free_")) {
-					subscription = subs.get(GOOGLE_PACKAGE_NAME_FREE, s.sku, s.purchaseToken).execute();
-				} else {
-					subscription = subs.get(GOOGLE_PACKAGE_NAME, s.sku, s.purchaseToken).execute();
-				}
-				if (subscription != null) {
-					if (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis()) {
-						s.expiretime = new Date(subscription.getExpiryTimeMillis());
+				SubscriptionPurchaseV2 subscription = helper.getSubscription(s.sku, s.purchaseToken);
+				Long expiryTime = GoogleIAPHelper.getExpiryTime(subscription, s.sku);
+				if (expiryTime != null) {
+					if (s.expiretime == null || s.expiretime.getTime() < expiryTime) {
+						s.expiretime = new Date(expiryTime);
 						// s.checktime = new Date(); // don't set checktime let jenkins do its job
-						s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
+						s.valid = System.currentTimeMillis() < expiryTime;
 						subscriptionsRepo.save(s);
 					}
 				}
@@ -322,26 +351,29 @@ public class UserSubscriptionService {
 		return s;
 	}
 
-	public SupporterDeviceSubscription revalidateiOSSubscription(SupporterDeviceSubscription s) {
+	@Nullable
+	public JsonObject loadIosReceipt(SupporterDeviceSubscription s) {
 		ReceiptValidationHelper receiptValidationHelper = new ReceiptValidationHelper();
 		String purchaseToken = s.purchaseToken;
+		ReceiptResult loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, false);
+		if (loadReceipt.error == ReceiptValidationHelper.SANDBOX_ERROR_CODE_TEST) {
+			loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, true);
+		}
+
+		return loadReceipt.result ? loadReceipt.response : null;
+	}
+
+	public SupporterDeviceSubscription revalidateiOSSubscription(SupporterDeviceSubscription s) {
 		try {
-			ReceiptResult loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, false);
-			if (loadReceipt.error == ReceiptValidationHelper.SANDBOX_ERROR_CODE_TEST) {
-				loadReceipt = receiptValidationHelper.loadReceipt(purchaseToken, true);
-			}
-			if (loadReceipt.result) {
-				JsonObject receiptObj = loadReceipt.response;
-				SubscriptionPurchase subscription = null;
-				subscription = UpdateSubscription.parseIosSubscription(s.sku, s.orderId,
-						s.introcycles == null ? 0 : s.introcycles, receiptObj);
-				if (subscription != null
-						&& (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis())) {
-					s.expiretime = new Date(subscription.getExpiryTimeMillis());
-					// s.checktime = new Date(); // don't set checktime let jenkins do its job
-					s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
-					subscriptionsRepo.save(s);
-				}
+			JsonObject receiptObj = loadIosReceipt(s);
+			SubscriptionPurchase subscription = receiptObj == null ? null : UpdateSubscription.parseIosSubscription(s.sku,
+					s.orderId, s.introcycles == null ? 0 : s.introcycles, receiptObj);
+			if (subscription != null
+					&& (s.expiretime == null || s.expiretime.getTime() < subscription.getExpiryTimeMillis())) {
+				s.expiretime = new Date(subscription.getExpiryTimeMillis());
+				// s.checktime = new Date(); // don't set checktime let jenkins do its job
+				s.valid = System.currentTimeMillis() < subscription.getExpiryTimeMillis();
+				subscriptionsRepo.save(s);
 			}
 		} catch (RuntimeException e) {
 			LOG.error(String.format("Error retrieving ios subscription %s - %s: %s", s.sku, s.orderId, e.getMessage()),
@@ -715,17 +747,27 @@ public class UserSubscriptionService {
 				} else {
 					info.put(PURCHASE_NAME_KEY, subBaseData.name());
 				}
+			} else {
+				inAppPurchasesRepo.findByOrderId(orderId).stream().findFirst().ifPresent(p -> {
+					PurchasesDataLoader.InApp inAppBaseData = inappMap.get(p.sku);
+					info.put(PURCHASE_NAME_KEY, inAppBaseData != null ? inAppBaseData.name() : getInAppName(p));
+				});
 			}
 		}
+		List<SupporterDeviceSubscription> userSubscriptions = subscriptionsRepo.findAllByUserId(pu.id);
+		List<SupporterDeviceInAppPurchase> userInApps = inAppPurchasesRepo.findByUserId(pu.id);
+		if (hasValidMapsPurchase(userSubscriptions, userInApps, subMap, inappMap)) {
+			info.put(MAPS_PLUS_KEY, "true");
+		}
 		// get other purchases
-		info.put(SUBSCRIPTIONS_KEY, gson.toJson(getAllSubscriptionsInfo(pu, subMap)));
-		info.put(IN_APP_PURCHASES_KEY, gson.toJson(getAllInAppsInfo(pu, inappMap)));
+		info.put(SUBSCRIPTIONS_KEY, gson.toJson(getAllSubscriptionsInfo(userSubscriptions, subMap)));
+		info.put(IN_APP_PURCHASES_KEY, gson.toJson(getAllInAppsInfo(userInApps, inappMap)));
 
 		return info;
 	}
 
-	private List<Map<String, String>> getAllSubscriptionsInfo(CloudUsersRepository.CloudUser pu, Map<String, PurchasesDataLoader.Subscription> subMap) {
-		List<DeviceSubscriptionsRepository.SupporterDeviceSubscription> subscriptionList = subscriptionsRepo.findAllByUserId(pu.id);
+	private List<Map<String, String>> getAllSubscriptionsInfo(List<SupporterDeviceSubscription> subscriptionList,
+	                                                         Map<String, PurchasesDataLoader.Subscription> subMap) {
 		List<Map<String, String>> subsInfo = new ArrayList<>();
 		if (subscriptionList != null && !subscriptionList.isEmpty()) {
 			subscriptionList.sort((a, b) -> {
@@ -776,7 +818,7 @@ public class UserSubscriptionService {
 		return null;
 	}
 
-	public boolean hasActivePurchase(CloudUsersRepository.CloudUser pu, String sku) {
+	public boolean hasIdenticalActivePurchase(CloudUsersRepository.CloudUser pu, String sku) {
 		String type = getPurchaseType(sku);
 		if (type == null) {
 			return false;
@@ -784,16 +826,24 @@ public class UserSubscriptionService {
 		Map<String, PurchasesDataLoader.Subscription> subMap = purchasesDataLoader.getSubscriptions();
 		Map<String, PurchasesDataLoader.InApp> inappMap = purchasesDataLoader.getInApps();
 		String name = subMap.containsKey(sku) ? subMap.get(sku).name() : inappMap.get(sku).name();
-		List<Map<String, String>> purchases = new ArrayList<>(getAllSubscriptionsInfo(pu, subMap));
-		purchases.addAll(getAllInAppsInfo(pu, inappMap));
+		if (PURCHASE_TYPE_ONE_TIME.equals(type)) {
+			return inAppPurchasesRepo.findByUserId(pu.id).stream()
+					.anyMatch(p -> Boolean.TRUE.equals(p.valid)
+							&& inappMap.containsKey(p.sku)
+							&& name.equals(inappMap.get(p.sku).name()));
+		}
 
-		return purchases.stream().anyMatch(p -> "true".equals(p.get(VALID_KEY))
-				&& name.equals(p.get(PURCHASE_NAME_KEY))
-				&& type.equals(p.getOrDefault(PURCHASE_TYPE_KEY, PURCHASE_TYPE_ONE_TIME)));
+		return subscriptionsRepo.findAllByUserId(pu.id).stream()
+				.anyMatch(s -> PLATFORM_FASTSPRING.equals(PurchaseHelper.getPlatformBySku(s.sku))
+						&& Boolean.TRUE.equals(s.valid)
+						&& Boolean.TRUE.equals(s.autorenewing)
+						&& subMap.containsKey(s.sku)
+						&& name.equals(subMap.get(s.sku).name())
+						&& type.equals(getPurchaseType(s.sku)));
 	}
 
-	private List<Map<String, String>> getAllInAppsInfo(CloudUsersRepository.CloudUser pu, Map<String, PurchasesDataLoader.InApp> inappMap) {
-		List<DeviceInAppPurchasesRepository.SupporterDeviceInAppPurchase> purchases = inAppPurchasesRepo.findByUserId(pu.id);
+	private List<Map<String, String>> getAllInAppsInfo(List<SupporterDeviceInAppPurchase> purchases,
+	                                                  Map<String, PurchasesDataLoader.InApp> inappMap) {
 		List<Map<String, String>> inAppPurchasesInfo = new ArrayList<>();
 		if (purchases != null && !purchases.isEmpty()) {
 			purchases.sort((a, b) -> {

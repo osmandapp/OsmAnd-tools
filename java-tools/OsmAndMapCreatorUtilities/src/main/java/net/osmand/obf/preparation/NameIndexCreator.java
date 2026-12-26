@@ -38,6 +38,7 @@ import net.osmand.search.rules.SearchModRules;
 import net.osmand.search.rules.SearchModRules.SearchModRuleOwner;
 import net.osmand.util.Algorithms;
 import net.osmand.util.SearchAlgorithms;
+import net.osmand.util.TransliterationHelper;
 
 public class NameIndexCreator<T> {
 
@@ -73,6 +74,8 @@ public class NameIndexCreator<T> {
 	final Set<String> notKeyWords = new HashSet<>();
 	// statistics group of the map that chooses the keys of names, null for the rare word rule
 	private String wordsGroup;
+	// map name, for the transliteration rules of its country
+	private String mapName;
 	// rules of the locale of the map: word classes and alternative names
 	private SearchModLocaleRules localeRules;
 
@@ -82,9 +85,14 @@ public class NameIndexCreator<T> {
 		this.predefinedGlobalWords = c;
 	}
 
+	public String getMapName() {
+		return mapName;
+	}
+
 	// download name of the map ("Ukraine_kyiv-city_europe"): <locales> of the rules give its statistics group, used
 	// when COMMON_WORDS_BY_LANGUAGE, and its rules locale
 	public void setMapName(String mapName, SearchModRules searchRules) {
+		this.mapName = mapName;
 		SearchModLocales locales = searchRules.locales();
 		wordsGroup = COMMON_WORDS_BY_LANGUAGE && mapName != null ? locales.groupForMap(mapName) : null;
 		String mapLocale = mapName == null ? "" : locales.forMap(mapName);
@@ -394,7 +402,11 @@ public class NameIndexCreator<T> {
 	}
 	
 	public static void addPoiCategories(NameIndexCreator<PoiNameObject> th, PoiNameObject obj, MapPoiTypes poiTypes) {
-		addPoiCategory(th, obj, obj.subtype, poiTypes);
+		for (String subtype : obj.subtype.split(",|;")) {
+			if (!subtype.trim().isEmpty()) {
+				addPoiCategory(th, obj, subtype.trim(), poiTypes);
+			}
+		}
 		if (obj.additionalTags != null) {
 			for (PoiAdditionalType o : obj.additionalTags) {
 				String key = o.getTag();
@@ -704,7 +716,12 @@ public class NameIndexCreator<T> {
 		for (Map.Entry<String, String> e : o.getNamesMap(true).entrySet()) {
 			langs.putIfAbsent(e.getValue(), e.getKey());
 		}
-		for (String oName : o.getOtherNames(true, name)) {
+		List<String> otherNames = o.getOtherNames(false, name);
+		if (Algorithms.isEmpty(o.getEnName(false)) && !Algorithms.isEmpty(name)) {
+			// latin name by the rules of the country of the map, as the apps transliterate it
+			otherNames.add(0, TransliterationHelper.transliterate(name, nameIndex.getMapName()));
+		}
+		for (String oName : otherNames) {
 			if (!oName.equalsIgnoreCase(name)) {
 				String indexed = removeBraces(oName);
 				// an alternative name of a street with another number of words becomes its own object for the search

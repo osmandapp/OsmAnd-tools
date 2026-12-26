@@ -54,6 +54,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	);
 
 	private Map<String, TIntArrayList> socketTypes;
+	private final Set<String> relationLabelTypes = new HashSet<>();
 
 	public MapRenderingTypesEncoder(String fileName, String regionName) {
 		super(fileName != null && fileName.length() == 0 ? null : fileName);
@@ -100,6 +101,26 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 	public MapRulType getCoastlineRuleType() {
 		getEncodingRuleTypes();
 		return coastlineRuleType;
+	}
+
+	public boolean isRelationLabel(Map<String, String> tags) {
+		checkIfInitNeeded();
+		if (relationLabelTypes.isEmpty()) {
+			return false;
+		}
+		for (Entry<String, String> e : tags.entrySet()) {
+			String tag = e.getKey() != null ? e.getKey().toLowerCase() : null;
+			String value = e.getValue() != null ? e.getValue().toLowerCase() : null;
+			if (tag != null && relationLabelTypes.contains(constructRuleKey(tag, value))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	public boolean hasRelationLabelTypes() {
+		checkIfInitNeeded();
+		return !relationLabelTypes.isEmpty();
 	}
 
 	public List<MapRouteTag> getRouteTags() {
@@ -269,6 +290,9 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			String tag = lc(parser.getAttributeValue("", "tag"), ind);
 			mainType = parseBaseRuleType(parser, parent, tag);
 			registerMapRule(parser, mainType);
+			if ("true".equals(parser.getAttributeValue("", "relationLabel"))) {
+				relationLabelTypes.add(constructRuleKey(tag, lc(parser.getAttributeValue("", "value"), ind)));
+			}
 			if ("true".equals(parser.getAttributeValue("", "lang"))) {
 				for (String lng : langs) {
 					tag = lc(parser.getAttributeValue("", "tag"), ind) + ":" + lng;
@@ -350,8 +374,8 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			EntityConvertApplyType appType) {
 		checkIfInitNeeded();
 		tags = transformShieldTags(tags, entity, appType);
-		tags = transformIntegrityTags(tags, entity, appType);
 		tags = transformOpeningHoursTags(tags, appType);
+		tags = transformCountryPhoneTags(tags, appType);
 		tags = transformChargingTags(tags, entity);
 		tags = transformOsmcAndColorTags(tags);
 		tags = transformAddMultipleNetwoksTag(tags);
@@ -359,10 +383,17 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		tags = transformTurnLanesTags(tags);
 		tags = transformStepsRampTags(tags);
 		tags = addEleFeetTags(tags);
+		Map<String, String> rtags = applyTagTransformsAndCombines(tags, entity, appType);
+		rtags = transformIntegrityTags(tags, rtags, entity);
+		return postTransform(rtags);
+	}
+
+	private Map<String, String> applyTagTransformsAndCombines(Map<String, String> tags, EntityType entity,
+			EntityConvertApplyType appType) {
 		List<EntityConvert> listToTransform = getApplicableConverts(tags, entity, EntityConvertType.TAG_TRANSFORM, appType);
 		List<EntityConvert> listToCombine = getApplicableConverts(tags, entity, EntityConvertType.TAG_COMBINE, appType);
 		if (listToTransform == null && listToCombine == null) {
-			return postTransform(tags);
+			return tags;
 		}
 		Map<String, String> rtags = new LinkedHashMap<String, String>(tags);
 		if (listToTransform != null) {
@@ -375,7 +406,7 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 				applyTagCombines(rtags, ec, entity, tags);
 			}
 		}
-		return postTransform(rtags);
+		return rtags;
 	}
 
 	private Map<String, String> postTransform(Map<String, String> tags) {
@@ -420,6 +451,50 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			}
 		}
 		return tags;
+	}
+
+	private Map<String, String> transformCountryPhoneTags(Map<String, String> tags, EntityConvertApplyType appType) {
+		if (appType != EntityConvertApplyType.POI) {
+			return tags;
+		}
+		String phoneTag = null;
+		Map<String, String> phones = null;
+		int originalSize = 0;
+		for (Entry<String, String> e : tags.entrySet()) {
+			if (isCountryPhoneTag(e.getKey())) {
+				if (phones == null) {
+					phoneTag = tags.containsKey("contact:phone") ? "contact:phone" : "phone";
+					phones = new LinkedHashMap<>();
+					addPhones(phones, tags.get(phoneTag));
+					originalSize = phones.size();
+				}
+				addPhones(phones, e.getValue());
+			}
+		}
+		if (phones != null && phones.size() > originalSize) {
+			tags = new LinkedHashMap<>(tags);
+			tags.put(phoneTag, String.join("; ", phones.values()));
+		}
+		return tags;
+	}
+
+	private boolean isCountryPhoneTag(String key) {
+		if (!key.startsWith("phone:") && !key.startsWith("contact:phone:")) {
+			return false;
+		}
+		String country = key.substring(key.indexOf("phone:") + "phone:".length());
+		return country.length() == 2 && Character.isUpperCase(country.charAt(0)) && Character.isUpperCase(country.charAt(1));
+	}
+
+	private void addPhones(Map<String, String> phones, String value) {
+		if (value != null) {
+			for (String phone : value.split(";")) {
+				String number = phone.replace(" ", "");
+				if (!number.isEmpty()) {
+					phones.putIfAbsent(number, phone.trim());
+				}
+			}
+		}
 	}
 
 	private Map<String, String> transformChargingTags(Map<String, String> tags, EntityType entity) {
@@ -502,11 +577,12 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		}
 	}
 
-	private Map<String, String> transformIntegrityTags(Map<String, String> tags, EntityType entity,
-	                                                   EntityConvertApplyType appType) {
+	private Map<String, String> transformIntegrityTags(Map<String, String> tags, Map<String, String> rtags,
+	                                                   EntityType entity) {
 		if (tags.containsKey("highway") && entity == EntityType.WAY) {
-			tags = new LinkedHashMap<>(tags);
-			int[] integrityResult = calculateIntegrity(tags);
+			// surface as stored in the map (after tag_transform), the other tags as in OSM
+			int[] integrityResult = calculateIntegrity(tags, rtags.get("surface"));
+			tags = new LinkedHashMap<>(rtags);
 			int integrity = integrityResult[0];
 			int integrity_bicycle_routing = integrityResult[1];
 			int max_integrity = 30;
@@ -524,8 +600,9 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 			if (normalised_integrity_brouting > 4 && normalised_integrity_brouting <= 10) {
 				tags.put("osmand_highway_integrity_brouting_low", "yes");
 			}
+			return tags;
 		}
-		return tags;
+		return rtags;
 	}
 
 	private Map<String, String> transformAddMultipleNetwoksTag(Map<String, String> tags) {
@@ -1465,10 +1542,9 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		return tags;
 	}
 
-	private static int[] calculateIntegrity(Map<String, String> mp) {
+	private static int[] calculateIntegrity(Map<String, String> mp, String surface) {
 		int result = 0;
 		int result_bicycle_routing = 0;
-		String surface = mp.get("surface");
 		String smoothness = mp.get("smoothness");
 		String tracktype = mp.get("tracktype");
 		String highway = mp.get("highway");
@@ -1483,47 +1559,14 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		if (tracktype != null) {
 			tracktype = tracktype.toLowerCase();
 		}
-		if ("paved".equals(surface) || "concrete".equals(surface) || "concrete:lanes".equals(surface)
-				|| "concrete:plates".equals(surface) || "sett".equals(surface) || "paving_stones".equals(surface)
-				|| "metal".equals(surface) || "wood".equals(surface) || "chipseal".equals(surface)) {
-			result += 3;
-			result_bicycle_routing += 3;
-		} else if ("fine_gravel".equals(surface) || "grass_paver".equals(surface)) {
-			result += 4;
-			result_bicycle_routing += 4;
-		} else if ("compacted".equals(surface)) {
-			result += 8;
-			result_bicycle_routing += 8;
-		} else if ("cobblestone".equals(surface)) {
-			result += 8;
-			result_bicycle_routing += 8;
-		} else if ("pebblestone".equals(surface)) {
-			result += 9;
-			result_bicycle_routing += 9;
-		} else if ("ground".equals(surface) || "earth".equals(surface) || "dirt".equals(surface)) {
-			result += 9;
-			result_bicycle_routing += 9;
-		} else if ("grass".equals(surface)) {
-			result += 12;
-			result_bicycle_routing += 12;
-		} else if ("gravel".equals(surface)) {
-			result += 12;
-			result_bicycle_routing += 12;
-		} else if ("stone".equals(surface) || "rock".equals(surface) || "rocky".equals(surface)) {
-			result += 13;
-			result_bicycle_routing += 13;
-		} else if ("unpaved".equals(surface)) {
-			result += 14;
-			result_bicycle_routing += 14;
-		} else if ("salt".equals(surface) || "ice".equals(surface) || "snow".equals(surface)) {
-			result += 15;
-			result_bicycle_routing += 15;
-		} else if ("sand".equals(surface)) {
-			result += 16;
-			result_bicycle_routing += 16;
-		} else if ("mud".equals(surface)) {
-			result += 18;
-			result_bicycle_routing += 18;
+		if (surface != null) {
+			// mixed values like grass;ground score as their roughest part
+			int points = 0;
+			for (String part : surface.split(";")) {
+				points = Math.max(points, surfacePoints(part.trim()));
+			}
+			result += points;
+			result_bicycle_routing += points;
 		}
 		if ("excellent".equals(smoothness)) {
 			if (("track".equals(highway) || ("path".equals(highway))) && (surface == null)) {
@@ -1663,6 +1706,40 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		}
 		int[] result_array = { result, result_bicycle_routing };
 		return result_array;
+	}
+
+	private static int surfacePoints(String surface) {
+		if ("paved".equals(surface) || "concrete".equals(surface) || "concrete:lanes".equals(surface)
+				|| "concrete:plates".equals(surface) || "sett".equals(surface) || "paving_stones".equals(surface)
+				|| "metal".equals(surface) || "wood".equals(surface) || "chipseal".equals(surface)) {
+			return 3;
+		} else if ("fine_gravel".equals(surface) || "grass_paver".equals(surface)) {
+			return 4;
+		} else if ("compacted".equals(surface)) {
+			return 8;
+		} else if ("cobblestone".equals(surface)) {
+			return 8;
+		} else if ("pebblestone".equals(surface)) {
+			return 9;
+		} else if ("ground".equals(surface) || "earth".equals(surface) || "dirt".equals(surface)
+				|| "laterite".equals(surface) || "clay".equals(surface)) {
+			return 9;
+		} else if ("grass".equals(surface)) {
+			return 12;
+		} else if ("gravel".equals(surface)) {
+			return 12;
+		} else if ("stone".equals(surface) || "rock".equals(surface) || "rocky".equals(surface)) {
+			return 13;
+		} else if ("unpaved".equals(surface)) {
+			return 14;
+		} else if ("salt".equals(surface) || "ice".equals(surface) || "snow".equals(surface)) {
+			return 15;
+		} else if ("sand".equals(surface)) {
+			return 16;
+		} else if ("mud".equals(surface)) {
+			return 18;
+		}
+		return 0;
 	}
 
 	public static class MapRouteTag {

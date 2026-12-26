@@ -65,10 +65,31 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	private final static float DOUGLAS_PEUKER_DISTANCE = 15;
 
 	// flipped quad tree cause bottom > top
-	private QuadTree<Multipolygon> lowEmissionZones = new QuadTree<Multipolygon>(new QuadRect(-180, 90, 180, -90), 8, 0.55f);
+	private QuadTree<TrafficZone> trafficZones = new QuadTree<TrafficZone>(new QuadRect(-180, 90, 180, -90), 8, 0.55f);
+
+	private static final String LOW_EMISSION_ZONE = "low_emission_zone";
+	private static final String LIMITED_TRAFFIC_ZONE = "limited_traffic_zone";
+	// access keys of a limited traffic zone -> keys written on the roads inside it;
+	// the zone restricts motor traffic, so its "vehicle" goes to "motor_vehicle" and bicycles keep their access
+	private static final String[][] TRAFFIC_ZONE_ACCESS_KEYS = { { "motorcar", "motorcar" },
+			{ "motor_vehicle", "motor_vehicle" }, { "vehicle", "motor_vehicle" } };
+	// only values that close a road: a copied "yes" or "destination" would open footways to cars
+	private static final Set<String> TRAFFIC_ZONE_CLOSING_VALUES = new HashSet<>(Arrays.asList("no", "private", "permit"));
+
+	private static class TrafficZone {
+		final Multipolygon area;
+		final Map<String, String> wayTags;
+
+		TrafficZone(Multipolygon area, Map<String, String> wayTags) {
+			this.area = area;
+			this.wayTags = wayTags;
+		}
+	}
 
 
 	private TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
+	private final MultiViaRestrictions multiViaRestrictions = new MultiViaRestrictions(highwayRestrictions);
+	private final Long lastModifiedDate;
 	private TLongObjectHashMap<WayNodeId> basemapRemovedNodes = new TLongObjectHashMap<WayNodeId>();
 	private TLongObjectHashMap<RouteMissingPoints> basemapNodesToReinsert = new TLongObjectHashMap<RouteMissingPoints> ();
 
@@ -129,7 +150,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	}
 
-	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings, PropagateToNodes propagateToNodes) {
+	public IndexRouteCreator(MapRenderingTypesEncoder renderingTypes, Log logMapDataWarn, IndexCreatorSettings settings,
+			PropagateToNodes propagateToNodes, Long lastModifiedDate) {
+		this.lastModifiedDate = lastModifiedDate;
 		this.renderingTypes = renderingTypes;
 		this.logMapDataWarn = logMapDataWarn;
 		this.settings = settings;
@@ -139,9 +162,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	public void indexExtraRelations(OsmBaseStorage reader) {
 		for (Entity e : reader.getRegisteredEntities().values()) {
-			if (e instanceof Relation && "low_emission_zone".equals(e.getTags().get("boundary"))) {
+			if ((e instanceof Relation || e instanceof Way) && isTrafficZone(e)) {
 				e.initializeLinks(reader.getRegisteredEntities());
-				addLowEmissonZoneRelation((Relation) e);
+				addTrafficZone(e);
 			}
 		}
 	}
@@ -179,41 +202,68 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
-	public void indexLowEmissionZones(Entity e, OsmDbAccessorContext ctx) throws SQLException {
-		if ("low_emission_zone".equals(e.getTags().get("boundary"))) {
+	public void indexTrafficZones(Entity e, OsmDbAccessorContext ctx) throws SQLException {
+		if (isTrafficZone(e)) {
 			if (e instanceof Relation) {
 				ctx.loadEntityRelation((Relation) e);
-				addLowEmissonZoneRelation((Relation) e);
 			}
-			if (e instanceof Way) {
-				addLowEmissonZoneWay((Way) e);
-			}
+			addTrafficZone(e);
 		}
 	}
 
-	private void addLowEmissonZoneRelation(Relation e) {
-		MultipolygonBuilder multipolygonBuilder = new MultipolygonBuilder();
-        multipolygonBuilder.setId(e.getId());
-        multipolygonBuilder.createInnerAndOuterWays(e);
-		Multipolygon lowEmissionZone = multipolygonBuilder.build();
-		if (lowEmissionZone != null) {
-			QuadRect bbox = lowEmissionZone.getLatLonBbox();
-			QuadRect flippedBbox = flipBbox(bbox);
-			lowEmissionZones.insert(lowEmissionZone, flippedBbox);
-		}
+	private static boolean isTrafficZone(Entity e) {
+		String boundary = e.getTag("boundary");
+		return LOW_EMISSION_ZONE.equals(boundary) || LIMITED_TRAFFIC_ZONE.equals(boundary);
 	}
 
-	private void addLowEmissonZoneWay(Way e) {
-		List<Way> outer = new ArrayList<>();
-		List<Way> inner = new ArrayList<>();
-		outer.add(e);
-		MultipolygonBuilder multipolygonBuilder = new MultipolygonBuilder(outer, inner);
+	private void addTrafficZone(Entity e) {
+		Map<String, String> wayTags = new LinkedHashMap<>();
+		if (LOW_EMISSION_ZONE.equals(e.getTag("boundary"))) {
+			wayTags.put(LOW_EMISSION_ZONE, "true");
+		} else {
+			for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
+				addTrafficZoneAccess(e, keys[0], keys[1], wayTags);
+			}
+		}
+		if (wayTags.isEmpty()) {
+			return;
+		}
+		MultipolygonBuilder multipolygonBuilder;
+		if (e instanceof Relation) {
+			multipolygonBuilder = new MultipolygonBuilder();
+			multipolygonBuilder.createInnerAndOuterWays(e);
+		} else if (e instanceof Way) {
+			multipolygonBuilder = new MultipolygonBuilder(Collections.singletonList((Way) e), new ArrayList<>());
+		} else {
+			return;
+		}
 		multipolygonBuilder.setId(e.getId());
-		Multipolygon lowEmissionZone = multipolygonBuilder.build();
-		if (lowEmissionZone != null) {
-			QuadRect bbox = lowEmissionZone.getLatLonBbox();
-			QuadRect flippedBbox = flipBbox(bbox);
-			lowEmissionZones.insert(lowEmissionZone, flippedBbox);
+		Multipolygon area = multipolygonBuilder.build();
+		if (area != null) {
+			trafficZones.insert(new TrafficZone(area, wayTags), flipBbox(area.getLatLonBbox()));
+		}
+	}
+
+	private static void addTrafficZoneAccess(Entity zone, String key, String wayKey, Map<String, String> wayTags) {
+		if (!key.equals(wayKey) && (zone.getTag(wayKey) != null || zone.getTag(wayKey + ":conditional") != null)) {
+			// the zone's own more specific key decides
+			return;
+		}
+		String value = zone.getTag(key);
+		String conditional = zone.getTag(key + ":conditional");
+		if (conditional != null) {
+			for (String rule : conditional.split("\\);")) {
+				int at = rule.indexOf('@');
+				if (at <= 0 || !TRAFFIC_ZONE_CLOSING_VALUES.contains(rule.substring(0, at).trim())) {
+					// a rule that opens the zone at some time: copying only the closing part would close it always
+					return;
+				}
+			}
+			// the router reads conditional values as they are, and it knows "private", not "permit"
+			wayTags.put(wayKey + ":conditional", conditional.replaceAll("(^|;)(\\s*)permit(\\s*@)", "$1$2private$3"));
+		}
+		if (value != null && TRAFFIC_ZONE_CLOSING_VALUES.contains(value)) {
+			wayTags.put(wayKey, value);
 		}
 	}
 
@@ -221,25 +271,61 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		return new QuadRect(bbox.left, bbox.bottom, bbox.right, bbox.top);
 	}
 
-	private Map<String, String> addLowEmissionZoneTag(Way e, Map<String, String> tags) {
-		Node n = null;
-		// get first not null node
-		for (int i = 0; i < e.getNodes().size() && n == null; i++) {
-			n = e.getNodes().get(i);
-		}
-		if (n == null) {
+	private Map<String, String> addTrafficZoneTags(Way e, Map<String, String> tags) {
+		String highway = tags.get("highway");
+		if (highway == null || "motorway".equals(highway) || "motorway_link".equals(highway)) {
+			// zone polygons often overlap motorways that are open to transit traffic
 			return tags;
 		}
-		List<Multipolygon> results = lowEmissionZones.queryInBox(
-				new QuadRect(n.getLongitude(), n.getLatitude(), n.getLongitude(), n.getLatitude()), new ArrayList<>(0));
-		for (Multipolygon m : results) {
-			if (m.containsPoint(n.getLatitude(), n.getLongitude())) {
-				tags =  new LinkedHashMap<String, String>(tags);
-				tags.put("low_emission_zone", "true");
-				break;
+		QuadRect bbox = new QuadRect(180, -90, -180, 90);
+		int nodes = 0;
+		for (Node n : e.getNodes()) {
+			if (n != null) {
+				bbox.left = Math.min(bbox.left, n.getLongitude());
+				bbox.right = Math.max(bbox.right, n.getLongitude());
+				bbox.top = Math.max(bbox.top, n.getLatitude());
+				bbox.bottom = Math.min(bbox.bottom, n.getLatitude());
+				nodes++;
+			}
+		}
+		if (nodes == 0) {
+			return tags;
+		}
+		List<TrafficZone> zones = trafficZones.queryInBox(flipBbox(bbox), new ArrayList<>(0));
+		boolean copied = false;
+		// the road's own access tags for motor traffic win over the zone
+		boolean ownMotorAccess = hasOwnMotorAccess(tags);
+		for (TrafficZone zone : zones) {
+			// a road belongs to a zone when most of its nodes are inside, not one end that touches the border
+			int inside = 0;
+			for (Node n : e.getNodes()) {
+				if (n != null && zone.area.containsPoint(n.getLatitude(), n.getLongitude())) {
+					inside++;
+				}
+			}
+			if (inside * 2 <= nodes) {
+				continue;
+			}
+			for (Entry<String, String> t : zone.wayTags.entrySet()) {
+				if ((t.getKey().equals(LOW_EMISSION_ZONE) || !ownMotorAccess) && !tags.containsKey(t.getKey())) {
+					if (!copied) {
+						tags = new LinkedHashMap<String, String>(tags);
+						copied = true;
+					}
+					tags.put(t.getKey(), t.getValue());
+				}
 			}
 		}
 		return tags;
+	}
+
+	private static boolean hasOwnMotorAccess(Map<String, String> tags) {
+		for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
+			if (tags.containsKey(keys[0]) || tags.containsKey(keys[0] + ":conditional")) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public void iterateMainEntity(Entity es, OsmDbAccessorContext ctx) throws SQLException {
@@ -253,7 +339,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				icc.calcRegionTag(e, true);
 			}
 			Map<String, String> tags = e.getTags();
-			tags = addLowEmissionZoneTag(e, tags);
+			tags = addTrafficZoneTags(e, tags);
 			tags = tagsTransformer.addPropogatedTags(renderingTypes, EntityConvertApplyType.ROUTING, e, tags);
 			tags = renderingTypes.transformTags(tags, EntityType.WAY, EntityConvertApplyType.ROUTING);
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)
@@ -266,7 +352,19 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				}
 				routeTypes.encodePointTypes(e, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
 				addSpeedCameraDirection(e);
-				addWayToIndex(e.getId(), e.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes, pointNames, names);
+				addWayToIndex(e.getId(), multiViaRestrictions.routingNodes(e), mapRouteInsertStat, routeTree, outTypes,
+						pointTypes, pointNames, names);
+				multiViaRestrictions.registerWayAtJunctions(e);
+				List<Way> viaCopies = multiViaRestrictions.copiesOf(e, tags);
+				if (viaCopies != null) {
+					for (Way c : viaCopies) {
+						if (routeTypes.encodeEntity(c.getTags(), outTypes, names)) {
+							routeTypes.encodePointTypes(c, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
+							addWayToIndex(c.getId(), c.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes,
+									pointNames, names);
+						}
+					}
+				}
 			}
 			if (settings.generateLowLevel) {
 				encoded = routeTypes.encodeBaseEntity(tags, outTypes, names) && e.getNodes().size() >= 2;
@@ -651,6 +749,10 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					Collection<RelationMember> fromL = r.getMembers("from"); //$NON-NLS-1$
 					Collection<RelationMember> toL = r.getMembers("to"); //$NON-NLS-1$
 					Collection<RelationMember> viaL = r.getMembers("via"); //$NON-NLS-1$
+					TLongHashSet absent = completeRestriction(r, ctx, fromL, viaL, toL);
+					if (addMultiViaRestriction(ctx, fromL, viaL, toL, type, absent)) {
+						return;
+					}
 					if (!toL.isEmpty()) {
 						for (RelationMember from : fromL) {
 							if (from.getEntityId().getType() == EntityType.WAY) {
@@ -661,12 +763,12 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 								List<RestrictionInfo> rdList = highwayRestrictions.get(from.getEntityId().getId());
 								for (RelationMember to : toL) {
 									RestrictionInfo rd = new RestrictionInfo();
-									rd.toWay = to.getEntityId().getId();
+									rd.toWay = mapId(to, absent, ctx);
 									rd.type = type;
 									if (!viaL.isEmpty()) {
 										RelationMember via = viaL.iterator().next();
 										if (via.getEntityId().getType() == EntityType.WAY) {
-											rd.viaWay = via.getEntityId().getId();
+											rd.viaWay = mapId(via, absent, ctx);
 										}
 									}
 									rdList.add(rd);
@@ -687,6 +789,86 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		}
 	}
 
+	/**
+	 * A member way absent from this extract (the relation crosses the region border) keeps its OSM id, so the
+	 * restriction never matches the road stored with the geohash id in the neighbour map. Such a relation is
+	 * completed from Overpass at the date of the extract, when this map writes it: `from` is here, or it is a
+	 * 2+ via relation, whose copies and point M must be the same in every map (road ids and segment indexes are
+	 * shared by all maps: HH routing, client deduplication).
+	 * @return ids of the member ways absent from the extract, see mapId
+	 */
+	private TLongHashSet completeRestriction(Relation r, OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL) {
+		TLongHashSet absent = new TLongHashSet();
+		boolean fromHere = false;
+		for (RelationMember m : r.getMembers()) {
+			if (m.getEntityId().getType() != EntityType.WAY) {
+				continue;
+			}
+			// loadEntityRelation() gives a way absent from the database no nodes
+			boolean noWay = m.getEntity() == null || (m.getEntity() instanceof Way w && w.getNodeIds().isEmpty());
+			if (noWay) {
+				absent.add(m.getEntityId().getId());
+			} else if (fromL.contains(m)) {
+				fromHere = true;
+			}
+		}
+		boolean multiVia = fromL.size() == 1 && toL.size() == 1 && viaL.size() > 1;
+		if ((fromHere || multiVia) && !OverpassFetcher.getInstance().getIncompleteWayIdsForRelation(r).isEmpty()) {
+			OverpassFetcher.getInstance().fetchCompleteGeometryRelation(r, ctx, lastModifiedDate, true);
+		}
+		return absent;
+	}
+
+	private static long mapId(RelationMember m, TLongHashSet absent, OsmDbAccessorContext ctx) {
+		long id = m.getEntityId().getId();
+		return absent.contains(id) && m.getEntity() instanceof Way w ? withMapId(w, ctx).getId() : id;
+	}
+
+	// 2+ via ways: written by MultiViaRestrictions (copies of via ways), false - the usual record is written
+	private boolean addMultiViaRestriction(OsmDbAccessorContext ctx, Collection<RelationMember> fromL,
+			Collection<RelationMember> viaL, Collection<RelationMember> toL, byte type, TLongHashSet absent) {
+		if (fromL.size() != 1 || toL.size() != 1 || viaL.size() < 2) {
+			return false;
+		}
+		List<RelationMember> ms = new ArrayList<>(viaL);
+		ms.add(fromL.iterator().next());
+		ms.add(toL.iterator().next());
+		List<Way> ws = new ArrayList<>();
+		for (RelationMember m : ms) {
+			if (!(m.getEntity() instanceof Way)) {
+				return false;
+			}
+			Way w = (Way) m.getEntity();
+			ws.add(absent.contains(w.getId()) ? withMapId(w, ctx) : w);
+		}
+		Way t = ws.remove(ws.size() - 1), f = ws.remove(ws.size() - 1);
+		List<Way> vias = MultiViaRestrictions.orderVias(f, ws);
+		return vias != null && multiViaRestrictions.addRestriction(f, vias, t, type);
+	}
+
+	/**
+	 * A member way absent from the extract keeps its OSM id in the relation, while a map with this way stores it
+	 * with the geohash id: the copy ids and restrictions written here must refer to the same ids as there.
+	 */
+	private static Way withMapId(Way w, OsmDbAccessorContext ctx) {
+		List<Node> nodes = w.getNodes();
+		if (nodes.isEmpty() || nodes.contains(null)) {
+			return w;
+		}
+		long id = w.getId();
+		long mapId = ctx.convertMissingWayId(id, nodes);
+		if (mapId == id) {
+			return w;
+		}
+		Way res = new Way(mapId);
+		for (Node n : nodes) {
+			res.addNode(n);
+		}
+		res.replaceTags(w.getTags());
+		return res;
+	}
+
 	public void createRTreeFiles(String rTreeRouteIndexPackFileName) throws RTreeException {
 		routeTree = new RTree(rTreeRouteIndexPackFileName);
 		if(settings.generateLowLevel) {
@@ -703,6 +885,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	}
 
 	public void writeBinaryRouteIndex(File fl, BinaryMapIndexWriter writer, String regionName, boolean generateLowLevel) throws IOException, SQLException {
+		multiViaRestrictions.finish();
 		closePreparedStatements(mapRouteInsertStat);
 		if (basemapRouteInsertStat != null) {
 			closePreparedStatements(basemapRouteInsertStat);

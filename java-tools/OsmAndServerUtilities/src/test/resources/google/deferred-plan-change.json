@@ -1,0 +1,16 @@
+{
+  "kind": "androidpublisher#subscriptionPurchaseV2",
+  "startTime": "2026-12-01T10:00:05.123Z",
+  "regionCode": "DE",
+  "subscriptionState": "SUBSCRIPTION_STATE_ACTIVE",
+  "lineItems": [ {
+    "productId": "osmand_pro_annual_full_v1",
+    "expiryTime": "2027-01-01T10:00:00.456Z",
+    "autoRenewingPlan": {
+      "autoRenewEnabled": true,
+      "recurringPrice": { "currencyCode": "EUR", "nanos": 990000000, "units": "29" }
+    },
+    "deferredItemReplacement": { "productId": "osmand_pro_monthly_full_v1" },
+    "latestSuccessfulOrderId": "GPA.0000-0000-0000-00010"
+  } ]
+}
