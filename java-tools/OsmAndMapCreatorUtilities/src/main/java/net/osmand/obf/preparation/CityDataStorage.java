@@ -3,6 +3,7 @@ package net.osmand.obf.preparation;
 import net.osmand.data.Boundary;
 import net.osmand.data.City;
 import net.osmand.data.DataTileManager;
+import net.osmand.data.LatLon;
 import net.osmand.data.QuadRect;
 import net.osmand.osm.edit.Entity;
 import net.osmand.util.MapUtils;
@@ -28,6 +29,8 @@ public class CityDataStorage {
 	private DataTileManager<City> cityManager = new DataTileManager<City>(10);
 	private Map<Entity.EntityId, City> cities = new LinkedHashMap<Entity.EntityId, City>();
 	private List<Boundary> notAssignedBoundaries = new ArrayList<Boundary>();
+	private Map<Boundary, List<Boundary>> innerBoundaries = new HashMap<>();
+	private Map<Boundary, LatLon> boundaryCenters = new HashMap<>();
 
 	public List<City> getClosestObjects(double latitude, double longitude) {
 		List<City> result = new ArrayList<>();
@@ -84,6 +87,32 @@ public class CityDataStorage {
 
 	public List<Boundary> getNotAssignedBoundaries() {
 		return notAssignedBoundaries;
+	}
+
+	public Boundary getSmallestInnerBoundary(Boundary parent, LatLon location) {
+		if (parent == null || !parent.hasAdminLevel()) {
+			return null;
+		}
+		Boundary smallest = null;
+		for (Boundary b : innerBoundaries.computeIfAbsent(parent, this::findInnerBoundaries)) {
+			if ((smallest == null || b.getAdminLevel() > smallest.getAdminLevel()) && b.containsPoint(location)) {
+				smallest = b;
+			}
+		}
+		return smallest;
+	}
+
+	private List<Boundary> findInnerBoundaries(Boundary parent) {
+		List<Boundary> inner = new ArrayList<>();
+		for (Boundary b : notAssignedBoundaries) {
+			if (b.getAdminLevel() > parent.getAdminLevel()) {
+				LatLon center = boundaryCenters.computeIfAbsent(b, Boundary::getCenterPoint);
+				if (center != null && parent.containsPoint(center)) {
+					inner.add(b);
+				}
+			}
+		}
+		return inner;
 	}
 
 	public void addNotAssignedBoundary(Boundary boundary) {
