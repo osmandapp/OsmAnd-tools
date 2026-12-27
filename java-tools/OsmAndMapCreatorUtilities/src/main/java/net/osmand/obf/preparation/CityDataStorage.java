@@ -30,6 +30,7 @@ public class CityDataStorage {
 	private Map<Entity.EntityId, City> cities = new LinkedHashMap<Entity.EntityId, City>();
 	private List<Boundary> notAssignedBoundaries = new ArrayList<Boundary>();
 	private Map<Boundary, List<Boundary>> innerBoundaries = new HashMap<>();
+	private Map<Boundary, LatLon> boundaryCenters = new HashMap<>();
 
 	public List<City> getClosestObjects(double latitude, double longitude) {
 		List<City> result = new ArrayList<>();
@@ -104,8 +105,11 @@ public class CityDataStorage {
 	private List<Boundary> findInnerBoundaries(Boundary parent) {
 		List<Boundary> inner = new ArrayList<>();
 		for (Boundary b : notAssignedBoundaries) {
-			if (b.getAdminLevel() > parent.getAdminLevel() && parent.containsPoint(b.getCenterPoint())) {
-				inner.add(b);
+			if (b.getAdminLevel() > parent.getAdminLevel()) {
+				LatLon center = boundaryCenters.computeIfAbsent(b, Boundary::getCenterPoint);
+				if (center != null && parent.containsPoint(center)) {
+					inner.add(b);
+				}
 			}
 		}
 		return inner;
