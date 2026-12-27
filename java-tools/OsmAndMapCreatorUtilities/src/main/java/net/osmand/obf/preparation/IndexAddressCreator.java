@@ -862,14 +862,24 @@ public class IndexAddressCreator extends AbstractIndexPartCreator {
 		// 3. check by proximity
 		double dist = Double.MAX_VALUE;
 		if (!found) {
+			Boundary quarter = cityDataStorage.getSmallestInnerBoundary(cityBoundary, location);
+			boolean outsideQuarter = false;
 			// take closest suburb if nothing matched by boundary
 			for (City subpart : subcities) {
 				double actualDistance = MapUtils.getDistance(location, subpart.getLocation());
-				if (actualDistance < 1.5 * subpart.getType().getRadius() && actualDistance < dist) {
+				if (actualDistance >= 1.5 * subpart.getType().getRadius()) {
+					continue;
+				}
+				if (quarter != null && !quarter.containsPoint(subpart.getLocation())) {
+					outsideQuarter = true;
+				} else if (actualDistance < dist) {
 					cityPart = subpart.getName();
 					dist = actualDistance;
 					found = true;
 				}
+			}
+			if (!found && outsideQuarter) {
+				cityPart = quarter.getName();
 			}
 		}
 		return cityPart;
