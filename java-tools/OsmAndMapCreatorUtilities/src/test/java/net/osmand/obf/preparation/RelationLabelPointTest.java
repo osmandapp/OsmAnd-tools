@@ -32,6 +32,7 @@ import net.osmand.util.MapUtils;
 public class RelationLabelPointTest {
 
 	private static File dir;
+	private static File renderingTypesFile;
 	private static BinaryMapIndexReader reader;
 
 	// A: relation Foo with a same-name locality node inside - only the node stays
@@ -186,8 +187,8 @@ public class RelationLabelPointTest {
 						"<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\"/>", patched);
 		assertTrue("place=locality with relationLabel is not in the default rendering types",
 				withFlag.contains(patched));
-		File rtFile = new File(dir, "rendering_types.xml");
-		Files.writeString(rtFile.toPath(), withFlag, StandardCharsets.UTF_8);
+		renderingTypesFile = new File(dir, "rendering_types.xml");
+		Files.writeString(renderingTypesFile.toPath(), withFlag, StandardCharsets.UTF_8);
 
 		IndexCreatorSettings settings = new IndexCreatorSettings();
 		settings.indexMap = true;
@@ -198,7 +199,7 @@ public class RelationLabelPointTest {
 		IndexCreator creator = new IndexCreator(dir, settings);
 		creator.setMapFileName("RelationLabel.obf");
 		creator.generateIndexes(source, IProgress.EMPTY_PROGRESS, null, MapZooms.getDefault(),
-				new MapRenderingTypesEncoder(rtFile.getAbsolutePath(), "RelationLabel"), null);
+				new MapRenderingTypesEncoder(renderingTypesFile.getAbsolutePath(), "RelationLabel"), null);
 
 		reader = new BinaryMapIndexReader(new RandomAccessFile(new File(dir, "RelationLabel.obf"), "r"),
 				new File(dir, "RelationLabel.obf"));
@@ -216,12 +217,17 @@ public class RelationLabelPointTest {
 
 	private static List<BinaryMapDataObject> placePoints(double topLat, double leftLon, double bottomLat, double rightLon)
 			throws Exception {
+		return placePoints(reader, topLat, leftLon, bottomLat, rightLon);
+	}
+
+	private static List<BinaryMapDataObject> placePoints(BinaryMapIndexReader indexReader,
+			double topLat, double leftLon, double bottomLat, double rightLon) throws Exception {
 		List<BinaryMapDataObject> res = new ArrayList<>();
 		int left = MapUtils.get31TileNumberX(leftLon);
 		int right = MapUtils.get31TileNumberX(rightLon);
 		int top = MapUtils.get31TileNumberY(topLat);
 		int bottom = MapUtils.get31TileNumberY(bottomLat);
-		List<BinaryMapDataObject> objects = reader.searchMapIndex(
+		List<BinaryMapDataObject> objects = indexReader.searchMapIndex(
 				BinaryMapIndexReader.buildSearchRequest(left, right, top, bottom, 16, null));
 		for (BinaryMapDataObject o : objects) {
 			for (int type : o.getTypes()) {
@@ -263,6 +269,39 @@ public class RelationLabelPointTest {
 	public void sameNameEnglishNameInsideSkipsTheRelationPoint() throws Exception {
 		// F: the node at 53.000,-8.700 matches the relation name:en
 		assertEquals(1, placePoints(53.01, -8.71, 52.99, -8.69).size());
+	}
+
+	@Test
+	public void skipRelationLabelPointsSkipsBoundaryLabelPoints() throws Exception {
+		File liveDir = new File(dir, "live");
+		assertTrue(liveDir.mkdirs());
+		File source = new File(liveDir, "RelationLabelLive.osm");
+		Files.writeString(source.toPath(), FIXTURE, StandardCharsets.UTF_8);
+
+		IndexCreatorSettings settings = new IndexCreatorSettings();
+		settings.indexMap = true;
+		settings.indexAddress = false;
+		settings.indexPOI = false;
+		settings.indexTransport = false;
+		settings.indexRouting = false;
+		settings.skipRelationLabelPoints = true;
+		IndexCreator creator = new IndexCreator(liveDir, settings);
+		creator.setMapFileName("RelationLabelLive.obf");
+		creator.generateIndexes(source, IProgress.EMPTY_PROGRESS, null, MapZooms.getDefault(),
+				new MapRenderingTypesEncoder(renderingTypesFile.getAbsolutePath(), "RelationLabelLive"), null);
+
+		File obf = new File(liveDir, "RelationLabelLive.obf");
+		BinaryMapIndexReader liveReader = new BinaryMapIndexReader(new RandomAccessFile(obf, "r"), obf);
+		try {
+			assertEquals(1, placePoints(liveReader, 53.01, -8.01, 52.99, -7.99).size()); // Foo node
+			assertEquals(0, placePoints(liveReader, 53.01, -8.11, 52.99, -8.09).size()); // Bar relation skipped
+			assertEquals(1, placePoints(liveReader, 53.01, -8.31, 52.99, -8.19).size()); // Baz node only
+			assertEquals(1, placePoints(liveReader, 53.01, -8.41, 52.99, -8.39).size()); // Qux node only
+			assertEquals(0, placePoints(liveReader, 53.01, -8.61, 52.99, -8.59).size()); // Quux relation skipped
+			assertEquals(1, placePoints(liveReader, 53.01, -8.71, 52.99, -8.69).size()); // Gael node only
+		} finally {
+			liveReader.close();
+		}
 	}
 
 	@Test

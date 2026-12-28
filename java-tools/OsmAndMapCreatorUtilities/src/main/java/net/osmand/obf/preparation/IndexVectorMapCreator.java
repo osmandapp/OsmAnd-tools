@@ -134,7 +134,8 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         lowLevelWays = -1;
         hasRelationLabelTypes = renderingTypes.hasRelationLabelTypes();
         collectPlaceNodes = hasRelationLabelTypes && settings.indexMap && settings.indexMultipolygon
-                && !settings.keepOnlyRouteRelationObjects && !settings.keepOnlySeaObjects;
+                && !settings.skipRelationLabelPoints && !settings.keepOnlyRouteRelationObjects
+                && !settings.keepOnlySeaObjects;
     }
 
     private long assignIdForMultipolygon(Relation orig) {
@@ -189,7 +190,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                     EntityConvertApplyType.MAP);
             if (!settings.keepOnlyRouteRelationObjects && settings.indexMultipolygon) {
                 indexMultiPolygon(relation, tags, ctx, icc);
-                if (hasRelationLabelTypes && !settings.keepOnlySeaObjects) {
+                if (hasRelationLabelTypes && !settings.skipRelationLabelPoints && !settings.keepOnlySeaObjects) {
                     createLabelNodeForBoundary(relation, tags, ctx, icc);
                 }
             }

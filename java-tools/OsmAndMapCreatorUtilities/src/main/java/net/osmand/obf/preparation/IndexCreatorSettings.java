@@ -87,6 +87,11 @@ public class IndexCreatorSettings {
 
 	public boolean indexMultipolygon = true;
 
+	// OSM Live diffs are generated from partial extracts (changed objects with members and parent
+	// relations only), so a same-name place node inside a changed boundary relation may be absent
+	// from the file; relation label points would then duplicate labels from the base map
+	public boolean skipRelationLabelPoints = false;
+
 	public boolean indexByProximity = true;
 
 	public boolean ignorePropagate = false;
