@@ -69,6 +69,9 @@ import net.osmand.IndexConstants;
 import net.osmand.LocationsHolder;
 import net.osmand.NativeJavaRendering;
 import net.osmand.binary.BinaryMapIndexReader;
+import net.osmand.binary.RouteDataObject;
+import net.osmand.binary.BinaryMapRouteReaderAdapter.RouteRegion;
+import net.osmand.ResultMatcher;
 import net.osmand.binary.CachedOsmandIndexes;
 import net.osmand.binary.GeocodingUtilities;
 import net.osmand.binary.GeocodingUtilities.GeocodingResult;
@@ -79,6 +82,7 @@ import net.osmand.gpx.GPXUtilities.WptPt;
 import net.osmand.map.OsmandRegions;
 import net.osmand.map.WorldRegion;
 import net.osmand.obf.OsmGpxWriteContext;
+import net.osmand.obf.preparation.RoadCurvature;
 import net.osmand.router.GeneralRouter;
 import net.osmand.router.GeneralRouter.RoutingParameter;
 import net.osmand.router.GeneralRouter.RoutingParameterType;
@@ -1554,6 +1558,63 @@ public class OsmAndMapsService {
 		}
 		LOGGER.info(String.format("Preparing %d files for %s: %s ", files.size(), reason, names));
 		return files;
+	}
+
+	/** Roads with a curvature class in the box: [class, name, highway, [lat, lon, lat, lon...]] */
+	public List<Object[]> curvyRoads(double north, double south, double west, double east, int zoom)
+			throws IOException, InterruptedException {
+		QuadRect box = new QuadRect(MapUtils.get31TileNumberX(west), MapUtils.get31TileNumberY(north),
+				MapUtils.get31TileNumberX(east), MapUtils.get31TileNumberY(south));
+		List<Object[]> res = new ArrayList<>();
+		if (zoom < 9) {
+			return res;
+		}
+		boolean overview = zoom < 12;
+		double simplify = overview ? 40 : 4;
+		Set<Long> ids = new HashSet<>();
+		List<BinaryMapIndexReader> readers = getReaders(getObfReaders(box, ObfReason.ROUTING.value()), null);
+		try {
+			for (BinaryMapIndexReader reader : readers) {
+				for (RouteRegion reg : reader.getRoutingIndexes()) {
+					// a new reader has no tag rules yet, and a lookup before they are read would be cached as "no such tag"
+					reader.initRouteRegion(reg);
+					if (reg.searchRouteEncodingRule(RoadCurvature.TAG, "4") == -1) {
+						continue;
+					}
+					BinaryMapIndexReader.SearchRequest<RouteDataObject> req = BinaryMapIndexReader.buildSearchRouteRequest(
+							(int) box.left, (int) box.right, (int) box.top, (int) box.bottom, null);
+					reader.loadRouteIndexData(reader.searchRouteIndexTree(req, reg.getSubregions()),
+							new ResultMatcher<RouteDataObject>() {
+						@Override
+						public boolean publish(RouteDataObject o) {
+							String c = o == null ? null : o.getValue(RoadCurvature.TAG);
+							if (c == null || "0".equals(c) || overview && ("1".equals(c) || "unclassified".equals(o.getHighway()))
+									|| !ids.add(o.getId())) {
+								return false;
+							}
+							int[] kept = RoadCurvature.simplify(o.pointsX, o.pointsY, simplify);
+							double[] line = new double[kept.length * 2];
+							for (int i = 0; i < kept.length; i++) {
+								line[2 * i] = Math.round(MapUtils.get31LatitudeY(o.pointsY[kept[i]]) * 1e5) / 1e5;
+								line[2 * i + 1] = Math.round(MapUtils.get31LongitudeX(o.pointsX[kept[i]]) * 1e5) / 1e5;
+							}
+							String ref = o.getRef("", false, true), name = o.getName();
+							res.add(new Object[] { Integer.parseInt(c), (Algorithms.isEmpty(ref) ? "" : ref + " ")
+									+ (name == null ? "" : name), o.getHighway(), line });
+							return false;
+						}
+
+						@Override
+						public boolean isCancelled() {
+							return false;
+						}
+					});
+				}
+			}
+		} finally {
+			unlockReaders(readers);
+		}
+		return res;
 	}
 
 	// World_seamarks is skipped as an optimization since it match every bbox.

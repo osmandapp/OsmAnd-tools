@@ -133,6 +133,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	private MapRenderingTypesEncoder renderingTypes;
 	private IndexCreatorSettings settings;
 	private PropagateToNodes propagateToNodes;
+	private final RoadCurvature roadCurvature = new RoadCurvature();
 
 
 	private class RouteMissingPoints {
@@ -345,6 +346,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)
 					&& e.getNodes().size() >= 2;
 			if (encoded) {
+				roadCurvature.addRoad(e);
 				// Load point with tags!
 				ctx.loadEntityWay(e);
 				if (propagateToNodes != null) {
@@ -362,6 +364,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 							routeTypes.encodePointTypes(c, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
 							addWayToIndex(c.getId(), c.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes,
 									pointNames, names);
+							roadCurvature.addCopy(c.getId(), e.getId());
 						}
 					}
 				}
@@ -886,6 +889,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	public void writeBinaryRouteIndex(File fl, BinaryMapIndexWriter writer, String regionName, boolean generateLowLevel) throws IOException, SQLException {
 		multiViaRestrictions.finish();
+		roadCurvature.calculate(routeTypes);
 		closePreparedStatements(mapRouteInsertStat);
 		if (basemapRouteInsertStat != null) {
 			closePreparedStatements(basemapRouteInsertStat);
@@ -1442,6 +1446,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 		TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
 		TLongObjectHashMap<RouteMissingPoints> basemapNodesToReinsert = new TLongObjectHashMap<RouteMissingPoints> ();
+		RoadCurvature roadCurvature;
 
 		public RouteWriteContext(Log logMapDataWarn, TLongObjectHashMap<BinaryFileReference> treeHeader, MapRoutingTypes routeTypes,
 				PreparedStatement selectData) {
@@ -1536,6 +1541,11 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					for (int j = 0; j < types.length; j += 2) {
 						int ids = Algorithms.parseSmallIntFromBytes(types, j);
 						wayTypes[j / 2] = routeTypes.getTypeByInternalId(ids).getTargetId();
+					}
+					MapRouteType curvature = roadCurvature == null ? null : roadCurvature.getType(id);
+					if (curvature != null) {
+						wayTypes = Arrays.copyOf(wayTypes, wayTypes.length + 1);
+						wayTypes[wayTypes.length - 1] = curvature.getTargetId();
 					}
 
 					byte[] pointTypes = rs.getBytes(2);
@@ -1644,6 +1654,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				wc.highwayRestrictions = highwayRestrictions;
 				if(basemap) {
 					wc.basemapNodesToReinsert = basemapNodesToReinsert;
+				} else {
+					wc.roadCurvature = roadCurvature;
 				}
 				writeBinaryMapBlock(root, rootBounds, rte, writer, wc, basemap);
 				selectData.close();
