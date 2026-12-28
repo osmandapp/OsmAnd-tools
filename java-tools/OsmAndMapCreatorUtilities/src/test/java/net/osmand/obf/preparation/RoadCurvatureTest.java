@@ -49,6 +49,21 @@ public class RoadCurvatureTest {
 	}
 
 	@Test
+	public void sideRoadIsNotJoinedAtFork() {
+		List<Node> road = line(200, i -> 40 * Math.sin(i / 3.0));
+		Node fork = road.get(100);
+		List<Node> side = new ArrayList<>(List.of(fork));
+		for (int i = 1; i < 100; i++) {
+			side.add(new Node(fork.getLatitude() + i * 1e-4, fork.getLongitude(), 1000 + i));
+		}
+		RoadCurvature curvature = calculate(way(1, ROAD, road.subList(0, 101)), way(2, ROAD, road.subList(100, 200)),
+				way(3, ROAD, side));
+		assertEquals("4", curvature.getType(1).getValue());
+		assertEquals("4", curvature.getType(2).getValue());
+		assertEquals("0", curvature.getType(3).getValue());
+	}
+
+	@Test
 	public void copyHasTheClassOfItsSource() {
 		RoadCurvature curvature = new RoadCurvature();
 		curvature.addRoad(way(1, ROAD, line(200, i -> 40 * Math.sin(i / 3.0))));

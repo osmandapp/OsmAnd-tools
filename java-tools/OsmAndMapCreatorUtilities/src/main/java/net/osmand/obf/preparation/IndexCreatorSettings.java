@@ -31,6 +31,9 @@ public class IndexCreatorSettings {
 	// map section zoom levels such as "13-" or "9-10;11-12", null for MapZooms.MAP_ZOOMS_DEFAULT
 	public String mapZooms = null;
 
+	// class of road curvature in the routing section: 0 - skip, 1 - default algorithm (RoadCurvature)
+	public int routeCurvature = 1;
+
 	// srtm data folder to amend roads with height profile (could be s3://, https:// url)
 	public String srtmDataFolderUrl;
 

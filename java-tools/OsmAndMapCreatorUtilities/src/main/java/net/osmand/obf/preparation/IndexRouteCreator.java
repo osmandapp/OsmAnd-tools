@@ -346,7 +346,9 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)
 					&& e.getNodes().size() >= 2;
 			if (encoded) {
-				roadCurvature.addRoad(e);
+				if (settings.routeCurvature > 0) {
+					roadCurvature.addRoad(e);
+				}
 				// Load point with tags!
 				ctx.loadEntityWay(e);
 				if (propagateToNodes != null) {

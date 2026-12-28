@@ -345,6 +345,9 @@ public class MainUtilities {
 			} else if (s.startsWith("--max-height-tiles-in-ram=")) {
 				settings.maxHeightTilesInRam = Integer.parseInt(s.substring(s.indexOf('=') + 1));
 				it.remove();
+			} else if (s.startsWith("--route-curvature=")) {
+				settings.routeCurvature = Integer.parseInt(s.substring("--route-curvature=".length()));
+				it.remove();
 			} else if (s.startsWith("--srtm=")) {
 				settings.srtmDataFolderUrl = s.substring(s.indexOf('=') + 1);
 				it.remove();

@@ -3,15 +3,15 @@ package net.osmand.obf.preparation;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collection;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
+import gnu.trove.list.array.TFloatArrayList;
+import gnu.trove.list.array.TIntArrayList;
+import gnu.trove.list.array.TLongArrayList;
+import gnu.trove.map.hash.TLongIntHashMap;
 import net.osmand.osm.MapRoutingTypes;
 import net.osmand.osm.MapRoutingTypes.MapRouteType;
 import net.osmand.osm.edit.Node;
@@ -20,8 +20,8 @@ import net.osmand.util.MapUtils;
 
 /**
  * Curvature class of a road, 0 (straight) .. 4 (serpentine), by the share of its length that lies in bends,
- * weighted by the bend radius (same radius steps as roadcurvature.com). Ways of one road are joined first,
- * so a class does not depend on how the road is split into ways.
+ * weighted by the bend radius (same radius steps as roadcurvature.com), on the way and 500 m of the road around it.
+ * Only the ends of the ways are kept in memory: end 2 * i is the start of way i, 2 * i + 1 is its end.
  */
 public class RoadCurvature {
 
@@ -39,24 +39,16 @@ public class RoadCurvature {
 	private static final Set<String> UNPAVED = Set.of("unpaved", "gravel", "fine_gravel", "compacted", "ground",
 			"dirt", "earth", "grass", "sand", "mud", "pebblestone");
 
-	private final Map<Long, Road> roads = new LinkedHashMap<>();
-	private final Map<Long, Long> copies = new HashMap<>();
+	private final TLongIntHashMap ways = new TLongIntHashMap(); // id -> index, after calculate() id -> class
+	private final MapRouteType[] types = new MapRouteType[CLASS_FROM.length + 1];
 
-	private static class Road {
-		String key;
-		int[] x, y;
-		int curvature;
-		MapRouteType type;
-		boolean used;
-
-		long start() {
-			return point(x[0], y[0]);
-		}
-
-		long end() {
-			return point(x[x.length - 1], y[y.length - 1]);
-		}
-	}
+	private TIntArrayList names = new TIntArrayList();
+	private TFloatArrayList lengths = new TFloatArrayList();
+	private TFloatArrayList bends = new TFloatArrayList();
+	private TLongArrayList endPoints = new TLongArrayList();
+	private TLongArrayList endNextPoints = new TLongArrayList();
+	private TFloatArrayList endWeights = new TFloatArrayList();
+	private TFloatArrayList endBends = new TFloatArrayList();
 
 	public void addRoad(Way way) {
 		Map<String, String> tags = way.getTags();
@@ -69,152 +61,157 @@ public class RoadCurvature {
 		if (nodes.size() < 2) {
 			return;
 		}
-		Road r = new Road();
-		r.x = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberX(n.getLongitude())).toArray();
-		r.y = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberY(n.getLatitude())).toArray();
+		int[] x = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberX(n.getLongitude())).toArray();
+		int[] y = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberY(n.getLatitude())).toArray();
+		int[] v = simplify(x, y);
+		double[] radius = radiuses(x, y, v);
+		int last = v.length - 1;
+		double[] length = new double[v.length], bend = new double[v.length];
+		for (int i = 1; i <= last; i++) {
+			double edge = dist(x[v[i - 1]], y[v[i - 1]], x[v[i]], y[v[i]]);
+			length[i] = length[i - 1] + edge;
+			bend[i] = bend[i - 1] + edge * weight(Math.min(radius[i - 1], radius[i]));
+		}
 		String ref = tags.get("ref"), name = tags.get("name");
-		r.key = ref != null ? "ref " + ref : name != null ? "name " + name : "highway " + tags.get("highway");
-		roads.put(way.getId(), r);
+		ways.put(way.getId(), names.size());
+		names.add((ref != null ? "ref " + ref : name != null ? "name " + name : tags.get("highway")).hashCode());
+		lengths.add((float) length[last]);
+		bends.add((float) bend[last]);
+		addEnd(x, y, v[0], v[1], weight(radius[1]), at(bend, length, WINDOW_M));
+		addEnd(x, y, v[last], v[last - 1], weight(radius[last - 1]), bend[last] - at(bend, length, length[last] - WINDOW_M));
+	}
+
+	private void addEnd(int[] x, int[] y, int end, int next, double weight, double bend) {
+		endPoints.add(point(x[end], y[end]));
+		endNextPoints.add(point(x[next], y[next]));
+		endWeights.add((float) weight);
+		endBends.add((float) bend);
 	}
 
 	public void addCopy(long id, long sourceId) {
-		copies.put(id, sourceId);
+		if (ways.containsKey(sourceId)) {
+			ways.put(id, ways.get(sourceId));
+		}
 	}
 
 	public MapRouteType getType(long id) {
-		Road r = roads.get(copies.getOrDefault(id, id));
-		return r == null ? null : r.type;
+		return ways.containsKey(id) ? types[ways.get(id)] : null;
 	}
 
 	public void calculate(MapRoutingTypes routeTypes) {
-		Collection<Road> all = roads.values();
-		Map<Long, List<Road>> ends = new HashMap<>();
-		for (Road r : all) {
-			ends.computeIfAbsent(r.start(), k -> new ArrayList<>(2)).add(r);
-			ends.computeIfAbsent(r.end(), k -> new ArrayList<>(2)).add(r);
+		TLongIntHashMap lastEnd = new TLongIntHashMap(endPoints.size(), 0.5f, -1, -1);
+		int[] previousEnd = new int[endPoints.size()];
+		for (int e = 0; e < previousEnd.length; e++) {
+			previousEnd[e] = lastEnd.put(endPoints.get(e), e);
 		}
-		for (Road r : all) {
-			if (r.used) {
-				continue;
-			}
-			r.used = true;
-			LinkedList<Road> chain = new LinkedList<>();
-			LinkedList<Boolean> forward = new LinkedList<>();
-			chain.add(r);
-			forward.add(true);
-			for (boolean tail : new boolean[] { true, false }) {
-				long p = tail ? r.end() : r.start();
-				for (Road n = next(r, p, ends); n != null; n = next(n, p, ends)) {
-					n.used = true;
-					boolean startsHere = n.start() == p;
-					p = startsHere ? n.end() : n.start();
-					if (tail) {
-						chain.addLast(n);
-						forward.addLast(startsHere);
-					} else {
-						chain.addFirst(n);
-						forward.addFirst(!startsHere);
-					}
-				}
-			}
-			classify(chain, forward);
-		}
-		for (Road r : all) {
-			r.type = routeTypes.registerRule(TAG, String.valueOf(r.curvature));
-		}
+		ways.transformValues(way -> {
+			int curvature = classify(way, lastEnd, previousEnd);
+			types[curvature] = routeTypes.registerRule(TAG, String.valueOf(curvature));
+			return curvature;
+		});
+		names = null;
+		lengths = bends = endWeights = endBends = null;
+		endPoints = endNextPoints = null;
 	}
 
-	private Road next(Road from, long p, Map<Long, List<Road>> ends) {
-		Road res = null;
-		for (Road o : ends.get(p)) {
-			if (o == from || o.used || !o.key.equals(from.key)) {
-				continue;
+	private int classify(int way, TLongIntHashMap lastEnd, int[] previousEnd) {
+		double length = lengths.get(way), bend = bends.get(way);
+		for (int end = 2 * way; end <= 2 * way + 1; end++) {
+			double rest = WINDOW_M;
+			int from = end, to = nextWay(from, lastEnd, previousEnd);
+			while (rest > 0 && to >= 0 && to / 2 != way) {
+				double l = lengths.get(to / 2);
+				bend += jointBend(from, to) + (l <= rest ? bends.get(to / 2) : endBends.get(to) * rest / Math.min(l, WINDOW_M));
+				length += Math.min(l, rest);
+				rest -= l;
+				from = to ^ 1;
+				to = nextWay(from, lastEnd, previousEnd);
 			}
-			if (res != null) {
-				return null;
+		}
+		int curvature = 0;
+		while (length >= MIN_ROAD_M && curvature < CLASS_FROM.length && bend / length >= CLASS_FROM[curvature]) {
+			curvature++;
+		}
+		return curvature;
+	}
+
+	/** The end of the way that continues the same road at this point, or -1: at a fork both must be the straightest for each other */
+	private int nextWay(int end, TLongIntHashMap lastEnd, int[] previousEnd) {
+		int next = straightestWay(end, lastEnd, previousEnd);
+		return next >= 0 && straightestWay(next, lastEnd, previousEnd) == end ? next : -1;
+	}
+
+	private int straightestWay(int end, TLongIntHashMap lastEnd, int[] previousEnd) {
+		int res = -1;
+		double straightest = 0;
+		for (int e = lastEnd.get(endPoints.get(end)); e >= 0; e = previousEnd[e]) {
+			if (e != end && names.get(e / 2) == names.get(end / 2)) {
+				double turn = turn(end, e);
+				if (res < 0 || turn < straightest) {
+					res = e;
+					straightest = turn;
+				}
 			}
-			res = o;
 		}
 		return res;
 	}
 
-	private void classify(List<Road> chain, List<Boolean> forward) {
-		int n = 1;
-		for (Road r : chain) {
-			n += r.x.length - 1;
+	private double turn(int a, int b) {
+		long p = endPoints.get(a), pa = endNextPoints.get(a), pb = endNextPoints.get(b);
+		double in = Math.atan2((double) y(p) - y(pa), (double) x(p) - x(pa));
+		double out = Math.atan2((double) y(pb) - y(p), (double) x(pb) - x(p));
+		return Math.abs(Math.IEEEremainder(out - in, 2 * Math.PI));
+	}
+
+	private double jointBend(int a, int b) {
+		long p = endPoints.get(a), pa = endNextPoints.get(a), pb = endNextPoints.get(b);
+		if (distToSegment(x(p), y(p), x(pa), y(pa), x(pb), y(pb)) <= SIMPLIFY_M) {
+			return 0;
 		}
-		int[] x = new int[n], y = new int[n], from = new int[chain.size() + 1];
-		int k = 0, ind = 0;
-		for (Road r : chain) {
-			boolean fw = forward.get(ind);
-			from[ind++] = Math.max(0, k - 1);
-			for (int i = k == 0 ? 0 : 1; i < r.x.length; i++) {
-				int j = fw ? i : r.x.length - 1 - i;
-				x[k] = r.x[j];
-				y[k++] = r.y[j];
+		double weight = weight(radius(x(pa), y(pa), x(p), y(p), x(pb), y(pb)));
+		return Math.max(0, weight - endWeights.get(a)) * dist(x(pa), y(pa), x(p), y(p))
+				+ Math.max(0, weight - endWeights.get(b)) * dist(x(pb), y(pb), x(p), y(p));
+	}
+
+	private static double weight(double radius) {
+		for (int i = 0; i < RADIUS.length; i++) {
+			if (radius < RADIUS[i]) {
+				return WEIGHT[i];
 			}
 		}
-		from[ind] = n - 1;
-		double[] d = new double[n];
-		for (int i = 1; i < n; i++) {
-			d[i] = d[i - 1] + dist(x[i - 1], y[i - 1], x[i], y[i]);
-		}
-		if (d[n - 1] < MIN_ROAD_M) {
-			return;
-		}
-		int[] v = simplify(x, y);
-		double[] radius = radiuses(x, y, v);
-		double[] sum = new double[v.length];
-		for (int i = 1; i < v.length; i++) {
-			double r = Math.min(radius[i - 1], radius[i]);
-			double w = 0;
-			for (int z = 0; z < RADIUS.length && w == 0; z++) {
-				if (r < RADIUS[z]) {
-					w = WEIGHT[z];
-				}
-			}
-			sum[i] = sum[i - 1] + w * (d[v[i]] - d[v[i - 1]]);
-		}
-		ind = 0;
-		for (Road r : chain) {
-			double a = Math.max(0, d[from[ind]] - WINDOW_M), b = Math.min(d[n - 1], d[from[++ind]] + WINDOW_M);
-			double density = (at(sum, d, v, b) - at(sum, d, v, a)) / Math.max(1, b - a);
-			for (double c : CLASS_FROM) {
-				if (density >= c) {
-					r.curvature++;
-				}
-			}
-		}
+		return 0;
 	}
 
 	private static double[] radiuses(int[] x, int[] y, int[] v) {
 		double[] res = new double[v.length];
 		Arrays.fill(res, STRAIGHT);
 		for (int i = 1; i < v.length - 1; i++) {
-			int p = v[i - 1], c = v[i], n = v[i + 1];
-			double a = dist(x[p], y[p], x[c], y[c]), b = dist(x[c], y[c], x[n], y[n]), h = dist(x[p], y[p], x[n], y[n]);
-			double s = (a + b + h) / 2, q = s * (s - a) * (s - b) * (s - h);
-			if (q > 0) {
-				res[i] = a * b * h / (4 * Math.sqrt(q));
-			} else if (h < Math.max(a, b)) {
-				res[i] = 0;
-			}
+			res[i] = radius(x[v[i - 1]], y[v[i - 1]], x[v[i]], y[v[i]], x[v[i + 1]], y[v[i + 1]]);
 		}
 		return res;
 	}
 
-	private static double at(double[] sum, double[] d, int[] v, double p) {
-		int lo = 0, hi = v.length - 1;
-		while (hi - lo > 1) {
-			int c = (lo + hi) / 2;
-			if (d[v[c]] <= p) {
-				lo = c;
-			} else {
-				hi = c;
-			}
+	private static double radius(int x1, int y1, int x2, int y2, int x3, int y3) {
+		double a = dist(x1, y1, x2, y2), b = dist(x2, y2, x3, y3), h = dist(x1, y1, x3, y3);
+		double s = (a + b + h) / 2, q = s * (s - a) * (s - b) * (s - h);
+		return q > 0 ? a * b * h / (4 * Math.sqrt(q)) : h < Math.max(a, b) ? 0 : STRAIGHT;
+	}
+
+	private static double at(double[] bend, double[] length, double p) {
+		int i = 1;
+		while (i < length.length - 1 && length[i] < p) {
+			i++;
 		}
-		double l = d[v[hi]] - d[v[lo]];
-		return l == 0 ? sum[lo] : sum[lo] + (sum[hi] - sum[lo]) * Math.min(1, Math.max(0, (p - d[v[lo]]) / l));
+		double edge = length[i] - length[i - 1];
+		return edge == 0 ? bend[i] : bend[i - 1] + (bend[i] - bend[i - 1]) * Math.min(1, Math.max(0, (p - length[i - 1]) / edge));
+	}
+
+	private static int x(long point) {
+		return (int) (point >> 32);
+	}
+
+	private static int y(long point) {
+		return (int) point;
 	}
 
 	private static int[] simplify(int[] x, int[] y) {
