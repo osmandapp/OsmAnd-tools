@@ -55,6 +55,9 @@ public class GarminConnectService {
 	private UserdataService userdataService;
 
 	@Autowired
+	private NfcFileNameService nfcFileNameService;
+
+	@Autowired
 	private CloudUserFilesRepository cloudUserFilesRepository;
 
 	@Autowired
@@ -538,7 +541,7 @@ public class GarminConnectService {
 			LOG.warn("Garmin activityFiles: missing or invalid summaryId / file base name");
 			return;
 		}
-		String cloudName = GPX_FOLDER_GARMIN + "/" + baseFileName + ".gpx";
+		String cloudName = nfcFileNameService.getStoredName(conn.userid, GPX_FOLDER_GARMIN + "/" + baseFileName + ".gpx", FILE_TYPE_GPX);
 		UserFile latestCloud = cloudUserFilesRepository.findTopByUseridAndNameAndTypeOrderByUpdatetimeDesc(
 				conn.userid, cloudName, FILE_TYPE_GPX);
 		if (isNonDeletedCloudFile(latestCloud)) {
