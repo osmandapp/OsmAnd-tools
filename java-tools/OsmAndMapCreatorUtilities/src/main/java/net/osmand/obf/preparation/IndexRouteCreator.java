@@ -133,6 +133,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 	private MapRenderingTypesEncoder renderingTypes;
 	private IndexCreatorSettings settings;
 	private PropagateToNodes propagateToNodes;
+	private final RoadCurvature roadCurvature = new RoadCurvature();
 
 
 	private class RouteMissingPoints {
@@ -319,6 +320,37 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		return tags;
 	}
 
+	public void indexCurvature(Way e) {
+		if (!RoadCurvature.accepts(e.getTags())) {
+			return;
+		}
+		List<Node> nodes = new ArrayList<>();
+		for (Node n : e.getNodes()) {
+			if (n != null) {
+				nodes.add(n);
+			}
+		}
+		int[] x = new int[nodes.size()], y = new int[nodes.size()];
+		for (int i = 0; i < x.length; i++) {
+			x[i] = MapUtils.get31TileNumberX(nodes.get(i).getLongitude());
+			y[i] = MapUtils.get31TileNumberY(nodes.get(i).getLatitude());
+		}
+		roadCurvature.addRoad(e.getId(), e.getTags(), x, y);
+	}
+
+	public void calculateCurvature() {
+		roadCurvature.calculate();
+	}
+
+	private Map<String, String> addCurvatureTag(Way e, Map<String, String> tags) {
+		int curvature = roadCurvature.getCurvature(e.getId());
+		if (curvature >= 0) {
+			tags = new LinkedHashMap<String, String>(tags);
+			tags.put(RoadCurvature.TAG, String.valueOf(curvature));
+		}
+		return tags;
+	}
+
 	private static boolean hasOwnMotorAccess(Map<String, String> tags) {
 		for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
 			if (tags.containsKey(keys[0]) || tags.containsKey(keys[0] + ":conditional")) {
@@ -340,6 +372,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			}
 			Map<String, String> tags = e.getTags();
 			tags = addTrafficZoneTags(e, tags);
+			tags = addCurvatureTag(e, tags);
 			tags = tagsTransformer.addPropogatedTags(renderingTypes, EntityConvertApplyType.ROUTING, e, tags);
 			tags = renderingTypes.transformTags(tags, EntityType.WAY, EntityConvertApplyType.ROUTING);
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)

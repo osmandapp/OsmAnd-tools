@@ -740,6 +740,11 @@ public class IndexCreator {
 
 	private void iterateMainEntities(OsmDbAccessor accessor, IProgress progress, IndexCreationContext icc)
 			throws SQLException, InterruptedException {
+		if (settings.indexRouting) {
+			progress.startTask("Calculate road curvature", accessor.getAllWays());
+			accessor.iterateOverEntities(progress, EntityType.WAY, (e, ctx) -> indexRouteCreator.indexCurvature((Way) e));
+			indexRouteCreator.calculateCurvature();
+		}
 		setGeneralProgress(progress, "[50 / 100]");
 		progress.startTask(settings.getString("IndexCreator.PROCESS_OSM_NODES"), accessor.getAllNodes());
 		accessor.iterateOverEntities(progress, EntityType.NODE, new OsmDbVisitor() {
