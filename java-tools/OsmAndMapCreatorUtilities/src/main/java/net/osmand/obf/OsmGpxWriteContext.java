@@ -35,6 +35,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.Iterator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -91,6 +92,8 @@ public class OsmGpxWriteContext {
 	XmlSerializer serializer = null;
 	OutputStream outputStream = null;
 	private final Gson gson = new Gson();
+	private final GpxCollectionStyle collectionStyle = new GpxCollectionStyle();
+	private final Set<Long> collectionIds = new HashSet<>();
 
 	public OsmGpxWriteContext(QueryParams qp) {
 		net.osmand.shared.util.PlatformUtil.INSTANCE.initialize(new ToolsOsmAndContextImpl());
@@ -571,24 +574,22 @@ public class OsmGpxWriteContext {
 	
 	public File writeObf(Map<String, GpxFile> gpxFiles, List<KFile> files, File tmpFolder, String fileName,
 	                     File targetObf) throws IOException, SQLException, InterruptedException, XmlPullParserException {
+		if (qp.collectionStyle) {
+			prepareCollectionStyle(gpxFiles, files);
+		}
 		startDocument();
 		if (gpxFiles != null) {
 			for (Entry<String, GpxFile> entry : gpxFiles.entrySet()) {
 				GpxFile gpxFile = entry.getValue();
-				writeFile(gpxFile, entry.getKey());
+				writeCollectionFile(gpxFile, entry.getKey());
 			}
 		} else if (files != null) {
 			for (KFile gf : files) {
 				if (gf.name().endsWith(".bz2")) {
 					throw new RuntimeException("writeObf: unsupported input file extension: " + gf.name());
 				}
-				if (gf.name().endsWith(".gz")) {
-					InputStream fis = new FileInputStream(gf.absolutePath());
-					GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(null, new GzipSource(Okio.source(fis)), null, false);
-					writeFile(gpxFile, gf.name());
-				} else if (gf.name().endsWith(".gpx")) {
-					GpxFile gpxFile = GpxUtilities.INSTANCE.loadGpxFile(gf, null, false);
-					writeFile(gpxFile, gf.name());
+				if (isGpxFile(gf)) {
+					writeCollectionFile(loadGpxFile(gf), gf.name());
 				}
 			}
 		}
@@ -623,6 +624,51 @@ public class OsmGpxWriteContext {
 			}
 		}
 		return targetObf;
+	}
+
+	private void prepareCollectionStyle(Map<String, GpxFile> gpxFiles, List<KFile> files) throws IOException {
+		if (gpxFiles != null) {
+			for (Entry<String, GpxFile> entry : gpxFiles.entrySet()) {
+				addToCollectionStyle(entry.getKey(), entry.getValue());
+			}
+		} else if (files != null) {
+			for (KFile file : files) {
+				if (isGpxFile(file)) {
+					addToCollectionStyle(file.name(), loadGpxFile(file));
+				}
+			}
+		}
+	}
+
+	private void addToCollectionStyle(String fileName, GpxFile gpxFile) {
+		if (gpxFile != null && gpxFile.getError() == null) {
+			String metadataName = gpxFile.getMetadata().getName();
+			String baseName = fileName.substring(fileName.lastIndexOf('/') + 1).replaceAll("(?i)\\.gpx(\\.gz)?$", "");
+			collectionStyle.addFile(fileName, Algorithms.isEmpty(metadataName) ? baseName : metadataName, gpxFile);
+		}
+	}
+
+	private void writeCollectionFile(GpxFile gpxFile, String fileName) throws SQLException, IOException {
+		if (!qp.collectionStyle || gpxFile == null || gpxFile.getError() != null) {
+			writeFile(gpxFile, fileName);
+			return;
+		}
+		for (GpxFile trackFile : collectionStyle.applyStyle(fileName, gpxFile)) {
+			writeFile(trackFile, fileName);
+		}
+	}
+
+	private static boolean isGpxFile(KFile file) {
+		return file.name().endsWith(".gz") || file.name().endsWith(GPX_FILE_EXT);
+	}
+
+	private static GpxFile loadGpxFile(KFile file) throws IOException {
+		if (file.name().endsWith(".gz")) {
+			try (InputStream fis = new FileInputStream(file.absolutePath())) {
+				return GpxUtilities.INSTANCE.loadGpxFile(null, new GzipSource(Okio.source(fis)), null, false);
+			}
+		}
+		return GpxUtilities.INSTANCE.loadGpxFile(file, null, false);
 	}
 
 	private static void deleteOnExit(File file) {
@@ -666,6 +712,9 @@ public class OsmGpxWriteContext {
 		long ts = gpxFile.getModifiedTime() > 0 ? gpxFile.getModifiedTime() : System.currentTimeMillis();
 		file.timestamp = new Date(ts);
 		file.id = ts ^ xor;
+		while (qp.collectionStyle && !collectionIds.add(file.id)) {
+			file.id++;
+		}
 
 		writeTrack(file, gpxFile, analysis);
 	}
@@ -681,6 +730,7 @@ public class OsmGpxWriteContext {
 			if (file.isDirectory() || file.name().endsWith(GPX_FILE_EXT) || file.name().endsWith(".gpx.gz")) {
 				OsmGpxWriteContext.QueryParams qp = new OsmGpxWriteContext.QueryParams();
 				qp.osmFile = File.createTempFile(file.getFileNameWithoutExtension(), ".osm");
+				qp.collectionStyle = true;
 				OsmGpxWriteContext ctx = new OsmGpxWriteContext(qp);
 				File dir = new File(file.isDirectory() ? file.name() : file.parent().name());
 				File tmpFolder = new File(dir, String.valueOf(System.currentTimeMillis()));
@@ -772,6 +822,7 @@ public class OsmGpxWriteContext {
 		public static final int DETAILS_ELE_SPEED = 2;
 
 		public int details = DETAILS_ELE_SPEED;
+		public boolean collectionStyle;
 		public File osmFile;
 		public File obfFile;
 		public String tag;

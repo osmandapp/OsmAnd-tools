@@ -1805,6 +1805,7 @@ public class OsmAndMapsService {
 		OsmGpxWriteContext.QueryParams qp = new OsmGpxWriteContext.QueryParams();
 		qp.osmFile = tmpOsm;
 		qp.details = OsmGpxWriteContext.QueryParams.DETAILS_ELE_SPEED;
+		qp.collectionStyle = true;
 		OsmGpxWriteContext writeCtx = new OsmGpxWriteContext(qp);
 		File targetObf = new File(tmpFolder.getParentFile(), fileName + IndexConstants.BINARY_MAP_INDEX_EXT);
 		writeCtx.writeObf(files, null, tmpFolder, fileName, targetObf);
