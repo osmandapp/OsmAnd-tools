@@ -13,6 +13,7 @@ import org.xmlpull.v1.XmlPullParser;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -386,6 +387,65 @@ public class MapRenderingTypesEncoder extends MapRenderingTypes {
 		Map<String, String> rtags = applyTagTransformsAndCombines(tags, entity, appType);
 		rtags = transformIntegrityTags(tags, rtags, entity);
 		return postTransform(rtags);
+	}
+
+	/**
+	 * Splits the tags of a route relation with several modes or networks (route=bicycle;foot network=rcn;rwn) into the
+	 * tags of one relation per mode. The order of the values has no meaning: relationGroupSort says which networks belong
+	 * to a mode and which of them goes first. A mode without its own network gets the networks that belong to no mode.
+	 *
+	 * @return tags by relation group (route_hiking), or the same tags by "" if there is nothing to split
+	 */
+	public Map<String, Map<String, String>> splitRouteModes(Map<String, String> tags) {
+		String route = tags.get("route");
+		String network = tags.get("network");
+		if (route == null || (route.indexOf(';') == -1 && (network == null || network.indexOf(';') == -1))) {
+			return Collections.singletonMap("", tags);
+		}
+		Set<String> networks = splitValues(network);
+		Set<String> otherNetworks = new LinkedHashSet<>(networks);
+		List<Map<String, String>> modesWithoutNetwork = new ArrayList<>();
+		Map<String, Map<String, String>> modes = new TreeMap<>();
+		for (String mode : splitValues(route)) {
+			String type = transformTags(Map.of("type", "route", "route", mode), EntityType.RELATION,
+					EntityConvertApplyType.MAP).get("route"); // foot -> hiking
+			if (modes.containsKey("route_" + type) && !mode.equals(type)) {
+				continue; // hiking;foot is one hiking route
+			}
+			Map<String, String> modeTags = new LinkedHashMap<>(tags);
+			modeTags.put("route", mode);
+			modes.put("route_" + type, modeTags);
+			MapRulType rule = getRuleType("route", type, EntityConvertApplyType.MAP);
+			List<String> sortedNetworks = rule == null || rule.relationSortTags == null ? Collections.emptyList()
+					: rule.relationSortTags.getOrDefault("network", Collections.emptyList());
+			otherNetworks.removeAll(sortedNetworks);
+			String modeNetwork = sortedNetworks.stream().filter(networks::contains).findFirst().orElse(null);
+			if (modeNetwork != null) {
+				modeTags.put("network", modeNetwork);
+			} else {
+				modesWithoutNetwork.add(modeTags);
+			}
+		}
+		if (modes.size() > 1 || otherNetworks.size() < networks.size()) {
+			for (Map<String, String> modeTags : modesWithoutNetwork) {
+				if (otherNetworks.isEmpty()) {
+					modeTags.remove("network");
+				} else {
+					modeTags.put("network", String.join(";", otherNetworks));
+				}
+			}
+		}
+		return modes.isEmpty() ? Collections.singletonMap("", tags) : modes;
+	}
+
+	private static Set<String> splitValues(String values) {
+		Set<String> res = new LinkedHashSet<>();
+		for (String value : values == null ? new String[0] : values.split(";")) {
+			if (!value.isBlank()) {
+				res.add(value.strip());
+			}
+		}
+		return res;
 	}
 
 	private Map<String, String> applyTagTransformsAndCombines(Map<String, String> tags, EntityType entity,
