@@ -330,6 +330,8 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 		            centers.add(l);
 				}
 			} else if (OsmMapUtils.isSuperRoute(tags)) {
+				Set<Long> visited = new HashSet<>();
+				visited.add(relation.getId());
 				for (RelationMember members : relation.getMembers()) {
 					if (members.getEntityId().getType() == EntityType.RELATION) {
 						if (memberIds.length() > 0) {
@@ -337,9 +339,7 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 						}
 						memberIds.append("O" + members.getEntityId().getId()); // OSM route_id start from symbol "O"
 						if (centers.get(0) == null) {
-							Relation memberRel = (Relation) members.getEntity();
-							ctx.loadEntityRelation(memberRel);
-							centers = Collections.singletonList(OsmMapUtils.getCenter(memberRel, true));
+							centers = Collections.singletonList(findMemberCenter((Relation) members.getEntity(), ctx, visited));
 						}
 					}
 				}
@@ -349,6 +349,23 @@ public class IndexPoiCreator extends AbstractIndexPartCreator {
 			latLonBbox = way.getLatLonBBox();
 		}
 		return centers;
+	}
+
+	private LatLon findMemberCenter(Relation relation, OsmDbAccessorContext ctx, Set<Long> visited) throws SQLException {
+		if (relation == null || !visited.add(relation.getId())) {
+			return null;
+		}
+		ctx.loadEntityRelation(relation);
+		LatLon center = OsmMapUtils.getCenter(relation, true);
+		for (RelationMember member : relation.getMembers()) {
+			if (center != null) {
+				break;
+			}
+			if (member.getEntity() instanceof Relation nested) {
+				center = findMemberCenter(nested, ctx, visited);
+			}
+		}
+		return center;
 	}
 
 	public void iterateRelation(Relation e, OsmDbAccessorContext ctx) throws SQLException {
