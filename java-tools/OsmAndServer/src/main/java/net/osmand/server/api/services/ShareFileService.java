@@ -253,7 +253,13 @@ public class ShareFileService {
 	}
 
 	@Transactional
-	public boolean updateRequests(Map<Integer, String> accessMap) {
+	public boolean updateRequests(ShareFileRepository.ShareFile shareFile, Map<Integer, String> accessMap) {
+		for (Integer id : accessMap.keySet()) {
+			ShareFileRepository.ShareFilesAccess access = shareFileRepository.findShareFilesAccessById(id);
+			if (access != null && access.file.id != shareFile.id) {
+				return false;
+			}
+		}
 		for (Map.Entry<Integer, String> entry : accessMap.entrySet()) {
 			Integer id = entry.getKey();
 			String accessType = entry.getValue();
@@ -278,8 +284,14 @@ public class ShareFileService {
 	}
 
 
+	private List<ShareFileRepository.ShareFilesAccess> findReadableAccessList(int userid) {
+		return shareFileRepository.findShareFilesAccessListByUserId(userid).stream()
+				.filter(access -> access.file.publicAccess || PermissionType.READ.name().equals(access.access))
+				.toList();
+	}
+
 	public UserdataController.UserFilesResults getSharedWithMe(int userid, String type) {
-		List<ShareFileRepository.ShareFilesAccess> list = shareFileRepository.findShareFilesAccessListByUserId(userid);
+		List<ShareFileRepository.ShareFilesAccess> list = findReadableAccessList(userid);
 		List<CloudUserFilesRepository.UserFileNoData> allFiles = new ArrayList<>();
 		for (ShareFileRepository.ShareFilesAccess access : list) {
 			ShareFileRepository.ShareFile file = access.file;
@@ -297,7 +309,7 @@ public class ShareFileService {
 
 	public List<CloudUserFilesRepository.UserFile> getOriginalSharedWithMeFiles(CloudUserDevicesRepository.CloudUserDevice dev, String type) {
 		List<CloudUserFilesRepository.UserFile> files = new ArrayList<>();
-		List<ShareFileRepository.ShareFilesAccess> list = shareFileRepository.findShareFilesAccessListByUserId(dev.userid);
+		List<ShareFileRepository.ShareFilesAccess> list = findReadableAccessList(dev.userid);
 		for (ShareFileRepository.ShareFilesAccess access : list) {
 			ShareFileRepository.ShareFile file = access.file;
 			CloudUserFilesRepository.UserFile originalFile = getUserFile(file);
@@ -310,7 +322,7 @@ public class ShareFileService {
 	}
 
 	public CloudUserFilesRepository.UserFile getSharedWithMeFile(String filepath, String type, CloudUserDevicesRepository.CloudUserDevice dev) {
-		List<ShareFileRepository.ShareFilesAccess> list = shareFileRepository.findShareFilesAccessListByUserId(dev.userid);
+		List<ShareFileRepository.ShareFilesAccess> list = findReadableAccessList(dev.userid);
 		for (ShareFileRepository.ShareFilesAccess access : list) {
 			ShareFileRepository.ShareFile file = access.file;
 			if (file.filepath.equals(filepath) && file.type.equals(type)) {
@@ -333,7 +345,7 @@ public class ShareFileService {
 	}
 
 	public ResponseEntity<String> saveSharedFile(String name, String type, String newName, CloudUserDevicesRepository.CloudUserDevice dev) throws IOException {
-		List<ShareFileRepository.ShareFilesAccess> list = shareFileRepository.findShareFilesAccessListByUserId(dev.userid);
+		List<ShareFileRepository.ShareFilesAccess> list = findReadableAccessList(dev.userid);
 		for (ShareFileRepository.ShareFilesAccess access : list) {
 			ShareFileRepository.ShareFile file = access.file;
 			if (file.filepath.equals(name) && file.type.equals(type)) {
