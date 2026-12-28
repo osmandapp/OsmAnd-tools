@@ -368,7 +368,7 @@ public class UserdataController {
 		if (dev == null) {
 			return userdataService.tokenNotValidError();
 		}
-		userdataService.deleteFile(name, type, deviceId, clienttime, dev);
+		userdataService.deleteFile(userdataService.sanitizeDecode(name), type, deviceId, clienttime, dev);
 		return userdataService.ok();
 	}
 
