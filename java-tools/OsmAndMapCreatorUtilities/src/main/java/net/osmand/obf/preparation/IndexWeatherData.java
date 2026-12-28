@@ -38,7 +38,6 @@ public class IndexWeatherData {
 	// 1440, 721 - -180.125, 90.125 - 179.8750000, -90.1250000
 	public static final int REF_WIDTH = 1440;
 	public static final int REF_HEIGHT = 721;
-	private static final String ECWMF_WEATHER_TYPE = "ecmwf";
 
 	private static final String TIFF_PLUGIN = "com_sun_media_imageio_plugins_tiff_image_1.0";
 	private static final String TIFF_FIELD  = "TIFFField";
@@ -47,16 +46,11 @@ public class IndexWeatherData {
 	public static class WeatherTiff {
 		
 		// it could vary base on files
-		// gfs
-		public double ORIGIN_LON = -180.125;
-		public double ORIGIN_LAT = 90.125;
+		// gfs, ecmwf
+		public double ORIGIN_LON = -180;
+		public double ORIGIN_LAT = 90;
 		public double PX_SIZE_LON = 0.25;
 		public double PX_SIZE_LAT = -0.25;
-		// ecmwf
-		public double ECMWF_ORIGIN_LON = -180.1999;
-		public double ECMWF_ORIGIN_LAT = 90.2000;
-		public double ECMWF_PX_SIZE_LON = 0.28;
-		public double ECMWF_PX_SIZE_LAT = -0.28;
 
 		public final File file;
 		private DataBufferFloat data;
@@ -240,16 +234,9 @@ public class IndexWeatherData {
 			}
 		}
 		
-		public double getValue(int band, double lat, double lon, String weatherType) {
-			double y;
-			double x;
-			if (weatherType.equals(ECWMF_WEATHER_TYPE)) {
-				y = (lat - ECMWF_ORIGIN_LAT) / ECMWF_PX_SIZE_LAT;
-				x = (lon - ECMWF_ORIGIN_LON) / ECMWF_PX_SIZE_LON;
-			} else {
-				y = (lat - ORIGIN_LAT) / PX_SIZE_LAT;
-				x = (lon - ORIGIN_LON) / PX_SIZE_LON;
-			}
+		public double getValue(int band, double lat, double lon) {
+			double y = (lat - ORIGIN_LAT) / PX_SIZE_LAT;
+			double x = (lon - ORIGIN_LON) / PX_SIZE_LON;
 			if (y < 0 || y > height || x < 0 || x > width) {
 				return INEXISTENT_VALUE;
 			}
@@ -376,11 +363,11 @@ public class IndexWeatherData {
 			Integer iPrec  = bandIndexByCode(codes, WeatherParam.PRECIP.code);
 
 			wth[0][i] = vl;
-			wth[1][i] = iTemp  != null ? td.getValue(iTemp,  lat, lon, ECWMF_WEATHER_TYPE) : INEXISTENT_VALUE;
-			wth[2][i] = iPrec  != null ? td.getValue(iPrec,  lat, lon, ECWMF_WEATHER_TYPE) : INEXISTENT_VALUE;
-			wth[3][i] = iWind  != null ? td.getValue(iWind,  lat, lon, ECWMF_WEATHER_TYPE) : INEXISTENT_VALUE;
-			wth[4][i] = iPres  != null ? td.getValue(iPres,  lat, lon, ECWMF_WEATHER_TYPE) : INEXISTENT_VALUE;
-			wth[5][i] = iCloud != null ? td.getValue(iCloud, lat, lon, ECWMF_WEATHER_TYPE) : INEXISTENT_VALUE;
+			wth[1][i] = iTemp  != null ? td.getValue(iTemp,  lat, lon) : INEXISTENT_VALUE;
+			wth[2][i] = iPrec  != null ? td.getValue(iPrec,  lat, lon) : INEXISTENT_VALUE;
+			wth[3][i] = iWind  != null ? td.getValue(iWind,  lat, lon) : INEXISTENT_VALUE;
+			wth[4][i] = iPres  != null ? td.getValue(iPres,  lat, lon) : INEXISTENT_VALUE;
+			wth[5][i] = iCloud != null ? td.getValue(iCloud, lat, lon) : INEXISTENT_VALUE;
 		}
 
 		System.out.println("TIME    :      " + format("%3.0f:00", wth[0]));
