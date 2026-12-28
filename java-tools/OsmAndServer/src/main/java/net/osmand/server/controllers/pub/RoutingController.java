@@ -54,6 +54,7 @@ import net.osmand.router.sea.SeaObstacles;
 import net.osmand.server.api.services.OsmAndMapsService;
 import net.osmand.server.api.services.OsmAndMapsService.BinaryMapIndexReaderReference;
 import net.osmand.server.api.services.OsmAndMapsService.RoutingServerConfigEntry;
+import net.osmand.server.api.services.RouteCurvature;
 import net.osmand.server.api.services.RoutingService;
 import net.osmand.server.controllers.pub.GeojsonClasses.Feature;
 import net.osmand.server.controllers.pub.GeojsonClasses.FeatureCollection;
@@ -298,6 +299,13 @@ public class RoutingController {
 		}
 	}
 
+	@RequestMapping(path = "/curvy-roads", produces = {MediaType.APPLICATION_JSON_VALUE})
+	public ResponseEntity<String> curvyRoads(@RequestParam double north, @RequestParam double south,
+			@RequestParam double west, @RequestParam double east, @RequestParam int zoom)
+			throws IOException, InterruptedException {
+		return ResponseEntity.ok(gson.toJson(osmAndMapsService.curvyRoads(north, south, west, east, zoom)));
+	}
+
 	@RequestMapping(path = "/route", produces = {MediaType.APPLICATION_JSON_VALUE})
 	public ResponseEntity<String> routing(HttpSession session,
 			@RequestParam String[] points, @RequestParam(defaultValue = "car") String routeMode,
@@ -363,6 +371,10 @@ public class RoutingController {
 				}
 				if (res != null) {
 					resListElevation = routingService.getElevationsBySegments(resListElevation, features, res);
+					RouteCurvature curvature = new RouteCurvature(res);
+					if (curvature.isKnown()) {
+						props.put("curvature", curvature);
+					}
 				}
 				if (!resListElevation.isEmpty()) {
 					routingService.interpolateEmptyElevationSegments(resListElevation);

@@ -21,6 +21,7 @@ import net.osmand.util.MapUtils;
 public class RoadCurvature {
 
 	public static final String TAG = "curvature";
+	public static final int CLASSES = 5;
 
 	private static final double SIMPLIFY_M = 2;
 	private static final double WINDOW_M = 500;
@@ -29,6 +30,8 @@ public class RoadCurvature {
 	private static final double[] RADIUS = { 30, 60, 100, 175 };
 	private static final double[] WEIGHT = { 2, 1.6, 1.3, 1 };
 	private static final double[] CLASS_FROM = { 0.10, 0.25, 0.45, 0.70 };
+	private static final double BEND_MIN_ANGLE = 30, HAIRPIN_MIN_ANGLE = 120;
+	private static final double HAIRPIN_RADIUS = 40, SHARP_RADIUS = 60;
 
 	private static final Set<String> HIGHWAYS = Set.of("trunk", "primary", "secondary", "tertiary", "unclassified");
 	private static final Set<String> UNPAVED = Set.of("unpaved", "gravel", "fine_gravel", "compacted", "ground",
@@ -49,6 +52,10 @@ public class RoadCurvature {
 		long end() {
 			return point(x[x.length - 1], y[y.length - 1]);
 		}
+	}
+
+	public static class Bends {
+		public int hairpin, sharp, smooth;
 	}
 
 	public static boolean accepts(Map<String, String> tags) {
@@ -171,6 +178,46 @@ public class RoadCurvature {
 		}
 	}
 
+	public static void countBends(int[] x, int[] y, Bends res) {
+		if (x.length < 3) {
+			return;
+		}
+		int[] v = simplify(x, y);
+		double[] radius = radiuses(x, y, v);
+		double angle = 0, min = STRAIGHT;
+		for (int i = 1; i < v.length; i++) {
+			double turn = i == v.length - 1 || radius[i] >= RADIUS[RADIUS.length - 1] ? 0 : turn(x, y, v[i - 1], v[i], v[i + 1]);
+			if (turn == 0 || turn * angle < 0) {
+				addBend(Math.abs(angle), min, res);
+				angle = 0;
+				min = STRAIGHT;
+			}
+			if (turn != 0) {
+				angle += turn;
+				min = Math.min(min, radius[i]);
+			}
+		}
+	}
+
+	private static void addBend(double angle, double radius, Bends res) {
+		if (angle < BEND_MIN_ANGLE) {
+			return;
+		}
+		if (angle >= HAIRPIN_MIN_ANGLE && radius < HAIRPIN_RADIUS) {
+			res.hairpin++;
+		} else if (radius < SHARP_RADIUS) {
+			res.sharp++;
+		} else {
+			res.smooth++;
+		}
+	}
+
+	private static double turn(int[] x, int[] y, int a, int b, int c) {
+		double t = Math.atan2((double) y[c] - y[b], (double) x[c] - x[b])
+				- Math.atan2((double) y[b] - y[a], (double) x[b] - x[a]);
+		return Math.toDegrees(t > Math.PI ? t - 2 * Math.PI : t < -Math.PI ? t + 2 * Math.PI : t);
+	}
+
 	private static double[] radiuses(int[] x, int[] y, int[] v) {
 		double[] res = new double[v.length];
 		Arrays.fill(res, STRAIGHT);
@@ -202,6 +249,10 @@ public class RoadCurvature {
 	}
 
 	private static int[] simplify(int[] x, int[] y) {
+		return simplify(x, y, SIMPLIFY_M);
+	}
+
+	public static int[] simplify(int[] x, int[] y, double meters) {
 		boolean[] keep = new boolean[x.length];
 		keep[0] = keep[x.length - 1] = true;
 		int count = 2;
@@ -210,7 +261,7 @@ public class RoadCurvature {
 		while (!stack.isEmpty()) {
 			int[] q = stack.pop();
 			int far = -1;
-			double max = SIMPLIFY_M;
+			double max = meters;
 			for (int i = q[0] + 1; i < q[1]; i++) {
 				double dist = distToSegment(x[i], y[i], x[q[0]], y[q[0]], x[q[1]], y[q[1]]);
 				if (dist > max) {
