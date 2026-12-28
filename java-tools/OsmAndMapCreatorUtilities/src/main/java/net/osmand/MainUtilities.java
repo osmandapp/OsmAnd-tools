@@ -388,6 +388,12 @@ public class MainUtilities {
 			} else if (s.startsWith("--ignore-propagate")) {
 				settings.ignorePropagate = true;
 				it.remove();
+			} else if (s.equals("--skip-relation-label-points")) {
+				settings.skipRelationLabelPoints = true;
+				it.remove();
+			} else if (s.equals("--relation-label-points")) {
+				settings.skipRelationLabelPoints = false;
+				it.remove();
 			}
 		}
 	}

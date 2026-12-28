@@ -32,7 +32,6 @@ import net.osmand.util.MapUtils;
 public class RelationLabelPointTest {
 
 	private static File dir;
-	private static File renderingTypesFile;
 	private static BinaryMapIndexReader reader;
 
 	// A: relation Foo with a same-name locality node inside - only the node stays
@@ -168,12 +167,7 @@ public class RelationLabelPointTest {
 			</osm>
 			""";
 
-	@BeforeClass
-	public static void generateObf() throws Exception {
-		dir = Files.createTempDirectory("relation-label").toFile();
-		File source = new File(dir, "RelationLabel.osm");
-		Files.writeString(source.toPath(), FIXTURE, StandardCharsets.UTF_8);
-
+	private static File writeRenderingTypes(File targetDir) throws Exception {
 		// the default rendering types with relationLabel="true" on place=locality
 		String renderingTypes;
 		try (InputStream is = RelationLabelPointTest.class.getResourceAsStream("/net/osmand/osm/rendering_types.xml")) {
@@ -187,8 +181,17 @@ public class RelationLabelPointTest {
 						"<type tag=\"place\" value=\"locality\" minzoom=\"10\" order=\"1\"/>", patched);
 		assertTrue("place=locality with relationLabel is not in the default rendering types",
 				withFlag.contains(patched));
-		renderingTypesFile = new File(dir, "rendering_types.xml");
+		File renderingTypesFile = new File(targetDir, "rendering_types.xml");
 		Files.writeString(renderingTypesFile.toPath(), withFlag, StandardCharsets.UTF_8);
+		return renderingTypesFile;
+	}
+
+	@BeforeClass
+	public static void generateObf() throws Exception {
+		dir = Files.createTempDirectory("relation-label").toFile();
+		File source = new File(dir, "RelationLabel.osm");
+		Files.writeString(source.toPath(), FIXTURE, StandardCharsets.UTF_8);
+		File renderingTypesFile = writeRenderingTypes(dir);
 
 		IndexCreatorSettings settings = new IndexCreatorSettings();
 		settings.indexMap = true;
@@ -277,6 +280,7 @@ public class RelationLabelPointTest {
 		assertTrue(liveDir.mkdirs());
 		File source = new File(liveDir, "RelationLabelLive.osm");
 		Files.writeString(source.toPath(), FIXTURE, StandardCharsets.UTF_8);
+		File renderingTypesFile = writeRenderingTypes(liveDir);
 
 		IndexCreatorSettings settings = new IndexCreatorSettings();
 		settings.indexMap = true;

@@ -190,7 +190,7 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                     EntityConvertApplyType.MAP);
             if (!settings.keepOnlyRouteRelationObjects && settings.indexMultipolygon) {
                 indexMultiPolygon(relation, tags, ctx, icc);
-                if (hasRelationLabelTypes && !settings.skipRelationLabelPoints && !settings.keepOnlySeaObjects) {
+                if (hasRelationLabelTypes && !settings.keepOnlySeaObjects) {
                     createLabelNodeForBoundary(relation, tags, ctx, icc);
                 }
             }
@@ -823,6 +823,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
 
     private void createLabelNodeForBoundary(Relation e, Map<String, String> tags, OsmDbAccessorContext ctx,
                                             IndexCreationContext icc) throws SQLException {
+        if (settings.skipRelationLabelPoints) {
+            return;
+        }
         boolean polygon = OsmMapUtils.isMultipolygon(tags) && tags.get(OSMTagKey.ADMIN_LEVEL.getValue()) == null;
         if (polygon || !renderingTypes.isRelationLabel(tags)) {
             return;
