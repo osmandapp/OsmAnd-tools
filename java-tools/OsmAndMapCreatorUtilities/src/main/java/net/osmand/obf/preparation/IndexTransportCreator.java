@@ -42,6 +42,7 @@ import net.osmand.osm.MapRenderingTypesEncoder;
 import net.osmand.binary.ObfConstants;
 import net.osmand.osm.edit.Entity;
 import net.osmand.osm.edit.Entity.EntityId;
+import net.osmand.osm.edit.Entity.EntityType;
 import net.osmand.osm.edit.EntityParser;
 import net.osmand.osm.edit.Node;
 import net.osmand.osm.edit.OSMSettings.OSMTagKey;
@@ -64,6 +65,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 
 	private static final Log log = LogFactory.getLog(IndexTransportCreator.class);
 
+	private static final String FERRY = "ferry";
 	private static final int DISTANCE_THRESHOLD = 50;
 	public static final int MISSING_STOP_DISTANCE_THRESHOLD = 30;
 	public static final String MISSING_STOP_NAME = TransportStop.MISSING_STOP_NAME;
@@ -75,6 +77,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 	private PreparedStatement transRouteGeometryStat;
 	private RTree transportStopsTree;
 	private Map<Long, Relation> masterRoutes = new HashMap<Long, Relation>();
+	private final Set<Long> ferryWaysInRelations = new HashSet<>();
 	private Connection gtfsConnection;
 
 	private static final long TEST_ROUTE_ID_MISSING_STOPS = 192037l;
@@ -109,7 +112,7 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 
 		acceptedRoutes.add("tram"); //$NON-NLS-1$
 
-		acceptedRoutes.add("ferry"); //$NON-NLS-1$
+		acceptedRoutes.add(FERRY);
 	}
 	
 	public static boolean acceptedPublicTransportRoute(String rt) {
@@ -268,6 +271,14 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 				}
 			}
 		}
+		if (FERRY.equals(e.getTag(OSMTagKey.ROUTE))) {
+			ctx.loadEntityRelation(e);
+			for (RelationMember member : e.getMembers()) {
+				if (member.getEntityId().getType() == EntityType.WAY) {
+					ferryWaysInRelations.add(member.getEntityId().getId());
+				}
+			}
+		}
 		if ("stop_area".equals(e.getTag(OSMTagKey.PUBLIC_TRANSPORT))) {
 			// save stop area relation members for future processing
 			ctx.loadEntityRelation(e);
@@ -313,7 +324,47 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 			for(TransportRoute route : troutes) {
 				insertTransportIntoIndex(route);
 			}
+		} else if (e instanceof Way way && FERRY.equals(e.getTag(OSMTagKey.ROUTE))
+				&& !ferryWaysInRelations.contains(e.getId())) {
+			indexFerryWay(way);
 		}
+	}
+
+	private void indexFerryWay(Way way) throws SQLException {
+		List<TransportStop> stops = new ArrayList<>();
+		for (Node n : way.getNodes()) {
+			if (n != null && "ferry_terminal".equals(n.getTag(OSMTagKey.AMENITY))) {
+				stops.add(EntityParser.parseTransportStop(n));
+			}
+		}
+		if (stops.size() < 2) {
+			return;
+		}
+		insertFerryRoute(way, stops, 0);
+		Collections.reverse(stops);
+		insertFerryRoute(way, stops, 1);
+	}
+
+	private void insertFerryRoute(Way way, List<TransportStop> stops, int direction) throws SQLException {
+		TransportRoute route = new TransportRoute();
+		EntityParser.parseMapObject(route, way, way.getTags());
+		route.setId((way.getId() << 1) + direction);
+		route.setType(FERRY);
+		String ref = way.getTag(OSMTagKey.REF);
+		if (ref == null) {
+			ref = Algorithms.isEmpty(route.getName()) ? "Ferry" : route.getName();
+		}
+		route.setRef(ref);
+		String from = stops.get(0).getName();
+		String to = stops.get(stops.size() - 1).getName();
+		if (Algorithms.isEmpty(route.getName()) && !Algorithms.isEmpty(from) && !Algorithms.isEmpty(to)) {
+			route.setName(from + " - " + to);
+		}
+		route.setOperator(way.getTag(OSMTagKey.OPERATOR));
+		route.addWay(way);
+		route.getForwardStops().addAll(stops);
+		transportRouteTagValues.registerTagValues(route.getId(), way.getTags());
+		insertTransportIntoIndex(route);
 	}
 
 	public void createDatabaseStructure(Connection conn, DBDialect dialect, String rtreeStopsFileName) throws SQLException, IOException {
