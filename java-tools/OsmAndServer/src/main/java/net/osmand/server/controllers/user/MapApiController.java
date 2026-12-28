@@ -402,6 +402,7 @@ public class MapApiController {
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, true, types);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, true);
 		Map<String, Set<String>> sharedFilesMap = shareFileService.getFilesByOwner(dev.userid);
+		List<ShareFileRepository.PendingRequests> pendingRequests = shareFileService.getPendingRequestsByOwner(dev.userid);
 
 		res.uniqueFiles.forEach(nd -> {
 			String ext = nd.name.substring(nd.name.lastIndexOf('.'));
@@ -429,6 +430,9 @@ public class MapApiController {
 			if (isGPZTrack || isFavorite) {
 				boolean isSharedFile = webUserdataService.isShared(nd, sharedFilesMap);
 				nd.details.add(SHARE, gson.toJsonTree(isSharedFile));
+				if (isSharedFile) {
+					webUserdataService.addPendingRequests(nd, pendingRequests);
+				}
 			}
 		});
 

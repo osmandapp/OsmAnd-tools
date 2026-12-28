@@ -9,6 +9,7 @@ import com.google.gson.JsonObject;
 import jakarta.annotation.Nullable;
 import jakarta.servlet.http.HttpSession;
 import jakarta.transaction.Transactional;
+import net.osmand.server.api.repo.ShareFileRepository;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
 import net.osmand.server.controllers.pub.UserSessionResources;
@@ -77,6 +78,7 @@ public class WebUserdataService {
 	public static final String ANALYSIS = "analysis";
 	public static final String ANALYSIS_ADDITIONAL = "analysisAdditional";
 	public static final String SHARE = "share";
+	public static final String SHARE_PENDING = "sharePending";
 	private static final String AUTHOR = "author";
 	private static final String HAS_ADVANCED_ROUTE = "hasAdvancedRoute";
 
@@ -263,6 +265,7 @@ public class WebUserdataService {
 	public ResponseEntity<String> refreshListFiles(List<UserFileUpdate> files,
 	                                               CloudUserDevicesRepository.CloudUserDevice dev) {
 		Map<String, Set<String>> sharedFilesMap = shareFileService.getFilesByOwner(dev.userid);
+		List<ShareFileRepository.PendingRequests> pendingRequests = shareFileService.getPendingRequestsByOwner(dev.userid);
 		List<CloudUserFilesRepository.UserFileNoData> result = new ArrayList<>();
 		for (UserFileUpdate file : files) {
 			if (skipByTimeOrError(file)) {
@@ -305,6 +308,7 @@ public class WebUserdataService {
 					JsonObject newDetails = preparedDetails(gpxFile, analysis, isTrack, isSharedFile);
 					saveDetails(newDetails, ANALYSIS, uf, points);
 					nd.details = detailsForResponse(uf.details);
+					addPendingRequests(nd, pendingRequests);
 					result.add(nd);
 				} catch (IOException e) {
 					logAndSaveError(FileError.INPUT_STREAM.id + " " + e.getMessage(), uf, nd, result);
@@ -499,6 +503,16 @@ public class WebUserdataService {
 	public boolean isShared(CloudUserFilesRepository.UserFileNoData file, Map<String, Set<String>> sharedFilesMap) {
 		Set<String> types = sharedFilesMap.get(file.name);
 		return types != null && types.contains(file.type);
+	}
+
+	public void addPendingRequests(CloudUserFilesRepository.UserFileNoData file,
+	                               List<ShareFileRepository.PendingRequests> pendingRequests) {
+		for (ShareFileRepository.PendingRequests requests : pendingRequests) {
+			if (requests.getFilepath().equals(file.name) && requests.getType().equals(file.type)) {
+				file.details.addProperty(SHARE_PENDING, requests.getCount());
+				return;
+			}
+		}
 	}
 
 	public void addDeviceInformation(CloudUserFilesRepository.UserFileNoData file, Map<Integer, String> devices) {

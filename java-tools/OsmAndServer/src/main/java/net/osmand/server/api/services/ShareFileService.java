@@ -118,6 +118,10 @@ public class ShareFileService {
 				));
 	}
 
+	public List<ShareFileRepository.PendingRequests> getPendingRequestsByOwner(int ownerid) {
+		return shareFileRepository.countPendingRequestsByOwner(ownerid);
+	}
+
 	public ShareFileRepository.ShareFile getFileById(long id) {
 		return shareFileRepository.findById(id).orElse(null);
 	}

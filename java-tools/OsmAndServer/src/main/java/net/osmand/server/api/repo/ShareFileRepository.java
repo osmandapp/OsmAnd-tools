@@ -42,6 +42,18 @@ public interface ShareFileRepository extends JpaRepository<ShareFileRepository.S
 	@Query("SELECT a FROM ShareFilesAccess a WHERE a.user.id = :userId")
 	List<ShareFilesAccess> findShareFilesAccessListByUserId(int userId);
 
+	@Query("SELECT f.filepath AS filepath, f.type AS type, COUNT(a) AS count FROM ShareFilesAccess a JOIN a.file f"
+			+ " WHERE f.ownerid = :ownerid AND f.publicAccess = false AND a.access = 'PENDING' GROUP BY f.filepath, f.type")
+	List<PendingRequests> countPendingRequestsByOwner(@Param("ownerid") int ownerid);
+
+	interface PendingRequests {
+		String getFilepath();
+
+		String getType();
+
+		long getCount();
+	}
+
 	@Transactional
 	@Modifying
 	@Query("DELETE FROM ShareFilesAccess a WHERE a.file.id = :id AND a.user.id = :userId")
