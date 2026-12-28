@@ -232,7 +232,7 @@ public class ShareFileController {
 		if (shareFile.ownerid != dev.userid) {
 			return ResponseEntity.badRequest().body("You are not the owner of this file");
 		}
-		boolean success = shareFileService.updateRequests(requests);
+		boolean success = shareFileService.updateRequests(shareFile, requests);
 		if (!success) {
 			return ResponseEntity.badRequest().body("Error updating requests");
 		}
