@@ -9,8 +9,13 @@ import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
+import net.osmand.osm.MapRoutingTypes;
+import net.osmand.osm.MapRoutingTypes.MapRouteType;
+import net.osmand.osm.edit.Node;
+import net.osmand.osm.edit.Way;
 import net.osmand.util.MapUtils;
 
 /**
@@ -38,11 +43,13 @@ public class RoadCurvature {
 			"dirt", "earth", "grass", "sand", "mud", "pebblestone");
 
 	private final Map<Long, Road> roads = new LinkedHashMap<>();
+	private final Map<Long, Long> copies = new HashMap<>();
 
 	private static class Road {
 		String key;
 		int[] x, y;
 		int curvature;
+		MapRouteType type;
 		boolean used;
 
 		long start() {
@@ -58,29 +65,35 @@ public class RoadCurvature {
 		public int hairpin, sharp, smooth;
 	}
 
-	public static boolean accepts(Map<String, String> tags) {
-		return HIGHWAYS.contains(tags.getOrDefault("highway", "")) && !tags.containsKey("junction")
-				&& !UNPAVED.contains(tags.getOrDefault("surface", ""));
-	}
-
-	public void addRoad(long id, Map<String, String> tags, int[] x, int[] y) {
-		if (x.length < 2 || !accepts(tags)) {
+	public void addRoad(Way way) {
+		Map<String, String> tags = way.getTags();
+		if (!HIGHWAYS.contains(tags.getOrDefault("highway", "")) || tags.containsKey("junction")
+				|| UNPAVED.contains(tags.getOrDefault("surface", ""))) {
+			return;
+		}
+		List<Node> nodes = new ArrayList<>(way.getNodes());
+		nodes.removeIf(Objects::isNull);
+		if (nodes.size() < 2) {
 			return;
 		}
 		Road r = new Road();
-		r.x = x;
-		r.y = y;
+		r.x = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberX(n.getLongitude())).toArray();
+		r.y = nodes.stream().mapToInt(n -> MapUtils.get31TileNumberY(n.getLatitude())).toArray();
 		String ref = tags.get("ref"), name = tags.get("name");
 		r.key = ref != null ? "ref " + ref : name != null ? "name " + name : "highway " + tags.get("highway");
-		roads.put(id, r);
+		roads.put(way.getId(), r);
 	}
 
-	public int getCurvature(long id) {
-		Road r = roads.get(id);
-		return r == null ? -1 : r.curvature;
+	public void addCopy(long id, long sourceId) {
+		copies.put(id, sourceId);
 	}
 
-	public void calculate() {
+	public MapRouteType getType(long id) {
+		Road r = roads.get(copies.getOrDefault(id, id));
+		return r == null ? null : r.type;
+	}
+
+	public void calculate(MapRoutingTypes routeTypes) {
 		Collection<Road> all = roads.values();
 		Map<Long, List<Road>> ends = new HashMap<>();
 		for (Road r : all) {
@@ -112,6 +125,9 @@ public class RoadCurvature {
 				}
 			}
 			classify(chain, forward);
+		}
+		for (Road r : all) {
+			r.type = routeTypes.registerRule(TAG, String.valueOf(r.curvature));
 		}
 	}
 

@@ -1,14 +1,20 @@
 package net.osmand.obf.preparation;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import org.junit.Test;
 
-import net.osmand.util.MapUtils;
+import net.osmand.osm.MapRenderingTypesEncoder;
+import net.osmand.osm.MapRoutingTypes;
+import net.osmand.osm.edit.Node;
+import net.osmand.osm.edit.Way;
 
 public class RoadCurvatureTest {
 
@@ -17,72 +23,79 @@ public class RoadCurvatureTest {
 
 	@Test
 	public void straightRoadIsZero() {
-		assertEquals(0, single(ROAD, line(100, i -> 0)));
+		assertEquals("0", single(ROAD, line(100, i -> 0)));
 	}
 
 	@Test
 	public void drawingJitterIsNotABend() {
-		assertEquals(0, single(ROAD, line(100, i -> i % 2)));
+		assertEquals("0", single(ROAD, line(100, i -> i % 2)));
 	}
 
 	@Test
 	public void wideBendsAreLessCurvyThanSerpentine() {
-		int wide = single(ROAD, line(200, i -> 40 * Math.sin(i / 10.0)));
-		int serpentine = single(ROAD, line(200, i -> 40 * Math.sin(i / 3.0)));
-		assertEquals(4, serpentine);
-		assertTrue("wide " + wide, wide < serpentine);
+		String wide = single(ROAD, line(200, i -> 40 * Math.sin(i / 10.0)));
+		assertEquals("4", single(ROAD, line(200, i -> 40 * Math.sin(i / 3.0))));
+		assertTrue("wide " + wide, wide.compareTo("4") < 0);
 	}
 
 	@Test
 	public void classDoesNotDependOnSplitAndDirectionOfWays() {
-		int[][] road = line(200, i -> 40 * Math.sin(i / 3.0));
-		int[][] first = part(road, 0, 11), second = part(road, 10, 200);
-		for (int[] c : second) {
-			for (int i = 0, j = c.length - 1; i < j; i++, j--) {
-				int t = c[i];
-				c[i] = c[j];
-				c[j] = t;
-			}
-		}
+		List<Node> road = line(200, i -> 40 * Math.sin(i / 3.0));
+		List<Node> end = new ArrayList<>(road.subList(10, 200));
+		Collections.reverse(end);
+		RoadCurvature curvature = calculate(way(1, ROAD, road.subList(0, 11)), way(2, ROAD, end));
+		assertEquals("4", curvature.getType(1).getValue());
+		assertEquals("4", curvature.getType(2).getValue());
+	}
+
+	@Test
+	public void copyHasTheClassOfItsSource() {
 		RoadCurvature curvature = new RoadCurvature();
-		curvature.addRoad(1, ROAD, first[0], first[1]);
-		curvature.addRoad(2, ROAD, second[0], second[1]);
-		curvature.calculate();
-		assertEquals(4, curvature.getCurvature(1));
-		assertEquals(4, curvature.getCurvature(2));
+		curvature.addRoad(way(1, ROAD, line(200, i -> 40 * Math.sin(i / 3.0))));
+		curvature.addCopy(2, 1);
+		curvature.calculate(new MapRoutingTypes(new MapRenderingTypesEncoder("test")));
+		assertEquals("4", curvature.getType(2).getValue());
 	}
 
 	@Test
 	public void otherRoadsGetNoClass() {
-		int[][] line = line(100, i -> 0);
-		assertEquals(-1, single(Map.of("highway", "residential"), line));
-		assertEquals(-1, single(Map.of("highway", "motorway"), line));
-		assertEquals(-1, single(Map.of("highway", "tertiary", "surface", "gravel"), line));
-		assertEquals(-1, single(Map.of("highway", "tertiary", "junction", "roundabout"), line));
+		List<Node> line = line(100, i -> 0);
+		assertNull(single(Map.of("highway", "residential"), line));
+		assertNull(single(Map.of("highway", "motorway"), line));
+		assertNull(single(Map.of("highway", "tertiary", "surface", "gravel"), line));
+		assertNull(single(Map.of("highway", "tertiary", "junction", "roundabout"), line));
 	}
 
 	private interface Offset {
 		double meters(int i);
 	}
 
-	private int single(Map<String, String> tags, int[][] line) {
-		RoadCurvature curvature = new RoadCurvature();
-		curvature.addRoad(1, tags, line[0], line[1]);
-		curvature.calculate();
-		return curvature.getCurvature(1);
+	private String single(Map<String, String> tags, List<Node> line) {
+		RoadCurvature curvature = calculate(way(1, tags, line));
+		return curvature.getType(1) == null ? null : curvature.getType(1).getValue();
 	}
 
-	private int[][] line(int points, Offset offset) {
+	private RoadCurvature calculate(Way... ways) {
+		RoadCurvature curvature = new RoadCurvature();
+		for (Way w : ways) {
+			curvature.addRoad(w);
+		}
+		curvature.calculate(new MapRoutingTypes(new MapRenderingTypesEncoder("test")));
+		return curvature;
+	}
+
+	private Way way(long id, Map<String, String> tags, List<Node> nodes) {
+		Way way = new Way(id, nodes);
+		tags.forEach(way::putTag);
+		return way;
+	}
+
+	private List<Node> line(int points, Offset offset) {
 		double latMeter = 1 / 111320.0, lonMeter = latMeter / Math.cos(Math.toRadians(LAT));
-		int[][] res = new int[2][points];
+		List<Node> res = new ArrayList<>();
 		for (int i = 0; i < points; i++) {
-			res[0][i] = MapUtils.get31TileNumberX(LON + 10 * i * lonMeter);
-			res[1][i] = MapUtils.get31TileNumberY(LAT + offset.meters(i) * latMeter);
+			res.add(new Node(LAT + offset.meters(i) * latMeter, LON + 10 * i * lonMeter, i + 1));
 		}
 		return res;
-	}
-
-	private int[][] part(int[][] line, int from, int to) {
-		return new int[][] { Arrays.copyOfRange(line[0], from, to), Arrays.copyOfRange(line[1], from, to) };
 	}
 }
