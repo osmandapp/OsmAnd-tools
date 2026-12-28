@@ -320,37 +320,6 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 		return tags;
 	}
 
-	public void indexCurvature(Way e) {
-		if (!RoadCurvature.accepts(e.getTags())) {
-			return;
-		}
-		List<Node> nodes = new ArrayList<>();
-		for (Node n : e.getNodes()) {
-			if (n != null) {
-				nodes.add(n);
-			}
-		}
-		int[] x = new int[nodes.size()], y = new int[nodes.size()];
-		for (int i = 0; i < x.length; i++) {
-			x[i] = MapUtils.get31TileNumberX(nodes.get(i).getLongitude());
-			y[i] = MapUtils.get31TileNumberY(nodes.get(i).getLatitude());
-		}
-		roadCurvature.addRoad(e.getId(), e.getTags(), x, y);
-	}
-
-	public void calculateCurvature() {
-		roadCurvature.calculate();
-	}
-
-	private Map<String, String> addCurvatureTag(Way e, Map<String, String> tags) {
-		int curvature = roadCurvature.getCurvature(e.getId());
-		if (curvature >= 0) {
-			tags = new LinkedHashMap<String, String>(tags);
-			tags.put(RoadCurvature.TAG, String.valueOf(curvature));
-		}
-		return tags;
-	}
-
 	private static boolean hasOwnMotorAccess(Map<String, String> tags) {
 		for (String[] keys : TRAFFIC_ZONE_ACCESS_KEYS) {
 			if (tags.containsKey(keys[0]) || tags.containsKey(keys[0] + ":conditional")) {
@@ -372,12 +341,12 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 			}
 			Map<String, String> tags = e.getTags();
 			tags = addTrafficZoneTags(e, tags);
-			tags = addCurvatureTag(e, tags);
 			tags = tagsTransformer.addPropogatedTags(renderingTypes, EntityConvertApplyType.ROUTING, e, tags);
 			tags = renderingTypes.transformTags(tags, EntityType.WAY, EntityConvertApplyType.ROUTING);
 			boolean encoded = routeTypes.encodeEntity(tags, outTypes, names)
 					&& e.getNodes().size() >= 2;
 			if (encoded) {
+				roadCurvature.addRoad(e);
 				// Load point with tags!
 				ctx.loadEntityWay(e);
 				if (propagateToNodes != null) {
@@ -395,6 +364,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 							routeTypes.encodePointTypes(c, pointTypes, pointNames, tagsTransformer, renderingTypes, false);
 							addWayToIndex(c.getId(), c.getNodes(), mapRouteInsertStat, routeTree, outTypes, pointTypes,
 									pointNames, names);
+							roadCurvature.addCopy(c.getId(), e.getId());
 						}
 					}
 				}
@@ -919,6 +889,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 	public void writeBinaryRouteIndex(File fl, BinaryMapIndexWriter writer, String regionName, boolean generateLowLevel) throws IOException, SQLException {
 		multiViaRestrictions.finish();
+		roadCurvature.calculate(routeTypes);
 		closePreparedStatements(mapRouteInsertStat);
 		if (basemapRouteInsertStat != null) {
 			closePreparedStatements(basemapRouteInsertStat);
@@ -1475,6 +1446,7 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 
 		TLongObjectHashMap<List<RestrictionInfo>> highwayRestrictions = new TLongObjectHashMap<List<RestrictionInfo>>();
 		TLongObjectHashMap<RouteMissingPoints> basemapNodesToReinsert = new TLongObjectHashMap<RouteMissingPoints> ();
+		RoadCurvature roadCurvature;
 
 		public RouteWriteContext(Log logMapDataWarn, TLongObjectHashMap<BinaryFileReference> treeHeader, MapRoutingTypes routeTypes,
 				PreparedStatement selectData) {
@@ -1569,6 +1541,11 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 					for (int j = 0; j < types.length; j += 2) {
 						int ids = Algorithms.parseSmallIntFromBytes(types, j);
 						wayTypes[j / 2] = routeTypes.getTypeByInternalId(ids).getTargetId();
+					}
+					MapRouteType curvature = roadCurvature == null ? null : roadCurvature.getType(id);
+					if (curvature != null) {
+						wayTypes = Arrays.copyOf(wayTypes, wayTypes.length + 1);
+						wayTypes[wayTypes.length - 1] = curvature.getTargetId();
 					}
 
 					byte[] pointTypes = rs.getBytes(2);
@@ -1677,6 +1654,8 @@ public class IndexRouteCreator extends AbstractIndexPartCreator {
 				wc.highwayRestrictions = highwayRestrictions;
 				if(basemap) {
 					wc.basemapNodesToReinsert = basemapNodesToReinsert;
+				} else {
+					wc.roadCurvature = roadCurvature;
 				}
 				writeBinaryMapBlock(root, rootBounds, rte, writer, wc, basemap);
 				selectData.close();
