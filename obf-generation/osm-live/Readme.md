@@ -158,6 +158,8 @@ For incompleted multipolygons (relation type=multipolygon) and incompeted routes
 ```
 **Note:** Utility `generate-obf-no-address-no-multipolygon` is needed to avoid fetching of incomplete relations by [OverpassFetcher.java](https://github.com/osmandapp/OsmAnd-tools/blob/master/java-tools/OsmAndMapCreatorUtilities/src/main/java/net/osmand/obf/preparation/OverpassFetcher.java) only for `_rel` files.
 
+**Note:** `generate-obf-no-address` skips relation label points (`relationLabel` boundary relations, e.g. Irish townlands): a Live extract contains only changed objects, their members and parent relations, so a same-name place node inside a changed relation is absent from the file and a generated label point would duplicate the base map label in `diff.obf`. Pass `--relation-label-points` to opt out (`--skip-relation-label-points` enables the skip for other utilities). Live diffs therefore do not update relation label points; a changed boundary relation without a place node gets its label with the next full map build.
+
 ### COMPARE: Generate `*_diff.obf` files:
 We need to make sure that diff file contains only properly changed and complete objects. So in both files entities are complete & correct.
 ```

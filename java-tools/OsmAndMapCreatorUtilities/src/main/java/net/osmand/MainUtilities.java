@@ -162,6 +162,9 @@ public class MainUtilities {
 				settings.indexPOI = true;
 				settings.indexTransport = true;
 				settings.indexRouting = true;
+				// OSM Live diffs are generated with this utility from partial extracts, where
+				// same-name place nodes inside changed boundary relations are not present
+				settings.skipRelationLabelPoints = true;
 				parseIndexCreatorArgs(subArgs, settings);
 				generateObf(subArgs, settings);
 			} else if (utl.equals("generate-obf-no-address-no-multipolygon")) {
@@ -387,6 +390,12 @@ public class MainUtilities {
 				it.remove();
 			} else if (s.startsWith("--ignore-propagate")) {
 				settings.ignorePropagate = true;
+				it.remove();
+			} else if (s.equals("--skip-relation-label-points")) {
+				settings.skipRelationLabelPoints = true;
+				it.remove();
+			} else if (s.equals("--relation-label-points")) {
+				settings.skipRelationLabelPoints = false;
 				it.remove();
 			}
 		}
