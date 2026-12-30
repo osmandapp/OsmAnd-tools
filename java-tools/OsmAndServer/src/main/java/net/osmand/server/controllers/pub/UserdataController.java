@@ -27,6 +27,7 @@ import net.osmand.server.utils.exception.OsmAndPublicApiException;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.transaction.annotation.Transactional;
@@ -488,6 +489,7 @@ public class UserdataController {
 
 	@GetMapping(value = "/list-files")
 	public ResponseEntity<String> listFiles(@RequestParam(name = "deviceid", required = true) int deviceId,
+			@RequestHeader(value = HttpHeaders.USER_AGENT, required = false) String userAgent,
 			@RequestParam(name = "accessToken", required = true) String accessToken,
 			@RequestParam(name = "name", required = false) String name,
 			@RequestParam(name = "type", required = false) String type,
@@ -499,7 +501,7 @@ public class UserdataController {
 		}
 		userdataService.updateDeviceSyncTime(dev);
 		Set<String> types = userdataService.parseFileTypes(type);
-		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types);
+		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types, userAgent);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, false);
 		return ResponseEntity.ok(gson.toJson(res));
 	}

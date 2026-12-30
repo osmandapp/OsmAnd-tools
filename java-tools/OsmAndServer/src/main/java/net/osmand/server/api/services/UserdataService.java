@@ -1,5 +1,6 @@
 package net.osmand.server.api.services;
 
+import static net.osmand.shared.IndexConstants.GPX_FILE_EXT;
 import static net.osmand.shared.IndexConstants.GPX_FILE_PREFIX;
 import static org.springframework.http.MediaType.APPLICATION_OCTET_STREAM;
 
@@ -68,6 +69,7 @@ import net.osmand.server.api.repo.CloudUserFilesRepository.UserFileNoData;
 import net.osmand.server.api.repo.CloudUsersRepository.CloudUser;
 import net.osmand.server.api.services.DownloadIndexesService.ServerCommonFile;
 import net.osmand.server.api.services.StorageService.InternalZipFile;
+import net.osmand.server.controllers.pub.ApiController;
 import net.osmand.server.controllers.pub.UserSessionResources;
 import net.osmand.server.controllers.pub.UserdataController;
 import net.osmand.server.controllers.user.MapApiController;
@@ -293,6 +295,11 @@ public class UserdataService {
     }
 
 	public UserdataController.UserFilesResults generateFiles(int userId, String name, boolean allVersions, boolean details, Set<String> types) {
+		return generateFiles(userId, name, allVersions, details, types, null);
+	}
+
+	public UserdataController.UserFilesResults generateFiles(int userId, String name, boolean allVersions,
+			boolean details, Set<String> types, @Nullable String userAgent) {
 		List<CloudUserFilesRepository.UserFileNoData> allFiles = new ArrayList<>();
 		List<UserFileNoData> fl;
 		if (types != null && !types.isEmpty()) {
@@ -310,9 +317,42 @@ public class UserdataService {
 			allFiles.addAll(fl);
 		}
 
+		filterLegacyAndroidTracks(allFiles, userAgent);
 		sanitizeFileNames(allFiles);
 
 		return getUserFilesResults(allFiles, userId, allVersions);
+	}
+
+	// When Android < 5.6 downloads a GPX entry such as X.GPX, it indexes the local copy as FILE/tracks/X.GPX.
+	// On the next sync it treats GPX/X.GPX as locally deleted and deletes it from the cloud.
+	private void filterLegacyAndroidTracks(List<UserFileNoData> files, @Nullable String userAgent) {
+		if (userAgent == null || userAgent.startsWith("OsmAndiOS") || !userAgent.contains("OsmAnd")) {
+			return;
+		}
+		String[] version = StringUtils.split(ApiController.extractVersionNumber(userAgent), '.');
+		if (version.length < 2) {
+			return;
+		}
+		int major = Algorithms.parseIntSilently(version[0], Integer.MAX_VALUE);
+		int minor = Algorithms.parseIntSilently(version[1], Integer.MAX_VALUE);
+		if (major > 5 || (major == 5 && minor >= 6)) {
+			return; // Android 5.6.0 and newer handle mixed-case GPX extensions correctly.
+		}
+		files.removeIf(file -> {
+			if (!FILE_TYPE_GPX.equals(file.type)) {
+				return false;
+			}
+			String nameWithoutInfo = StringUtils.removeEnd(file.name, INFO_EXT);
+			boolean hasLowercaseGpxExtension = nameWithoutInfo.endsWith(GPX_FILE_EXT);
+			if (hasLowercaseGpxExtension) {
+				return false;
+			}
+			if (StringUtils.endsWithIgnoreCase(nameWithoutInfo, GPX_FILE_EXT)) {
+				LOG.info("list-files: hide GPX file " + file.id + " for " + userAgent);
+				return true;
+			}
+			return false;
+		});
 	}
 
 	public Set<String> parseFileTypes(String types) {
