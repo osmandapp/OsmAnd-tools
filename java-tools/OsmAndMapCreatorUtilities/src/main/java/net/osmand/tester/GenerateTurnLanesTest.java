@@ -9,9 +9,9 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.PriorityQueue;
+import java.util.Random;
 import java.util.Set;
 
 import net.osmand.ResultMatcher;
@@ -54,8 +54,6 @@ public class GenerateTurnLanesTest {
 	// ================================================================== constants
 	public static final List<String> HIGHWAYS = List.of("motorway", "trunk", "primary", "secondary", "tertiary");
 	public static final int MEMORY_ROUTING_LIMIT_MB = 512;
-	public static final String[] CSV_HEADER = {"num", "name", "start", "end", "segment", "expected", "left_side", "obf",
-			"point"};
 	private static final int TRUNK = HIGHWAYS.indexOf("trunk"), PRIMARY = HIGHWAYS.indexOf("primary"),
 			TERTIARY = HIGHWAYS.indexOf("tertiary"), SMALLER = HIGHWAYS.size();
 	private static final Set<String> NOT_JUNCTION = Set.of("service", "track", "road");
@@ -74,6 +72,11 @@ public class GenerateTurnLanesTest {
 		public boolean bothWays;
 		public String regionsPath;
 		public String highway = "secondary";
+		/** trips only: how far apart their ends are, as the crow flies */
+		public double minKm = 2;
+		public double maxKm = 20;
+		/** trips only: the draw of the buildings */
+		public long seed = 1;
 
 		int lowest() {
 			int i = HIGHWAYS.indexOf(highway);
@@ -111,14 +114,14 @@ public class GenerateTurnLanesTest {
 		}
 	}
 
-	public static class Replay {
-		public final Map<String, String> instructions;
-		public final Set<Long> roads;
-
-		Replay(Map<String, String> instructions, Set<Long> roads) {
-			this.instructions = instructions;
-			this.roads = roads;
-		}
+	/** takes the trips of {@link #generateTrips} as they are found */
+	public interface TripConsumer {
+		/**
+		 * @param ctx the context the route was calculated in, its tiles still loaded
+		 * @return whether the trip is taken, false to have another one instead
+		 */
+		boolean take(LatLon start, LatLon end, boolean leftSide, List<RouteSegmentResult> route, RoutingContext ctx)
+				throws IOException;
 	}
 
 	private final Options options;
@@ -135,51 +138,145 @@ public class GenerateTurnLanesTest {
 		return recordDrives(obf, graph, centres, regions);
 	}
 
-	/** the roads tell "instruction gone" from "drive went elsewhere" in a compare */
-	public Replay replay(BinaryMapIndexReader[] readers, LatLon from, LatLon to, boolean leftSide)
+	// ================================================================== trips
+
+	/** buildings kept to draw the trips' ends from, per trip asked */
+	private static final int BUILDINGS_PER_TRIP = 20;
+	private static final int TRIES_PER_TRIP = 5;
+	/** pairs drawn per trip asked: on the map of a whole state few are minKm..maxKm apart, and a draw costs nothing */
+	private static final int DRAWS_PER_TRIP = 10_000;
+	/** the zoom buildings are read at */
+	private static final int BUILDING_ZOOM = 15;
+
+	/**
+	 * Trips between random building centres of the map, minKm..maxKm apart as the crow flies, so that a manoeuvre is
+	 * met as often as people drive it.
+	 *
+	 * @return how many trips were taken, {@code limit} at most
+	 */
+	public int generateTrips(File obf, OsmandRegions regions, int limit, TripConsumer trips)
 			throws IOException, InterruptedException {
-		List<RouteSegmentResult> route = searchRoute(readers, from, to, leftSide);
-		if (route == null || route.isEmpty()) {
-			return null;
+		Random rnd = new Random(options.seed);
+		List<LatLon> buildings = buildings(obf, limit * BUILDINGS_PER_TRIP, rnd);
+		int taken = 0;
+		if (buildings.size() < 2) {
+			return taken;
 		}
-		Set<Long> roads = new HashSet<>();
-		for (RouteSegmentResult segment : route) {
-			roads.add(ObfConstants.getOsmObjectId(segment.getObject()));
+		BinaryMapIndexReader reader = new BinaryMapIndexReader(new RandomAccessFile(obf, "r"), obf);
+		try {
+			int tries = 0;
+			for (long draws = 0; draws < (long) limit * DRAWS_PER_TRIP && tries < limit * TRIES_PER_TRIP && taken < limit;
+					draws++) {
+				if (progress != null && progress.isCancelled()) {
+					break;
+				}
+				LatLon from = buildings.get(rnd.nextInt(buildings.size()));
+				LatLon to = buildings.get(rnd.nextInt(buildings.size()));
+				double km = MapUtils.getDistance(from, to) / 1000;
+				if (km < options.minKm || km > options.maxKm) {
+					continue;
+				}
+				tries++;
+				boolean leftSide = Junction.leftHandAt(regions, from.getLatitude(), from.getLongitude());
+				if (generateTrip(reader, from, to, leftSide, trips)) {
+					taken++;
+				}
+			}
+		} finally {
+			reader.close();
 		}
-		return new Replay(instructions(route, null), roads);
+		return taken;
 	}
 
-	/** @return the next drive number */
-	public static int writeCsv(List<Case> cases, Appendable out, int firstNum) throws IOException {
-		int num = firstNum;
-		for (Case c : cases) {
-			for (Map.Entry<String, String> e : c.results.entrySet()) {
-				LatLon at = c.points.get(e.getKey());
-				writeCsvRow(out, String.valueOf(num), c.name, latLon(c.start), latLon(c.end), e.getKey(), e.getValue(),
-						String.valueOf(c.leftSide), c.map, at == null ? "" : latLon(at));
-			}
-			num++;
+	/** the trip between two points on this map, false when there is none to take */
+	public boolean generateTrip(BinaryMapIndexReader reader, LatLon from, LatLon to, boolean leftSide, TripConsumer trips)
+			throws IOException, InterruptedException {
+		RoutePlannerFrontEnd fe = new RoutePlannerFrontEnd();
+		RoutingContext ctx = routingContext(fe, new BinaryMapIndexReader[] {reader}, leftSide);
+		List<RouteSegmentResult> route;
+		try {
+			route = fe.searchRoute(ctx, from, to, null).getList();
+		} catch (RuntimeException e) {
+			return false;
 		}
-		return num;
+		return route.size() >= 2 && !loops(route) && !startsWithUTurn(route) && trips.take(from, to, leftSide, route, ctx);
 	}
 
-	public static void writeCsvRow(Appendable out, String... values) throws IOException {
-		for (int i = 0; i < values.length; i++) {
-			if (i > 0) {
-				out.append(',');
-			}
-			String v = values[i] == null ? "" : values[i];
-			if (v.indexOf(',') >= 0 || v.indexOf('"') >= 0 || v.indexOf('\n') >= 0) {
-				out.append('"').append(v.replace("\"", "\"\"")).append('"');
-			} else {
-				out.append(v);
+	/** the start landed on the wrong side of the road */
+	private static boolean startsWithUTurn(List<RouteSegmentResult> route) {
+		for (int i = 1; i < route.size(); i++) {
+			TurnType turn = route.get(i).getTurnType();
+			if (turn != null) {
+				return turn.getValue() == TurnType.TU || turn.getValue() == TurnType.TRU;
 			}
 		}
-		out.append('\n');
+		return false;
 	}
 
-	private static String latLon(LatLon p) {
-		return String.format(Locale.US, "%.6f,%.6f", p.getLatitude(), p.getLongitude());
+	/** up to {@code limit} building centres, an even draw of all the map has (reservoir sampling) */
+	private static List<LatLon> buildings(File obf, int limit, Random rnd) throws IOException {
+		List<LatLon> kept = new ArrayList<>();
+		int[] seen = {0};
+		try (RandomAccessFile raf = new RandomAccessFile(obf, "r")) {
+			BinaryMapIndexReader reader = new BinaryMapIndexReader(raf, obf);
+			for (BinaryMapIndexReader.MapIndex index : reader.getMapIndexes()) {
+				int left = Integer.MAX_VALUE, right = 0, top = Integer.MAX_VALUE, bottom = 0;
+				for (BinaryMapIndexReader.MapRoot root : index.getRoots()) {
+					left = Math.min(left, root.getLeft());
+					right = Math.max(right, root.getRight());
+					top = Math.min(top, root.getTop());
+					bottom = Math.max(bottom, root.getBottom());
+				}
+				SearchRequest<BinaryMapDataObject> req = BinaryMapIndexReader.buildSearchRequest(left, right, top,
+						bottom, BUILDING_ZOOM, (types, mi) -> {
+							for (int i = 0; i < types.size(); i++) {
+								BinaryMapIndexReader.TagValuePair tv = mi.decodeType(types.get(i));
+								if (tv != null && "building".equals(tv.tag)) {
+									return true;
+								}
+							}
+							return false;
+						}, new ResultMatcher<BinaryMapDataObject>() {
+							@Override
+							public boolean publish(BinaryMapDataObject o) {
+								int n = o.getPointsLength();
+								if (n == 0) {
+									return false;
+								}
+								long x = 0, y = 0;
+								for (int i = 0; i < n; i++) {
+									x += o.getPoint31XTile(i);
+									y += o.getPoint31YTile(i);
+								}
+								LatLon c = new LatLon(round(MapUtils.get31LatitudeY((int) (y / n))),
+										round(MapUtils.get31LongitudeX((int) (x / n))));
+								int k = seen[0]++;
+								if (kept.size() < limit) {
+									kept.add(c);
+								} else {
+									int j = rnd.nextInt(k + 1);
+									if (j < limit) {
+										kept.set(j, c);
+									}
+								}
+								return false; // the centre is all that is needed: the object is not kept
+							}
+
+							@Override
+							public boolean isCancelled() {
+								return false;
+							}
+						});
+				reader.searchMapIndex(req, index);
+			}
+			reader.close();
+		}
+		return kept;
+	}
+
+	/** to the 6 digits a trip is stored with, so that a replay starts from the very same point */
+	private static double round(double degrees) {
+		return Math.round(degrees * 1e6) / 1e6;
 	}
 
 	// ================================================================== step 2: which junctions
@@ -414,15 +511,18 @@ public class GenerateTurnLanesTest {
 	private List<RouteSegmentResult> searchRoute(BinaryMapIndexReader[] readers, LatLon from, LatLon to,
 			boolean leftSide) throws IOException, InterruptedException {
 		RoutePlannerFrontEnd fe = new RoutePlannerFrontEnd();
+		return fe.searchRoute(routingContext(fe, readers, leftSide), from, to, null).getList();
+	}
+
+	private RoutingContext routingContext(RoutePlannerFrontEnd fe, BinaryMapIndexReader[] readers, boolean leftSide) {
 		RoutingContext ctx = fe.buildRoutingContext(routingConfig(), null, readers,
 				RoutePlannerFrontEnd.RouteCalculationMode.NORMAL);
 		ctx.leftSideNavigation = leftSide;
-		return fe.searchRoute(ctx, from, to, null).getList();
+		return ctx;
 	}
 
 	/**
-	 * Keyed by osm id, "id:startPoint" when a road carries two instructions. Mirrored by TurnLanesRunner -
-	 * keep the two in sync.
+	 * Keyed by osm id, "id:startPoint" when a road carries two instructions.
 	 */
 	private static Map<String, String> instructions(List<RouteSegmentResult> route, Map<String, LatLon> points) {
 		Map<String, String> results = new LinkedHashMap<>();

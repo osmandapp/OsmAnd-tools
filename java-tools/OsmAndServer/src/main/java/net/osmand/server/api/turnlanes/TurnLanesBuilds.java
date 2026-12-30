@@ -22,14 +22,17 @@ import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 
 import net.osmand.tester.GenerateTurnLanesTest;
 
@@ -43,15 +46,20 @@ public class TurnLanesBuilds {
 
 	private static final Log LOG = LogFactory.getLog(TurnLanesBuilds.class);
 
-	public static final String CURRENT = "current";
 	public static final String LATEST_URL = "https://download.osmand.net/latest-night-build/OsmAndMapCreator-%s.zip";
 	public static final String DAILY_INDEX = "https://download.osmand.net/night-builds/";
 	public static final String DAILY_URL = DAILY_INDEX + "OsmAndMapCreator-%s.zip";
-	private static final List<String> LATEST = List.of("main", "test");
+	public static final List<String> LATEST = List.of("main", "test");
 	private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 	private static final Pattern DAILY_ZIP = Pattern.compile("OsmAndMapCreator-(\\d{4}-\\d{2}-\\d{2})\\.zip");
 	private static final String CACHE = ".builds";
+	/** the runner's class file and the logs, in the cache */
+	private static final String RUNNER = "runner";
 	private static final String INFO = "build.json";
+	/** makes a local build of an android branch, see {@link #localBuildScript()} */
+	private static final String LOCAL_SCRIPT = "make_local_build.sh";
+	private static final String LOCAL_SCRIPT_RESOURCE = "/turnlanes/" + LOCAL_SCRIPT;
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 	private static final long INDEX_TTL = 60 * 60 * 1000L;
 
 	/** a build in the cache: where it came from and which one of the server's it is */
@@ -62,10 +70,26 @@ public class TurnLanesBuilds {
 		public long size;
 		public long fetched;
 		public long used;
+		/**
+		 * a build made here, not downloaded (url null): what it is, e.g. "android 01bdba8ef3a RouteResultPreparation
+		 * over 2026-10-09". It is never evicted and is asked for by its id.
+		 */
+		public String source;
+
+		boolean isLocal() {
+			return url == null;
+		}
 	}
 
-	@Autowired
-	private TurnLanesService lanes;
+	/** an id of a local build: letters, digits, '.', '_' and '-' */
+	private static final Pattern LOCAL_ID = Pattern.compile("[A-Za-z0-9._-]+");
+
+	@Value("${osmand.turn-lanes.location:${osmand.files.location}/turn-lanes}")
+	private String location;
+
+	/** the folder with the android, resources and tools checkouts, for the local build script */
+	@Value("${osmand.files.location}")
+	private String filesLocation;
 
 	/** how many downloaded builds to keep; the least recently used go first */
 	@Value("${osmand.turn-lanes.builds-kept:5}")
@@ -82,13 +106,28 @@ public class TurnLanesBuilds {
 	private List<String> dailyCache;
 	private long dailyFetched;
 
-	/** {@code current}, {@code main}, {@code test} or a date of night-builds/; anything else is refused */
-	public String normalize(String build) {
-		String b = build == null || build.isBlank() ? CURRENT : build.trim();
-		if (b.equals(CURRENT) || LATEST.contains(b) || DATE.matcher(b).matches()) {
-			return b;
+	/**
+	 * The name of a build, checked: {@code main}, {@code test} or a date of night-builds/ for a night one, the id of
+	 * one made here for a local one.
+	 */
+	public String normalize(String build, boolean local) {
+		String b = build == null ? "" : build.trim();
+		if (local) {
+			Cached c = LOCAL_ID.matcher(b).matches() ? readInfo(new File(cacheDir(), b)) : null;
+			if (c == null || !c.isLocal()) {
+				throw new IllegalArgumentException("No local build '" + b + "' in " + cacheDir());
+			}
+		} else if (!LATEST.contains(b) && !DATE.matcher(b).matches()) {
+			throw new IllegalArgumentException("Unknown night build '" + b + "': main, test or yyyy-MM-dd");
 		}
-		throw new IllegalArgumentException("Unknown build '" + b + "': current, main, test or yyyy-MM-dd");
+		return b;
+	}
+
+	/** the log of a run's JVM, removed when the run is done */
+	public File log(long runId) throws IOException {
+		File dir = new File(cacheDir(), RUNNER);
+		Files.createDirectories(dir.toPath());
+		return new File(dir, "run-" + runId + ".log");
 	}
 
 	public String url(String build) {
@@ -128,7 +167,32 @@ public class TurnLanesBuilds {
 	}
 
 	private File cacheDir() {
-		return new File(lanes.getRoot(), CACHE);
+		return new File(location, CACHE);
+	}
+
+	/**
+	 * The script that makes a local build of an android branch, in the turn-lanes folder: written when it is not
+	 * there or differs from the server's (the server may have been rebuilt since).
+	 */
+	public File localBuildScript() throws IOException {
+		String text;
+		try (InputStream in = TurnLanesBuilds.class.getResourceAsStream(LOCAL_SCRIPT_RESOURCE)) {
+			if (in == null) {
+				throw new IOException("No " + LOCAL_SCRIPT_RESOURCE + " on the server's classpath");
+			}
+			text = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+		String root = new File(filesLocation).getCanonicalPath();
+		text = text.replace("@OSMAND_ROOT@", root);
+		File script = new File(location, LOCAL_SCRIPT);
+		if (!script.exists() || !Files.readString(script.toPath(), StandardCharsets.UTF_8).equals(text)) {
+			Files.createDirectories(script.getParentFile().toPath());
+			Files.writeString(script.toPath(), text, StandardCharsets.UTF_8);
+		}
+		if (!script.canExecute() && !script.setExecutable(true)) {
+			throw new IOException("Cannot make " + script + " executable");
+		}
+		return script;
 	}
 
 	private Cached readInfo(File dir) {
@@ -137,7 +201,7 @@ public class TurnLanesBuilds {
 			return null;
 		}
 		try (Reader r = Files.newBufferedReader(f.toPath(), StandardCharsets.UTF_8)) {
-			return TurnLanesFiles.GSON.fromJson(r, Cached.class);
+			return GSON.fromJson(r, Cached.class);
 		} catch (IOException | RuntimeException e) {
 			return null;
 		}
@@ -186,7 +250,7 @@ public class TurnLanesBuilds {
 		}
 		Files.createDirectories(cacheDir().toPath());
 		File tmp = new File(cacheDir(), build + ".part");
-		TurnLanesFiles.deleteTree(tmp.toPath());
+		deleteTree(tmp.toPath());
 		Files.createDirectories(new File(tmp, "lib").toPath());
 		HttpURLConnection get = open(url, "GET");
 		long[] read = {0};
@@ -229,8 +293,8 @@ public class TurnLanesBuilds {
 		c.size = size;
 		c.fetched = System.currentTimeMillis();
 		c.used = c.fetched;
-		Files.writeString(new File(tmp, INFO).toPath(), TurnLanesFiles.GSON.toJson(c), StandardCharsets.UTF_8);
-		TurnLanesFiles.deleteTree(dir.toPath());
+		Files.writeString(new File(tmp, INFO).toPath(), GSON.toJson(c), StandardCharsets.UTF_8);
+		deleteTree(dir.toPath());
 		Files.move(tmp.toPath(), dir.toPath(), StandardCopyOption.ATOMIC_MOVE);
 		LOG.info("Turn-lanes build " + build + " (" + lastModified + "): " + jars + " jars");
 		evict(build);
@@ -239,17 +303,20 @@ public class TurnLanesBuilds {
 
 	private Cached touch(File dir, Cached c) throws IOException {
 		c.used = System.currentTimeMillis();
-		TurnLanesFiles.write(new File(dir, INFO).toPath(), TurnLanesFiles.GSON.toJson(c));
+		Path tmp = new File(dir, INFO + ".part").toPath();
+		Files.writeString(tmp, GSON.toJson(c), StandardCharsets.UTF_8);
+		Files.move(tmp, new File(dir, INFO).toPath(), StandardCopyOption.REPLACE_EXISTING);
 		return c;
 	}
 
 	/** the least recently used builds over {@link #kept}, never the one just fetched */
 	private void evict(String keep) {
 		List<Cached> all = cached();
+		all.removeIf(Cached::isLocal);
 		for (int i = Math.max(1, kept); i < all.size(); i++) {
 			if (!all.get(i).id.equals(keep)) {
 				try {
-					TurnLanesFiles.deleteTree(new File(cacheDir(), all.get(i).id).toPath());
+					deleteTree(new File(cacheDir(), all.get(i).id).toPath());
 				} catch (IOException e) {
 					LOG.warn("Cannot remove build " + all.get(i).id + ": " + e.getMessage());
 				}
@@ -257,9 +324,15 @@ public class TurnLanesBuilds {
 		}
 	}
 
-	/** what to show as the build's version: the date it was made */
-	public static String version(Cached c) {
-		return c.id + (c.lastModified == null || DATE.matcher(c.id).matches() ? "" : " · " + c.lastModified);
+	private static void deleteTree(Path dir) throws IOException {
+		if (!Files.exists(dir)) {
+			return;
+		}
+		try (Stream<Path> files = Files.walk(dir)) {
+			for (Path p : files.sorted(Comparator.reverseOrder()).toList()) {
+				Files.delete(p);
+			}
+		}
 	}
 
 	/**
@@ -267,7 +340,7 @@ public class TurnLanesBuilds {
 	 * never blocks it.
 	 */
 	public Process startRunner(String build, String profile, File log) throws IOException {
-		File runnerDir = new File(cacheDir(), "runner");
+		File runnerDir = new File(cacheDir(), RUNNER);
 		String resource = TurnLanesRunner.class.getName().replace('.', '/') + ".class";
 		File classFile = new File(runnerDir, resource);
 		Files.createDirectories(classFile.getParentFile().toPath());
