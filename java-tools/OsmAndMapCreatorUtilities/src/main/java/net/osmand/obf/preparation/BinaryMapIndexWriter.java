@@ -1900,7 +1900,7 @@ public class BinaryMapIndexWriter {
 			for (Integer i : suffixDictionary.commonsRef) {
 				builder.addSuffixesCommonDictionary(i);
 			}
-			List<PoiTileBox> tileBoxes = new ArrayList<>();
+			PoiNameAtoms atoms = new PoiNameAtoms(builder.getSuffixesDictionaryCount());
 			TIntArrayList types = new TIntArrayList();
 			for (NamedObject<PoiNameObject> no : e.getValue().namedObjects) {
 				if (no.bitsetIndex.size() == 0) {
@@ -1908,7 +1908,6 @@ public class BinaryMapIndexWriter {
 					continue;
 				}
 				PoiTileBox box = no.object.tileBox();
-				tileBoxes.add(box);
 				OsmandOdb.OsmAndPoiNameIndexDataAtom.Builder bs = OsmandOdb.OsmAndPoiNameIndexDataAtom.newBuilder();
 				int x = box.getX();
 				int y = box.getY();
@@ -1961,9 +1960,9 @@ public class BinaryMapIndexWriter {
 					bs.addExtraSuffix(s);
 				}
 				bs.setShiftTo(0);
-				OsmAndPoiNameIndexDataAtom atom = bs.build();
-				builder.addAtoms(atom);
+				atoms.add(bs, box);
 			}
+			atoms.write(builder);
 			builder.setAtomsLength(builder.getAtomsCount());
 			OsmAndPoiNameIndex.OsmAndPoiNameIndexData msg = builder.build();
 //			codedOutStream.writeMessageNoTag(msg);
@@ -1987,12 +1986,13 @@ public class BinaryMapIndexWriter {
 			long endPointer = getFilePointer();
 			// first message
 			int accumulateSize = 4;
+			List<PoiTileBox> tileBoxes = atoms.getBoxes();
 			for (int i = tileBoxes.size() - 1; i >= 0; i--) {
 				PoiTileBox box = tileBoxes.get(i);
 				if (!fpToWriteSeeks.containsKey(box)) {
 					fpToWriteSeeks.put(box, new ArrayList<BinaryFileReference>());
 				}
-				fpToWriteSeeks.get(box).add(net.osmand.obf.preparation.BinaryFileReference.createShiftReference(endPointer - accumulateSize, startPoiIndex));
+				fpToWriteSeeks.get(box).add(net.osmand.obf.preparation.BinaryFileReference.createShiftReference(endPointer - accumulateSize - atoms.getJumpBytes(i), startPoiIndex));
 				accumulateSize += CodedOutputStream.computeMessageSize(OsmAndPoiNameIndex.OsmAndPoiNameIndexData.ATOMS_FIELD_NUMBER,
 						msg.getAtoms(i));
 			}
