@@ -881,7 +881,8 @@ public class IndexTransportCreator extends AbstractIndexPartCreator {
 //			boolean node = rm.getEntityId().getType() == EntityType.NODE;
 			boolean validNode = ("stop".equals(rm.getRole()) || "platform".equals(rm.getRole()));
 			// a stop outside of the extract: node is not loaded, way is loaded without nodes
-			boolean missing = rm.getEntity() == null || rm.getEntity().getLatLon() == null;
+			boolean missing = rm.getEntity() == null
+					|| (!(rm.getEntity() instanceof Relation) && rm.getEntity().getLatLon() == null);
 			if (missing && validNode) {
 				if (!missingPrevious) {
 					missingStopsAfterStop.add(previousStop);
