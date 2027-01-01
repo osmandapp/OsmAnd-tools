@@ -222,7 +222,8 @@ public class RestoreKeyService {
 		long time = ByteBuffer.wrap(challenge, 0, CHALLENGE_TIME_BYTES).getLong();
 		if (Math.abs(System.currentTimeMillis() - time) > CHALLENGE_MAX_AGE_MS) {
 			LOG.warn("restore-key: challenge time is off by " + (System.currentTimeMillis() - time) + " ms");
-			throw invalid("challenge is expired, check the device time");
+			throw new OsmAndPublicApiException(UserdataService.ERROR_CODE_DEVICE_TIME_IS_NOT_VALID,
+					"challenge is expired, check the device time");
 		}
 	}
 
