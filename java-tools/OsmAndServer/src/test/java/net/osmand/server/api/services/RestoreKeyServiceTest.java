@@ -261,7 +261,10 @@ public class RestoreKeyServiceTest {
 	}
 
 	private void expectRejected(String response, String message) {
+		int code = EXPIRED.equals(message) ? UserdataService.ERROR_CODE_DEVICE_TIME_IS_NOT_VALID
+				: UserdataService.ERROR_CODE_PROVIDED_TOKEN_IS_NOT_VALID;
 		OsmAndPublicApiException e = assertThrows(OsmAndPublicApiException.class, () -> service.login(response));
 		assertEquals(message, e.getMessage());
+		assertEquals(code, e.getErrorCode());
 	}
 }
