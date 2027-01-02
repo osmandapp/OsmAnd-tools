@@ -37,6 +37,7 @@ import java.util.zip.GZIPInputStream;
 
 import static net.osmand.server.api.services.UserdataService.EMPTY_FILE_NAME;
 import static net.osmand.server.api.services.UserdataService.FILE_TYPE_GPX;
+import static net.osmand.server.api.services.UserdataService.INFO_FILE_FIELD;
 import static net.osmand.shared.IndexConstants.GPX_FILE_EXT;
 
 @Service
@@ -789,7 +790,7 @@ public class WebUserdataService {
 			ObjectMapper mapper = new ObjectMapper();
 
 			ObjectNode json = (ObjectNode) mapper.readTree(gis);
-			String oldPath = json.path("file").asText();
+			String oldPath = json.path(INFO_FILE_FIELD).asText();
 			// save /tracks folder
 			int tracksFolderEndIndex = oldPath.indexOf('/', oldPath.startsWith("/") ? 1 : 0);
 			String folder = (tracksFolderEndIndex >= 0)
@@ -797,11 +798,9 @@ public class WebUserdataService {
 					: "";
 
 			// save new name
-			json.put("file", folder + newName);
+			json.put(INFO_FILE_FIELD, folder + newName);
 			// prepare new json
-			String jsonStr = mapper.writeValueAsString(json)
-					.replace("/", "\\/");
-			byte[] updated = jsonStr.getBytes(StandardCharsets.UTF_8);
+			byte[] updated = UserdataService.writeInfoJson(json);
 			// create new file
 			File tmpInfo = File.createTempFile(UserdataService.tmpFilePrefix(newName + INFO_FILE_EXT), INFO_FILE_EXT);
 			try (FileOutputStream fos = new FileOutputStream(tmpInfo)) {

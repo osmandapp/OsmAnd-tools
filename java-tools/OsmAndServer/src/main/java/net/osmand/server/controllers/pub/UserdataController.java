@@ -88,6 +88,9 @@ public class UserdataController {
 	CloudMapFilesService cloudMapFilesService;
 
 	@Autowired
+	NfcFileNameService nfcFileNameService;
+
+	@Autowired
 	RestoreKeyService restoreKeyService;
 
     @Autowired
@@ -503,6 +506,8 @@ public class UserdataController {
 		Set<String> types = userdataService.parseFileTypes(type);
 		UserFilesResults res = userdataService.generateFiles(dev.userid, name, allVersions, false, types, userAgent);
 		cloudMapFilesService.prepareFileListForDeletedMaps(res, false);
+		nfcFileNameService.hideDeletionsOfLiveNames(res);
+
 		return ResponseEntity.ok(gson.toJson(res));
 	}
 
