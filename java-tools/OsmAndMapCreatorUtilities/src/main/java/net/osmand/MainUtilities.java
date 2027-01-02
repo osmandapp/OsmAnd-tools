@@ -185,6 +185,8 @@ public class MainUtilities {
 				generateObf(subArgs, settings);
 			} else if (utl.equals("generate-single-map")) {
 				generateSingleMap(subArgs);
+			} else if (utl.equals("merge-obf-polygons")) {
+				ObfPolygonMerger.main(subArgsArray);
 			} else if (utl.equals("split-obf")) {
 				ObfRegionSplitter.main(subArgsArray);
 			} else if (utl.equals("merge-bulk-osmlive-day")) {
@@ -344,6 +346,12 @@ public class MainUtilities {
 				it.remove();
 			} else if (s.startsWith("--max-height-tiles-in-ram=")) {
 				settings.maxHeightTilesInRam = Integer.parseInt(s.substring(s.indexOf('=') + 1));
+				it.remove();
+			} else if (s.equals("--merge-polygons")) {
+				settings.mergePolygons = true;
+				it.remove();
+			} else if (s.startsWith("--merge-polygons-tolerance=")) {
+				settings.mergePolygonsTolerance = Double.parseDouble(s.substring(s.indexOf('=') + 1));
 				it.remove();
 			} else if (s.startsWith("--route-curvature=")) {
 				settings.routeCurvature = Integer.parseInt(s.substring("--route-curvature=".length()));
@@ -521,6 +529,7 @@ public class MainUtilities {
 		System.out.println("\t\t generate-java-style <pathtostyle> <pathtooutputfolder>: prints rendering style as java interpreted code");
 		System.out.println("\t\t explain-rendering-style <pathtostyle>: prints explanation of the style");
 		System.out.println("\t\t merge-flat-obf <path to result file> <paths to files to merge (>2)>: merges all data from 2+ obf files (address not supported)");
+		System.out.println("\t\t merge-obf-polygons " + ObfPolygonMerger.HELP);
 		System.out.println("\t\t split-obf <path_to_world_obf_diff> <path_to_result_folder> <subfolder_name> <file_suffix>: splits a world_obf into obf region files");
 		System.out.println("\t\t generate-obf-diff <path_old_obf> <path_new_obf> <name_or_path_diff_obf or stdout>: generates obf diff file between 2 obf files (address not supported), stdout prints to console");
 		System.out.println("\t\t test-routing <own list of parameters>: helps to run routing test for specific locations");

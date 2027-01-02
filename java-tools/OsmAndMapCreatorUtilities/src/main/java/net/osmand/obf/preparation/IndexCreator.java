@@ -5,6 +5,7 @@ import net.osmand.IndexConstants;
 import net.osmand.binary.MapZooms;
 import net.osmand.binary.ObfConstants;
 import net.osmand.impl.ConsoleProgressImplementation;
+import net.osmand.obf.ObfPolygonMerger;
 import net.osmand.obf.preparation.OsmDbAccessor.OsmDbVisitor;
 import net.osmand.osm.MapPoiTypes;
 import net.osmand.osm.MapRenderingTypesEncoder;
@@ -688,6 +689,11 @@ public class IndexCreator {
 				progress.finishTask();
 				writer.close();
 				mapRAFile.close();
+				if (settings.indexMap && settings.mergePolygons) {
+					progress.startTask("Merging polygons of low zoom map levels...", -1);
+					new ObfPolygonMerger().mergeInPlace(mapFile, settings.mergePolygonsTolerance);
+					progress.finishTask();
+				}
 				log.info("Finish writing binary file"); //$NON-NLS-1$
 			}
 		} catch (RuntimeException e) {

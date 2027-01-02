@@ -28,6 +28,13 @@ public class IndexCreatorSettings {
 
 	// zoom smoothness for low level roads
 	public int zoomWaySmoothness = 2;
+
+	// merge neighbouring forests, fields, lakes of the map levels z9 - z14 into bigger polygons
+	public boolean mergePolygons = false;
+
+	// max shift of a border of a merged polygon in pixels of the level, a bigger value gives less points
+	public double mergePolygonsTolerance = MapPolygonMerger.DEFAULT_TOLERANCE;
+
 	// map section zoom levels such as "13-" or "9-10;11-12", null for MapZooms.MAP_ZOOMS_DEFAULT
 	public String mapZooms = null;
 
