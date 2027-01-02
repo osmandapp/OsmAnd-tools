@@ -11,7 +11,9 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URL;
 import java.sql.SQLException;
+import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -23,6 +25,7 @@ import java.util.Map.Entry;
 import java.util.Set;
 import java.util.TreeMap;
 
+import net.osmand.MainUtilities.CommandLineOpts;
 import net.osmand.PlatformUtil;
 import net.osmand.binary.MapZooms;
 import net.osmand.impl.ConsoleProgressImplementation;
@@ -40,12 +43,26 @@ public class CountryOcbfGeneration {
 	private int OSM_ID=-1000;
 	private static final Log log = PlatformUtil.getLog(CountryOcbfGeneration.class);
 
+	/**
+	 * generate-ocbf [repo] [--no-tz] [--regenerate-tz] [--validate-tz] [--tz-release=TAG] [--tz-cache=DIR]
+	 * <ul>
+	 * <li>time zones are computed by {@link TimezoneRegionsGenerator} into --tz-cache (default [repo]timezones) once
+	 * per release and reused; --regenerate-tz computes them again (after region polygon changes).</li>
+	 * <li>--validate-tz checks the result on the IANA points and all World_basemap_2 cities/towns and fails on
+	 * any wrong zone.</li>
+	 * </ul>
+	 */
 	public static void main(String[] args) throws XmlPullParserException, IOException, SAXException, SQLException, InterruptedException {
-		String repo = "../../../";
-		if (args != null && args.length > 0) {
-			repo = args[0];
+		CommandLineOpts opts = new CommandLineOpts(args == null ? new String[0] : args);
+		String repo = opts.getStrings().isEmpty() ? "../../../" : opts.getStrings().get(0);
+		CountryOcbfGeneration gen = new CountryOcbfGeneration();
+		if (!opts.getBoolean("--no-tz")) {
+			gen.timezones = new TimezoneRegionsGenerator(new File(opts.getOrDefault("--tz-cache", repo + "timezones")),
+					opts.getOrDefault("--tz-release", TimezoneRegionsGenerator.DEFAULT_RELEASE));
+			gen.regenerateTimezones = opts.getBoolean("--regenerate-tz");
+			gen.validateTimezones = opts.getBoolean("--validate-tz");
 		}
-		new CountryOcbfGeneration().generate(repo);
+		gen.generate(repo);
 	}
 
 
@@ -133,7 +150,7 @@ public class CountryOcbfGeneration {
 		CountryRegion parent = null;
 		List<CountryRegion> children = new ArrayList<CountryRegion>();
 		static final String[] tagsPropagate = new String[] {
-			"lang", "left_hand_navigation", "metric", "road_signs", "maxspeed", "maxspeed_urban", "maxspeed_rural"
+			"lang", "left_hand_navigation", "metric", "road_signs", "maxspeed", "maxspeed_urban", "maxspeed_rural", "timezone"
 		};
 		Map<String, String> additionalTags = new LinkedHashMap<String, String>();
 		String name;
@@ -356,13 +373,50 @@ public class CountryOcbfGeneration {
 		translates.get(k).add(te);
 	}
 
+	private TimezoneRegionsGenerator timezones;
+	private boolean regenerateTimezones;
+	private boolean validateTimezones;
+	private File timezonePolygons;
+	private File timezonePriorities;
+
 	private void generate(String repo) throws XmlPullParserException, IOException, SAXException, SQLException, InterruptedException {
 		String targetObf = repo + "regions.obf";
 		String targetOsmXml = repo + "regions.osm.xml";
 		Map<String, Set<TranslateEntity>> translates = getTranslates(repo);
 		Map<String, File> polygonFiles = getPolygons(repo);
+		if (timezones != null && (regenerateTimezones || !timezones.isCached())) {
+			// time zones are computed on the regions themselves: build them without time zones first
+			createFile(parseRegionStructureFromRepo(repo), translates, polygonFiles, targetObf, targetOsmXml);
+			timezones.generate(new File(targetObf), timezones.basemap());
+		}
 		CountryRegion global = parseRegionStructureFromRepo(repo);
+		if (timezones != null) {
+			Map<String, String> computed = timezones.readRegionTimezones();
+			for (CountryRegion r : global.children) {
+				r.parent = null; // as in createFile: full names start below the root
+				setTimezones(r, computed);
+			}
+			timezonePolygons = timezones.polygonsDir();
+			timezonePriorities = new File(repo + TIMEZONE_PRIORITIES);
+		}
 		createFile(global, translates, polygonFiles, targetObf, targetOsmXml);
+		if (timezones != null && validateTimezones) {
+			int wrong = timezones.validate(new File(targetObf), repo, timezones.basemap());
+			if (wrong > 0) {
+				throw new IllegalStateException(wrong + " wrong time zones in " + targetObf);
+			}
+		}
+	}
+
+	/** Computed region time zones; a timezone written in regions.xml wins. Regions without one inherit it. */
+	private static void setTimezones(CountryRegion r, Map<String, String> computed) {
+		String zone = computed.get(r.getFullName());
+		if (zone != null && Algorithms.isEmpty(r.additionalTags.get("timezone"))) {
+			r.additionalTags.put("timezone", zone);
+		}
+		for (CountryRegion c : r.children) {
+			setTimezones(c, computed);
+		}
 	}
 
 
@@ -390,6 +444,9 @@ public class CountryOcbfGeneration {
 			r.parent = null;
 			processRegion(r, translates, polygonFiles, targetObf, targetOsmXml, "", serializer);
 		}
+		if (timezonePolygons != null) {
+			writeTimezonePolygons(timezonePolygons, timezonePriorities, serializer);
+		}
 		serializer.endDocument();
 		serializer.flush();
 		fous.close();
@@ -413,6 +470,48 @@ public class CountryOcbfGeneration {
 				new ConsoleProgressImplementation(1), null, zooms,
 				encoder, log);
 
+	}
+
+	/** Optional "zone priority" lines: order of zones returned together in disputed areas, higher first. */
+	public static final String TIMEZONE_PRIORITIES = "resources/countries-info/timezone-priorities.txt";
+
+	/**
+	 * Time zone polygons (computed by TimezoneRegionsGenerator) cover the parts of regions whose region_timezone is
+	 * wrong. Every ring becomes an osmand_region=timezone object; holes are rings too (even-odd rule per zone).
+	 */
+	private void writeTimezonePolygons(File folder, File prioritiesFile, XmlSerializer serializer) throws IOException {
+		File[] files = folder.listFiles((dir, name) -> name.endsWith(".poly"));
+		if (files == null) {
+			return;
+		}
+		Map<String, String> priorities = new TreeMap<>();
+		if (prioritiesFile.exists()) {
+			for (String line : Files.readAllLines(prioritiesFile.toPath())) {
+				String[] kv = line.trim().split("\\s+");
+				if (kv.length == 2 && !line.startsWith("#")) {
+					priorities.put(kv[0], kv[1]);
+				}
+			}
+		}
+		Arrays.sort(files);
+		int rings = 0;
+		for (File f : files) {
+			String zone;
+			try (BufferedReader br = new BufferedReader(new FileReader(f))) {
+				zone = br.readLine().trim();
+			}
+			for (List<String> ring : readBoundaryPoints(f, serializer)) {
+				writeWay(serializer, ring);
+				addTag(serializer, "osmand_region", "timezone");
+				addTag(serializer, "region_timezone", zone);
+				if (priorities.containsKey(zone)) {
+					addTag(serializer, "region_timezone_priority", priorities.get(zone));
+				}
+				serializer.endTag(null, "way");
+				rings++;
+			}
+		}
+		System.out.println("Time zone polygons: " + files.length + " zones, " + rings + " rings");
 	}
 
 	private static void addTag(XmlSerializer serializer, String key, String value) throws IOException {
