@@ -42,6 +42,7 @@ import java.util.regex.Pattern;
 
 import static net.osmand.server.api.services.UserdataService.FILE_TYPE_GPX;
 import static net.osmand.server.api.services.UserdataService.EMPTY_FILE_NAME;
+import static net.osmand.server.api.services.UserdataService.isNonDeletedCloudFile;
 
 @Service
 public class GarminConnectService {
@@ -238,7 +239,7 @@ public class GarminConnectService {
 	private void createGarminFolderIfAbsent(int userid) {
 		List<UserFile> existingFiles = cloudUserFilesRepository.findLatestFilesByFolderName(
 				userid, GPX_FOLDER_GARMIN + "/", FILE_TYPE_GPX);
-		boolean hasNonDeleted = existingFiles.stream().anyMatch(GarminConnectService::isNonDeletedCloudFile);
+		boolean hasNonDeleted = existingFiles.stream().anyMatch(UserdataService::isNonDeletedCloudFile);
 		if (hasNonDeleted) {
 			return;
 		}
@@ -603,10 +604,6 @@ public class GarminConnectService {
 				}
 			}
 		}
-	}
-
-	private static boolean isNonDeletedCloudFile(@Nullable UserFile latest) {
-		return latest != null && latest.filesize != null && latest.filesize != -1L;
 	}
 
 	/**

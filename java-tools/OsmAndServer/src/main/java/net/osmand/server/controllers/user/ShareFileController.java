@@ -179,7 +179,7 @@ public class ShareFileController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, fileName);
+		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndTypeAndFilepath(dev.userid, fileType, fileName);
 		if (shareFile == null) {
 			if (createIfNotExists) {
 				CloudUserFilesRepository.UserFile userFile = userdataService.getUserFile(fileName, fileType, null, dev);
@@ -198,24 +198,6 @@ public class ShareFileController {
 		String ownerName = user.nickname != null ? user.nickname : user.email;
 		ShareFileRepository.ShareFileDTO shareFileDto = new ShareFileRepository.ShareFileDTO(shareFile, true);
 		return ResponseEntity.ok(gson.toJson(Map.of("owner", ownerName, "file", shareFileDto)));
-	}
-
-	@GetMapping(path = {"/edit-access-list"}, produces = "application/json")
-	public ResponseEntity<String> editWhitelist(@RequestBody Map<Integer, String> accessMap,
-	                                            @RequestParam String fileName) {
-		CloudUserDevicesRepository.CloudUserDevice dev = osmAndMapsService.checkUser();
-		if (dev == null) {
-			return userdataService.tokenNotValidResponse();
-		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, fileName);
-		if (shareFile == null) {
-			return ResponseEntity.badRequest().body(FILE_NOT_FOUND);
-		}
-		boolean success = shareFileService.editAccessList(shareFile, accessMap);
-		if (!success) {
-			return ResponseEntity.badRequest().body("Error editing access list");
-		}
-		return ResponseEntity.ok("Access list edited");
 	}
 
 	@PostMapping(path = {"/update-requests"}, produces = "application/json")
@@ -251,7 +233,7 @@ public class ShareFileController {
 		if (dev == null) {
 			return userdataService.tokenNotValidResponse();
 		}
-		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, filePath);
+		ShareFileRepository.ShareFile shareFile = shareFileService.getFileByOwnerAndTypeAndFilepath(dev.userid, fileType, filePath);
 		if (shareFile == null) {
 			if (createIfNotExists) {
 				CloudUserFilesRepository.UserFile userFile = userdataService.getUserFile(filePath, fileType, null, dev);
@@ -270,7 +252,7 @@ public class ShareFileController {
 		if (shareType.equals(PRIVATE_SHARE_TYPE)) {
 			return ResponseEntity.ok(FILE_WAS_DELETED);
 		}
-		shareFile = shareFileService.getFileByOwnerAndFilepath(dev.userid, filePath);
+		shareFile = shareFileService.getFileByOwnerAndTypeAndFilepath(dev.userid, fileType, filePath);
 		ShareFileRepository.ShareFileDTO shareFileDto = new ShareFileRepository.ShareFileDTO(shareFile, !shareFile.publicAccess);
 
 		return ResponseEntity.ok(gson.toJson(shareFileDto));

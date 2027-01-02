@@ -32,7 +32,9 @@ public interface ShareFileRepository extends JpaRepository<ShareFileRepository.S
 
 	ShareFile findByUuid(UUID uuid);
 
-	ShareFile findByOwneridAndFilepath(int ownerid, String filepath);
+	ShareFile findByOwneridAndTypeAndFilepath(int ownerid, String type, String filepath);
+
+	List<ShareFile> findByOwneridAndTypeAndFilepathIn(int ownerid, String type, List<String> filepaths);
 
 	List<ShareFile> findByOwnerid(int ownerid);
 

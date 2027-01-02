@@ -1,26 +1,19 @@
 package net.osmand.server.api.services;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import jakarta.annotation.Nullable;
-import jakarta.servlet.http.HttpSession;
-import jakarta.transaction.Transactional;
 import net.osmand.server.api.repo.CloudUserDevicesRepository;
 import net.osmand.server.api.repo.CloudUserFilesRepository;
-import net.osmand.server.controllers.pub.UserSessionResources;
 import net.osmand.server.controllers.pub.UserdataController.UserFilesResults;
 import net.osmand.server.utils.WebGpxParser;
-import net.osmand.server.utils.exception.OsmAndPublicApiException;
 import net.osmand.shared.gpx.GpxFile;
 import net.osmand.shared.gpx.GpxTrackAnalysis;
 import net.osmand.shared.gpx.GpxUtilities;
 import net.osmand.shared.gpx.primitives.Metadata;
 import net.osmand.shared.gpx.primitives.WptPt;
-import net.osmand.shared.io.KFile;
 import net.osmand.util.Algorithms;
 import okio.Buffer;
 import okio.Source;
@@ -35,7 +28,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.GZIPInputStream;
 
-import static net.osmand.server.api.services.UserdataService.EMPTY_FILE_NAME;
 import static net.osmand.server.api.services.UserdataService.FILE_TYPE_GPX;
 import static net.osmand.shared.IndexConstants.GPX_FILE_EXT;
 
@@ -64,9 +56,6 @@ public class WebUserdataService {
 
 	@Autowired
 	UserdataService userdataService;
-
-	@Autowired
-	UserSessionResources sessionResources;
 
 	public static final String METADATA = "metadata";
 	public static final String TIME = "time";
@@ -282,6 +271,10 @@ public class WebUserdataService {
 				try (InputStream in = uf.data != null
 						? new ByteArrayInputStream(uf.data)
 						: userdataService.getInputStream(uf)) {
+					if (in == null) {
+						logAndSaveError(FileError.INPUT_STREAM.id + " no-input-stream", uf, nd, result);
+						continue;
+					}
 					if (uf.name.endsWith(INFO_FILE_SUFFIX)) {
 						processInfoFile(in, uf, nd, result);
 						continue;
@@ -630,196 +623,5 @@ public class WebUserdataService {
 			}
 		}
 		return analysis;
-	}
-
-	@Transactional
-	public ResponseEntity<String> renameFolder(String folderName, String newFolderName, String type,
-	                                           CloudUserDevicesRepository.CloudUserDevice dev, HttpSession session) throws IOException {
-		Iterable<CloudUserFilesRepository.UserFile> files = userFilesRepository.findLatestFilesByFolderName(dev.userid, folderName + "/", type);
-		for (CloudUserFilesRepository.UserFile file : files) {
-			if (file.filesize == -1) {
-				continue;
-			}
-			if (file.name.endsWith(INFO_FILE_SUFFIX)) {
-				continue; // handled inside renameFile via renameInfoFile
-			}
-			String newName = newFolderName + file.name.substring(folderName.length());
-			ResponseEntity<String> response = renameFile(file.name, newName, type, dev, false, session);
-			if (!response.getStatusCode().is2xxSuccessful()) {
-				return response;
-			}
-		}
-		return userdataService.ok();
-	}
-
-	@Transactional
-	public ResponseEntity<String> renameFile(String oldName, String newName, String type, CloudUserDevicesRepository.CloudUserDevice dev,
-	                                         boolean saveCopy, HttpSession session) throws IOException {
-		CloudUserFilesRepository.UserFile file = userdataService.getLastFileVersion(dev.userid, oldName, type);
-		if (file != null && file.filesize != -1) {
-			File updatedFile = renameGpxTrack(file, newName);
-			StorageService.InternalZipFile zipFile = null;
-			if (updatedFile != null) {
-				sessionResources.addGpxTempFilesToSession(session, updatedFile);
-				zipFile = StorageService.InternalZipFile.buildFromFileAndDelete(updatedFile);
-			}
-			if (zipFile == null) {
-				zipFile = userdataService.getZipFile(file, newName, session);
-			}
-			if (zipFile != null) {
-				try {
-					try {
-						userdataService.validateUserForUpload(dev, type, zipFile.getSize());
-					} catch (OsmAndPublicApiException e) {
-						return ResponseEntity.badRequest().body(e.getMessage());
-					}
-					ResponseEntity<String> res = userdataService.uploadFile(zipFile, dev, newName, type, System.currentTimeMillis());
-					if (res.getStatusCode().is2xxSuccessful()) {
-						boolean renamed = renameInfoFile(oldName, newName, dev, saveCopy, session);
-						if (!renamed) {
-							return ResponseEntity.badRequest().body("Error rename info file!");
-						}
-						if (!saveCopy) {
-							//delete file with old name
-							userdataService.deleteFile(oldName, type, null, null, dev);
-						}
-						return userdataService.ok();
-					}
-				} finally {
-					zipFile.close();
-				}
-			} else {
-				// skip deleted files
-				return userdataService.ok();
-			}
-		}
-		return ResponseEntity.badRequest().body(saveCopy ? "Error create duplicate file!" : "Error rename file!");
-	}
-
-	private String prepareFileName(String fileName) {
-		if (fileName == null || fileName.isEmpty()) {
-			return null;
-		}
-		int lastDot = fileName.lastIndexOf('.');
-		String name = lastDot > 0 ? fileName.substring(0, lastDot) : fileName;
-
-		return name.substring(name.lastIndexOf('/') + 1);
-	}
-
-	private File renameGpxTrack(CloudUserFilesRepository.UserFile file, String newName) throws IOException {
-		String preparedName = prepareFileName(newName);
-		if (preparedName == null) {
-			return null;
-		}
-		boolean isTrack = file.type.equals(FILE_TYPE_GPX) && !file.name.endsWith(EMPTY_FILE_NAME);
-		if (isTrack) {
-			GpxFile gpxFile = null;
-			InputStream in = null;
-			try {
-				in = file.data != null ? new ByteArrayInputStream(file.data) : userdataService.getInputStream(file);
-			} catch (Exception e) {
-				String isError = String.format(
-						"renameFile error: input-stream-error %s id=%d userid=%d error (%s)",
-						file.name, file.id, file.userid, e.getMessage());
-				LOG.error(isError);
-			}
-			if (in != null) {
-				in = new GZIPInputStream(in);
-				try (Source source = new Buffer().readFrom(in)) {
-					gpxFile = GpxUtilities.INSTANCE.loadGpxFile(source);
-				} catch (IOException e) {
-					String loadError = String.format(
-							"renameFile error: load-gpx-error %s id=%d userid=%d error (%s)",
-							file.name, file.id, file.userid, e.getMessage());
-					LOG.error(loadError);
-				}
-				if (gpxFile != null && gpxFile.getError() != null) {
-					String corruptedError = String.format(
-							"renameFile error: corrupted-gpx-file %s id=%d userid=%d error (%s)",
-							file.name, file.id, file.userid, gpxFile.getError().getMessage());
-					LOG.error(corruptedError);
-				}
-			} else {
-				String noIsError = String.format(
-						"renameFile error: no-input-stream %s id=%d userid=%d", file.name, file.id, file.userid);
-				LOG.error(noIsError);
-			}
-			if (gpxFile != null) {
-				gpxFile.updateTrackName(preparedName);
-				File tmpGpx = File.createTempFile(UserdataService.tmpFilePrefix(preparedName), ".gpx");
-				Exception exception = GpxUtilities.INSTANCE.writeGpxFile(new KFile(tmpGpx.getAbsolutePath()), gpxFile);
-				if (exception != null) {
-					String isError = String.format(
-							"renameFile error: write-gpx-error %s id=%d userid=%d error (%s)",
-							file.name, file.id, file.userid, exception.getMessage());
-					LOG.error(isError);
-				} else  {
-					return tmpGpx;
-				}
-			}
-		}
-		return null;
-	}
-
-	private boolean renameInfoFile(String oldName, String newName, CloudUserDevicesRepository.CloudUserDevice dev, boolean saveCopy,
-	                               HttpSession session) throws IOException {
-		CloudUserFilesRepository.UserFile file = userdataService.getLastFileVersion(dev.userid, oldName + INFO_FILE_EXT, FILE_TYPE_GPX);
-		if (file == null || file.filesize == -1) {
-			return true;
-		}
-		InputStream in;
-		try {
-			in = file.data != null ? new ByteArrayInputStream(file.data) : userdataService.getInputStream(file);
-		} catch (Exception e) {
-			String isError = String.format(
-					"renameInfoFile error: input-stream-error %s id=%d userid=%d error (%s)",
-					file.name, file.id, file.userid, e.getMessage());
-			LOG.error(isError);
-			return false;
-		}
-		if (in == null) {
-			LOG.error(String.format(
-					"renameInfoFile error: no-input-stream %s id=%d userid=%d",
-					file.name, file.id, file.userid
-			));
-			return false;
-		}
-		try (GZIPInputStream gis = new GZIPInputStream(in)) {
-			// read json
-			ObjectMapper mapper = new ObjectMapper();
-
-			ObjectNode json = (ObjectNode) mapper.readTree(gis);
-			String oldPath = json.path("file").asText();
-			// save /tracks folder
-			int tracksFolderEndIndex = oldPath.indexOf('/', oldPath.startsWith("/") ? 1 : 0);
-			String folder = (tracksFolderEndIndex >= 0)
-					? oldPath.substring(0, tracksFolderEndIndex + 1)
-					: "";
-
-			// save new name
-			json.put("file", folder + newName);
-			// prepare new json
-			String jsonStr = mapper.writeValueAsString(json)
-					.replace("/", "\\/");
-			byte[] updated = jsonStr.getBytes(StandardCharsets.UTF_8);
-			// create new file
-			File tmpInfo = File.createTempFile(UserdataService.tmpFilePrefix(newName + INFO_FILE_EXT), INFO_FILE_EXT);
-			try (FileOutputStream fos = new FileOutputStream(tmpInfo)) {
-				fos.write(updated);
-			}
-			// upload new file
-			sessionResources.addGpxTempFilesToSession(session, tmpInfo);
-			ResponseEntity<String> res;
-			try (StorageService.InternalZipFile zipFile = StorageService.InternalZipFile.buildFromFileAndDelete(tmpInfo)) {
-				res = userdataService.uploadFile(zipFile, dev, newName + INFO_FILE_EXT, FILE_TYPE_GPX, System.currentTimeMillis());
-			}
-			if (res.getStatusCode().is2xxSuccessful()) {
-				if (!saveCopy) {
-					userdataService.deleteFile(oldName + INFO_FILE_EXT, FILE_TYPE_GPX, null, null, dev);
-				}
-				return true;
-			}
-		}
-		return false;
 	}
 }
