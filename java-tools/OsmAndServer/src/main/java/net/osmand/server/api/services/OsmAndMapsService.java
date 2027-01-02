@@ -828,7 +828,7 @@ public class OsmAndMapsService {
 	}
 
 
-	private static class RouteParameters {
+	static class RouteParameters {
 		String routeProfile;
 		Map<String, String> routeParams = new LinkedHashMap<String, String>();
 
@@ -868,7 +868,7 @@ public class OsmAndMapsService {
 		private final ServerApproximationTypes defaultApproximationType = ServerApproximationTypes.GEO_JAVA;
 	}
 
-	private RouteParameters parseRouteParameters(String routeMode) {
+	RouteParameters parseRouteParameters(String routeMode) {
 		String[] props = routeMode.split("\\,");
 		RouteParameters r = new RouteParameters(props[0]);
 		for (int i = 1; i < props.length; i++) {
@@ -1228,7 +1228,7 @@ public class OsmAndMapsService {
 		return null;
 	}
 
-	private static long getLocalTimeMillisByLatLon(double lat, double lon) {
+	static long getLocalTimeMillisByLatLon(double lat, double lon) {
 		String tz = TimezoneMapper.latLngToTimezoneString(lat, lon);
 		ZonedDateTime zonedDateTime = ZonedDateTime.now(ZoneId.of(tz));
 		// Shift the timestamp so the router sees the route start's local time.

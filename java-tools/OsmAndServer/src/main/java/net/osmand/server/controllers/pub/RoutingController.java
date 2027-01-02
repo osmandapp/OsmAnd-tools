@@ -43,6 +43,7 @@ import net.osmand.shared.gpx.GpxUtilities;
 import okio.Buffer;
 import okio.Source;
 import net.osmand.router.GeneralRouter;
+import net.osmand.router.ReachabilityGlide.GlideParams;
 import net.osmand.router.GeneralRouter.RoutingParameterType;
 import net.osmand.router.RouteCalculationProgress;
 import net.osmand.router.RouteSegmentResult;
@@ -54,6 +55,7 @@ import net.osmand.router.sea.SeaObstacles;
 import net.osmand.server.api.services.OsmAndMapsService;
 import net.osmand.server.api.services.OsmAndMapsService.BinaryMapIndexReaderReference;
 import net.osmand.server.api.services.OsmAndMapsService.RoutingServerConfigEntry;
+import net.osmand.server.api.services.ReachabilityService;
 import net.osmand.server.api.services.RoutingService;
 import net.osmand.server.controllers.pub.GeojsonClasses.Feature;
 import net.osmand.server.controllers.pub.GeojsonClasses.FeatureCollection;
@@ -76,6 +78,9 @@ public class RoutingController {
 
 	@Autowired
 	RoutingService routingService;
+
+	@Autowired
+	ReachabilityService reachabilityService;
 
 	@Autowired
 	UserSessionResources session;
@@ -296,6 +301,32 @@ public class RoutingController {
 			LOGGER.error(e.getMessage(), e);
 			throw e;
 		}
+	}
+
+	@RequestMapping(path = "/reachability", produces = {MediaType.APPLICATION_JSON_VALUE})
+	public ResponseEntity<?> reachability(HttpSession session, @RequestParam double lat, @RequestParam double lon,
+	                                      @RequestParam ReachabilityService.Mode mode,
+	                                      @RequestParam(required = false) String routeMode,
+	                                      @RequestParam(defaultValue = "1800") int limit,
+	                                      @RequestParam(defaultValue = "0") double altitude,
+	                                      @RequestParam(defaultValue = "9") double ratio,
+	                                      @RequestParam(defaultValue = "33") double airspeed,
+	                                      @RequestParam(defaultValue = "0") double windSpeed,
+	                                      @RequestParam(defaultValue = "0") double windFrom,
+	                                      @RequestParam(defaultValue = "100") double margin)
+			throws IOException {
+		if (!osmAndMapsService.validateAndInitConfig()) {
+			return osmAndMapsService.errorConfig();
+		}
+		GlideParams glide = new GlideParams();
+		glide.altitude = altitude;
+		glide.ratio = ratio;
+		glide.airspeed = airspeed;
+		glide.windSpeed = windSpeed;
+		glide.windFrom = windFrom;
+		glide.margin = margin;
+		return ResponseEntity.ok(gson.toJson(reachabilityService.calculate(mode, routeMode, new LatLon(lat, lon), limit, glide,
+				this.session.getRoutingProgress(session))));
 	}
 
 	@RequestMapping(path = "/route", produces = {MediaType.APPLICATION_JSON_VALUE})
