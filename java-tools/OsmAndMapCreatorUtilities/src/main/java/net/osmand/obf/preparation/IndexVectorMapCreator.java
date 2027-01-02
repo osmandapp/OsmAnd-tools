@@ -991,6 +991,9 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
         mapConnection.commit();
         try {
             writer.startWriteMapIndex(regionName);
+            if (settings.keepUnconfirmedBorderPoints) {
+                renderingTypes.getUnconfirmedBorderRuleType();
+            }
             // write map encoding rules
             writer.writeMapEncodingRules(renderingTypes.getEncodingRuleTypes());
 
@@ -1100,8 +1103,12 @@ public class IndexVectorMapCreator extends AbstractIndexPartCreator {
                     boolean ignore = false;
 					if (cid % 2 == 0 && propagateToNodes.getPropagateByNodeId(cid >> 1) != null) {
 						propagateToNodes.calculateBorderPointMainTypes(cid >> 1, mainTypes);
-						if(mainTypes.size() == 0) {
-							ignore = true;
+						if (mainTypes.size() == 0) {
+							if (settings.keepUnconfirmedBorderPoints && (cid >> 1) > ObfConstants.PROPAGATE_NODE_BIT) {
+								mainTypes.add(renderingTypes.getUnconfirmedBorderRuleType());
+							} else {
+								ignore = true;
+							}
 						}
 					}
 
