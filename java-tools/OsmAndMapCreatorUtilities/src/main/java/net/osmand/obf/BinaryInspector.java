@@ -61,6 +61,7 @@ import net.osmand.binary.NameIndexReader.ValueFreq;
 import net.osmand.binary.ObfConstants;
 import net.osmand.binary.OsmandOdb;
 import net.osmand.binary.RouteDataObject;
+import net.osmand.binary.RouteDataObject.RestrictionInfo;
 import net.osmand.data.Amenity;
 import net.osmand.data.Building;
 import net.osmand.data.City;
@@ -882,6 +883,14 @@ public class BinaryInspector {
 						if(obj.getRestrictionVia(i) != 0) {
 							b.append(" via ").append(obj.getRestrictionVia(i));
 						}
+						String condition = obj.getRestrictionInfo(i).getTag(RestrictionInfo.CONDITION_TAG);
+						if (condition != null) {
+							b.append(" @ (").append(condition).append(")");
+						}
+						String except = obj.getRestrictionInfo(i).getTag(RestrictionInfo.EXCEPT_TAG);
+						if (except != null) {
+							b.append(" except ").append(except);
+						}
 
 					}
 					b.append(" ]");
@@ -1470,7 +1479,13 @@ public class BinaryInspector {
 				b.append("\t<tag k='").append("to_osmand_id").append("' v='").append(ld).append("' />\n");
 				b.append("\t<tag k='").append("to_id").append("' v='").append(ld >> SHIFT_ID).append("' />\n");
 				b.append("\t<tag k='").append("type").append("' v='").append("restriction").append("' />\n");
-				b.append("\t<tag k='").append("restriction").append("' v='").append(tp).append("' />\n");
+				String condition = obj.getRestrictionInfo(i).getTag(RestrictionInfo.CONDITION_TAG);
+				String except = obj.getRestrictionInfo(i).getTag(RestrictionInfo.EXCEPT_TAG);
+				b.append("\t<tag k='").append(condition == null ? "restriction" : "restriction:conditional").append("' v='")
+						.append(condition == null ? tp : tp + " @ (" + quoteName(condition) + ")").append("' />\n");
+				if (except != null) {
+					b.append("\t<tag k='except' v='").append(quoteName(except)).append("' />\n");
+				}
 				b.append("</relation>\n");
 			}
 		}
