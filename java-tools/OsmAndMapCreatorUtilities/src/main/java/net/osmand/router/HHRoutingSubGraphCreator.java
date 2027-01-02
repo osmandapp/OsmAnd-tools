@@ -1402,6 +1402,7 @@ public class HHRoutingSubGraphCreator {
 		int indProc = 0, prevPrintInd = 0;
 		private float estimatedRoads;
 		private NetworkCollectPointCtx ctx;
+		private final RouteConditionalHelper conditionalHelper = new RouteConditionalHelper();
 
 		public RouteDataObjectProcessor(NetworkCollectPointCtx ctx, float estimatedRoads) {
 			this.estimatedRoads = estimatedRoads;
@@ -1410,6 +1411,7 @@ public class HHRoutingSubGraphCreator {
 
 		@Override
 		public boolean publish(RouteDataObject object) {
+			conditionalHelper.resolveAmbiguousConditionalTags(object, HHRoutingPrepareContext.ambiguousConditionalTags);
 			if (!ctx.rctx.getRouter().acceptLine(object)) {
 				return false;
 			}
