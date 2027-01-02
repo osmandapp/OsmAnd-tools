@@ -131,6 +131,7 @@ public class HHRoutingSubGraphCreator {
 	static int ALG_BY_DEPTH_MINMAX_DIFF = 10;
 
 	static boolean CLEAN = false;
+	static boolean REPAIR = false;
 	static String ROUTING_PROFILE = "car";
 	static String ROUTING_PARAMS = "allow_private";
 
@@ -164,6 +165,8 @@ public class HHRoutingSubGraphCreator {
 				ALG_BY_DEPTH_REACH_POINTS = false;
 			} else if (a.equals("--clean")) {
 				CLEAN = true;
+			} else if (a.equals("--repair")) {
+				REPAIR = true;
 			} else if (a.equals("--merge")) {
 				onlymerge = true;
 			} else if (a.equals("--debug")) {
@@ -176,6 +179,9 @@ public class HHRoutingSubGraphCreator {
 				DEBUG_VERBOSE_LEVEL = 3;
 				DEBUG_STORE_ALL_ROADS = 3;
 			}
+		}
+		if (REPAIR && CLEAN) {
+			throw new IllegalArgumentException("--repair needs the existing database, don't use it with --clean");
 		}
 		String name = new File(".").getCanonicalFile().getName();
 		if (args.length == 0) {
@@ -277,8 +283,8 @@ public class HHRoutingSubGraphCreator {
 			procInd++;
 			logf("Region bbox %s %d of %d (l,t - r,b): %.5f, %.5f x %.5f, %.5f", nrouteRegion.region.getName(), procInd, ctx.routeRegions.size(),
 					nrouteRegion.rect.left, nrouteRegion.rect.top, nrouteRegion.rect.right, nrouteRegion.rect.bottom);
-			if (ctx.networkDB.hasVisitedPoints(nrouteRegion)) {
-				System.out.println("Already processed");
+			if (ctx.networkDB.hasVisitedPoints(nrouteRegion) != REPAIR) {
+				System.out.println(REPAIR ? "Not processed yet" : "Already processed");
 				continue;
 			}
 			if (nrouteRegion.region.getLeftLongitude() > nrouteRegion.region.getRightLongitude()) {
@@ -329,7 +335,7 @@ public class HHRoutingSubGraphCreator {
 				ctx.printStatsNetworks();
 			}
 		}
-		if (ctx.longRoads.size() > 0) {
+		if (ctx.longRoads.size() > 0 && !REPAIR) {
 			processLongRoads(ctx);
 		}
 		mergeConnectedPoints(ctx);
@@ -1260,6 +1266,12 @@ public class HHRoutingSubGraphCreator {
 			currentProcessingRegion.calcRect = null;
 			currentProcessingRegion.points = -1;
 			validateIntersectionRegions = new ArrayList<>();
+			if (REPAIR) {
+				NetworkRouteRegion stored = new NetworkRouteRegion(nrouteRegion.region, nrouteRegion.file, nrouteRegion.rect);
+				stored.id = nrouteRegion.id;
+				stored.loadVisitedVertices(networkDB);
+				validateIntersectionRegions.add(stored);
+			}
 			allVerticesCache = new TLongObjectHashMap<>();
 			// The router keeps the copy of a road from the map loaded first, and all passes must see the same copy of
 			// a road stored in two maps: load maps in reverse processing order in every pass, so a road on a border
@@ -1377,6 +1389,10 @@ public class HHRoutingSubGraphCreator {
 			logf("     saved - total %,d points (%,d border points), ", getTotalPoints(), tl);
 
 			currentProcessingRegion.unload();
+			if (REPAIR) {
+				currentProcessingRegion.visitedVertices = null;
+				currentProcessingRegion.points = 0;
+			}
 			currentProcessingRegion = null;
 			return true;
 
@@ -1411,6 +1427,9 @@ public class HHRoutingSubGraphCreator {
 
 		@Override
 		public boolean publish(RouteDataObject object) {
+			if (REPAIR && ctx.rctx.getRouter().acceptLine(object)) {
+				return false;
+			}
 			conditionalHelper.resolveAmbiguousConditionalTags(object, HHRoutingPrepareContext.ambiguousConditionalTags);
 			if (!ctx.rctx.getRouter().acceptLine(object)) {
 				return false;
@@ -1427,6 +1446,9 @@ public class HHRoutingSubGraphCreator {
 						String msg = String.format("Skip long road to process later %s (length %d) %d <-> %d - %.1f",
 								object, object.getPointsLength(), pos, pos + 1, dst / 1000);
 						System.out.println(msg);
+						if (REPAIR) {
+							return false;
+						}
 						ctx.longRoads.add(new NetworkLongRoad(object.getId(), pos, object.pointsX, object.pointsY));
 						return false;
 					}
@@ -1440,6 +1462,10 @@ public class HHRoutingSubGraphCreator {
 					}
 					NetworkIsland cluster = buildRoadNetworkIsland(ctx, pntAround);
 					ctx.addCluster(cluster);
+					if (REPAIR) {
+						logf("REPAIR road %d: cluster %d, %d points, %d borders", object.getId() / 64, cluster.dbIndex,
+								cluster.visitedVertices.size(), cluster.borderVertices.size());
+					}
 					if (DEBUG_VERBOSE_LEVEL >= 1 || indProc - prevPrintInd > 1000) {
 						prevPrintInd = indProc;
 						int borderPointsSize = ctx.borderPointsSize();
